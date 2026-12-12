@@ -209,6 +209,12 @@ def _receipt(svc: Services, oid: str, address: str) -> Mail | None:
         lines.append(INVOICE_FOLLOWS)
     elif o["total"]["gross"] and not files:
         lines.append(PDF_FOLLOWS)
+    if o.get("gift_of") or o.get("extras"):
+        from . import gifts
+
+        if o.get("gift_of") and (giver := gifts.from_name(svc, o)):
+            lines.insert(2, f"A gift from {giver}: nothing to pay.")
+        lines += gifts.mail_lines(svc, o)  # the passes to give away, one link each
     pid = o.get("partner_id")
     if pid and sales.is_unverified(svc, pid):
         row = svc.odoo.read_one("res.partner", pid, ["belfry_pending_email"]) or {}
@@ -234,6 +240,9 @@ def _receipt(svc: Services, oid: str, address: str) -> Mail | None:
 
 
 def _rate(o: dict[str, Any]) -> str:
+    rates = {float(x.get("vat_rate") or 0) for x in o.get("lines") or []}
+    if len(rates) > 1:
+        return "mixed"  # lines of different VAT rates (passes to give away, gifts.py)
     return f"{float(o.get('vat_rate') or 0):g}"
 
 
@@ -244,7 +253,12 @@ def receipt_lines(svc: Services, o: dict[str, Any]) -> list[str]:
     gave them (not checked). A receipt: never called an invoice."""
     tot, paid = o["total"], o.get("paid") or {}
     out = [f"Receipt {o.get('reference') or o['id']}, from {_mailer(svc).name}."]
-    if o.get("ticket"):
+    if o.get("lines"):
+        # several lines: the buyer's own ticket and the passes to give away (gifts.py)
+        out.append(f"Event: {o.get('event_title') or ''}")
+        for x in o["lines"]:
+            out.append(f"{x['count']} × {x['name']}: {_money(x['total']['gross'])}")
+    elif o.get("ticket"):
         out.append(f"Event: {o.get('event_title') or ''}")
         out.append(f"Ticket: {o.get('ticket_title') or o['product_name']}")
     else:
@@ -252,9 +266,11 @@ def receipt_lines(svc: Services, o: dict[str, Any]) -> list[str]:
     if tot["percent_off"]:
         out.append(f"Discount: {tot['percent_off']}%")
     if tot["vat"]:
+        rate = _rate(o)
         out.append(
-            f"Amount: {_money(tot['net'])} + {_rate(o)}% VAT {_money(tot['vat'])} = "
-            f"{_money(tot['gross'])}"
+            f"Amount: {_money(tot['net'])} + "
+            + ("VAT " if rate == "mixed" else f"{rate}% VAT ")
+            + f"{_money(tot['vat'])} = {_money(tot['gross'])}"
         )
     else:
         out.append(f"Amount: {_money(tot['gross'])}")

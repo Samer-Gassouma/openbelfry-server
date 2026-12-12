@@ -233,6 +233,10 @@ class Store:
                 channel TEXT NOT NULL, id TEXT NOT NULL, number INTEGER NOT NULL,
                 PRIMARY KEY (channel, id));
             CREATE INDEX IF NOT EXISTS hits_key ON hits (key, at);
+            CREATE TABLE IF NOT EXISTS gift_invites (
+                hash TEXT PRIMARY KEY, order_id TEXT NOT NULL, n INTEGER NOT NULL,
+                data TEXT NOT NULL, UNIQUE (order_id, n));
+            CREATE INDEX IF NOT EXISTS gift_invites_order ON gift_invites (order_id);
             """
         )
         self._migrate()
@@ -393,6 +397,32 @@ class Store:
         with self._lock:
             rows = self._db.execute("SELECT data FROM codes").fetchall()
         return sorted((json.loads(r[0]) for r in rows), key=lambda c: c["created"], reverse=True)
+
+    # the passes a buyer gives away (gifts.py, docs/sales.md §16): looked up by the code's hash
+    def invite(self, h: str, db: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+        with self._lock:
+            row = (
+                (db or self._db)
+                .execute("SELECT data FROM gift_invites WHERE hash = ?", (h,))
+                .fetchone()
+            )
+        return json.loads(row[0]) if row else None
+
+    def put_invite(self, r: dict[str, Any], db: sqlite3.Connection | None = None) -> None:
+        with self._lock:
+            (db or self._db).execute(
+                "INSERT OR REPLACE INTO gift_invites (hash, order_id, n, data) VALUES (?, ?, ?, ?)",
+                (r["hash"], r["order"], int(r["n"]), json.dumps(r)),
+            )
+
+    def invites_of(self, oid: str, db: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = (
+                (db or self._db)
+                .execute("SELECT data FROM gift_invites WHERE order_id = ? ORDER BY n", (oid,))
+                .fetchall()
+            )
+        return [json.loads(r[0]) for r in rows]
 
     # offers
     def offer(self, fid: str) -> dict[str, Any] | None:
@@ -732,6 +762,9 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         # where the public event page sends buyers, and the Odoo product a ticket is invoiced as
         "tickets": bool(st.get("tickets")),
         "checkout_url": st.get("checkout_url") or "",
+        # the day tickets a pass to give away "any day" may become (gifts.py, docs/sales.md §16)
+        "day_tickets": day_tickets_of(st.get("day_tickets"))
+        or day_tickets_of(getattr(cfg, "sales_day_tickets", "") or ""),
         "ticket_product": _int(st.get("ticket_product")),
         # the product "Event ticket" Belfry found or made in this Odoo when none was picked
         # (salesodoo.ensure_ticket_product), and whether Odoo refused to let it make one
@@ -768,6 +801,32 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         out["company_name"] = t.get("company_name") or out.get("company_name") or ""
         out["fallback_products"] = {}  # the server's ACCOUNTING_PRODUCTS are production's
     return out
+
+
+DAY_TICKET_RE = re.compile(r"^[^\s,\[\]\"']{3,100}$")
+
+
+def day_tickets_of(v: Any) -> list[str]:
+    """The setting ``day_tickets``: a list of tickets' d tags. Taken as a JSON list, or as
+    text (a JSON list written out, or the d tags separated by commas, spaces or new lines),
+    so it reads the same from the console's field and from an environment's string."""
+    if isinstance(v, str):
+        text = v.strip()
+        if text.startswith("["):
+            try:
+                v = json.loads(text)
+            except ValueError:
+                v = []
+        else:
+            v = re.split(r"[\s,]+", text)
+    if not isinstance(v, list | tuple):
+        return []
+    out: list[str] = []
+    for x in v:
+        d = str(x).strip() if isinstance(x, str | int) and not isinstance(x, bool) else ""
+        if d and DAY_TICKET_RE.match(d) and d not in out:
+            out.append(d)
+    return out[:100]
 
 
 def _int(v: Any) -> int | None:
@@ -1725,6 +1784,12 @@ def answer(
     }
     if o.get("ticket"):  # an event ticket's order (docs/sales.md §10)
         out["ticket"] = o["ticket"]
+    if o.get("extras"):  # passes to give away (gifts.py, docs/sales.md §16)
+        from . import gifts
+
+        out["items"] = gifts.items_answer(o)
+        if o["state"] in ("paid", "active"):
+            out["invites"] = gifts.invites_answer(svc, o)
     if o.get("reference"):
         # no Odoo, so no invoice: the order's own reference (a transfer's communication)
         out["reference"] = o["reference"]
@@ -1924,6 +1989,11 @@ def _checkout(
 
     if not own(svc):
         raise ApiError(409, "unsupported", "Selling needs the belfry's own register.")
+    if data.get("invite") is not None:
+        # a pass someone paid for and gave away (gifts.py, docs/sales.md §16): nothing to pay
+        from . import gifts
+
+        return gifts.redeem(svc, key, data, ip)
     wanted = None  # an event ticket instead of a product (ticketsales.py)
     if data.get("ticket") is not None:
         from . import ticketsales
@@ -1933,6 +2003,8 @@ def _checkout(
         wanted = ticketsales.find(svc, data["ticket"])
         p = ticketsales.as_product(wanted)
         pid = p["id"]
+    elif data.get("items"):
+        raise ApiError(422, "invalid", 'Passes to give away ("items") go with a "ticket".')
     else:
         pid = str(data.get("product") or "")
         p = product(svc, pid)
@@ -1952,6 +2024,17 @@ def _checkout(
     public_name = public_name_flag(data)
     code = norm_code(data.get("code")) if data.get("code") else ""
     by_offer = data.get("offer") is not None  # the approved offer itself instead of its code
+    gifts_wanted: list[dict[str, Any]] = []
+    if data.get("items"):
+        # extra passes to give away (gifts.py, docs/sales.md §16): never with a discount
+        from . import gifts
+
+        if code or by_offer:
+            raise ApiError(
+                422, "items_with_code", "Passes to give away can't go with a code or a request."
+            )
+        gifts_wanted = gifts.parse(svc, data, wanted)
+    items_key = [[g["ticket"], g["count"]] for g in gifts_wanted]
     if by_offer:
         if code:
             raise ApiError(422, "invalid", 'Send "code" or "offer", one of them.')
@@ -1967,6 +2050,7 @@ def _checkout(
             o["product"] == pid
             and o["email"].lower() == email.lower()
             and (o["state"] != "active" or o["created"] >= recent)
+            and (o.get("items") or []) == items_key
         ):
             if (
                 o["state"] in ("pending", "invoiced")
@@ -2010,6 +2094,13 @@ def _checkout(
 
         code = stays.own_grant(svc, key, pid, proven)
         auto = by_offer = bool(code)
+        if code and gifts_wanted:
+            # their own approved request covers this ticket: never together with extras
+            raise ApiError(
+                422,
+                "items_with_code",
+                "Your approved request covers this ticket: buy the passes to give away apart.",
+            )
     if wanted is not None:
         # the switch, who may have it, and whether tickets can be invoiced at all. An approved
         # offer at 100% goes through while the switch is off: nothing is sold
@@ -2111,6 +2202,12 @@ def _checkout(
                 c.setdefault(uses_key({"env": env}), []).append(oid)
                 st.put_code(c, db)
         total = split(pr["amount"], p["vat_rate"], percent, billing["kind"])
+        order_lines: list[dict[str, Any]] = []
+        if gifts_wanted:
+            from . import gifts
+
+            order_lines = gifts.lines(wanted, pr["amount"], gifts_wanted, billing["kind"])
+            total = gifts.total_of(order_lines)
         if total["gross"] > 0 and env == "test" and not sells(svc, "test"):
             # never a fall back to production
             _give_back(svc, {"id": oid, "code": code})
@@ -2204,6 +2301,13 @@ def _checkout(
         }
         if wanted is not None:
             o.update(ticketsales.order_fields(wanted))
+        if order_lines:
+            # several lines: the buyer's own ticket and the passes to give away (lines_of)
+            o.update(
+                lines=order_lines,
+                items=items_key,
+                extras=sum(x["count"] for x in order_lines if not x["own"]),
+            )
         st.put_order(o)
     log.info(
         "sales: %sorder %s for %s (%s), %s",
@@ -2345,6 +2449,40 @@ def _flag(o: dict[str, Any], *names: str) -> list[str]:
     return flags
 
 
+def lines_of(o: dict[str, Any]) -> list[dict[str, Any]]:
+    """An order's lines (invoice, card session, receipt): its ``lines`` when it has several
+    (passes to give away, gifts.py), else the one line every order had before: its product or
+    ticket, once, at its unit price, with its percent off."""
+    if o.get("lines"):
+        return list(o["lines"])
+    return [
+        {
+            "ticket": o.get("ticket"),
+            "name": o["product_name"],
+            "count": 1,
+            "unit": o["unit"],
+            "vat_rate": o.get("vat_rate") or 0,
+            "percent_off": o["total"]["percent_off"],
+            "own": True,
+            "total": o["total"],
+        }
+    ]
+
+
+def computed_gross(o: dict[str, Any]) -> int:
+    """What Belfry computes the order costs, line by line (Odoo's invoice may differ)."""
+    kind = (o.get("billing") or {}).get("kind") or "person"
+    return sum(
+        split(
+            int(x["unit"]) * int(x["count"]),
+            x.get("vat_rate") or 0,
+            int(x.get("percent_off") or 0),
+            kind,
+        )["gross"]
+        for x in lines_of(o)
+    )
+
+
 def next_after_pass(o: dict[str, Any]) -> str:
     """What an active order still owes the books: an invoice (paid by hand before one existed,
     or paid after its first invoice was credited), then the payment on it."""
@@ -2443,6 +2581,10 @@ def mark_paid(
             },
         )
         o = st.order(oid) or o
+        if o.get("extras"):
+            from . import gifts
+
+            gifts.ensure(svc, o)  # the passes to give away: their codes, once
     # any other open card session can't be paid any more (a second payment), best effort
     stripe = o.get("stripe") or {}
     if stripe.get("id") and stripe["id"] != session and not stripe.get("expired"):
@@ -3679,6 +3821,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 def register(app: FastAPI) -> None:
+    from . import retries
     from .holder_invites import ApiError
 
     @app.get(API + "/products")
@@ -3756,8 +3899,12 @@ def register(app: FastAPI) -> None:
         return s, acting or key, data, site
 
     @app.post(API + "/checkout")
+    @retries.repeatable
     async def api_checkout(request: Request) -> JSONResponse:
         s, key, data, site = await _buyer(request)
+        # client_id (docs/retries.md): a repeat is answered with the first answer; one that
+        # carried a session runs again and finds its own order (a used invitation included)
+        await retries.begin(request, key, data)
         out, status = await run_in_threadpool(
             checkout,
             s,
@@ -3768,6 +3915,20 @@ def register(app: FastAPI) -> None:
             site,
         )
         return JSONResponse(out, status_code=status, headers=NO_STORE)
+
+    @app.get(API + "/checkout/invite/{code}")
+    async def api_gift_invite(code: str, request: Request) -> JSONResponse:
+        """A pass someone gave away (gifts.py): what it is, for whoever has the link. No
+        signature; at most 60 a minute from one address."""
+        from . import gifts
+
+        s = request.app.state.services
+        if not own(s):
+            raise ApiError(409, "unsupported", "Selling needs the belfry's own register.")
+        if not gifts.LOOKUPS.allow(ip_tag(s, client_ip(request))):
+            raise ApiError(429, "too_many", "Too many tries. Try again in a minute.")
+        out = await run_in_threadpool(gifts.public, s, code)
+        return JSONResponse(out, headers=NO_STORE)
 
     @app.get(API + "/checkout/{oid}")
     async def api_checkout_get(oid: str, request: Request) -> JSONResponse:

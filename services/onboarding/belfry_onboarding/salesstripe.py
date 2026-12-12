@@ -82,12 +82,26 @@ def make_session(svc: Services, o: dict[str, Any]) -> None:
     back = o.get("return_url") or sales.thanks_url(svc)
     ref = inv.get("number") or o["id"]
     name = f"{o['product_name']} ({inv['number']})" if inv.get("number") else o["product_name"]
+    currency = sales.settings(svc)["currency"].lower()
+    # one Stripe line per order line (passes to give away, gifts.py) while they add up to the
+    # order's total; else (Odoo's invoice made it differ) the one line of the total, as before
+    lines = sales.lines_of(o)
+    if len(lines) < 2 or sum(int(x["total"]["gross"]) for x in lines) != int(o["total"]["gross"]):
+        lines = [{"name": o["product_name"], "count": 1, "total": o["total"]}]
+    items: dict[str, str] = {}
+    for i, x in enumerate(lines):
+        label = x["name"] if int(x["count"]) == 1 else f"{x['count']} × {x['name']}"
+        if inv.get("number"):
+            label = f"{label} ({inv['number']})"
+        items[f"line_items[{i}][quantity]"] = "1"
+        items[f"line_items[{i}][price_data][currency]"] = currency
+        items[f"line_items[{i}][price_data][unit_amount]"] = str(int(x["total"]["gross"]))
+        items[f"line_items[{i}][price_data][product_data][name]"] = label[:250]
+    if len(lines) == 1:
+        items["line_items[0][price_data][product_data][name]"] = name
     data = {
         "mode": "payment",
-        "line_items[0][quantity]": "1",
-        "line_items[0][price_data][currency]": sales.settings(svc)["currency"].lower(),
-        "line_items[0][price_data][unit_amount]": str(o["total"]["gross"]),
-        "line_items[0][price_data][product_data][name]": name,
+        **items,
         "client_reference_id": ref,
         "customer_email": o["email"],
         "metadata[belfry_order]": o["id"],

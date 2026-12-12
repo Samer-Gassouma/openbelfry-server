@@ -387,14 +387,16 @@ def _post_invoice(svc: Services, o: dict[str, Any], partner: int | None = None) 
         )
         tax = st["tax_excluded"] if org else st["tax_included"]
         untaxed = False
+        lines = sales.lines_of(o)
         if o.get("ticket"):
             # an event ticket: the product picked for tickets (or the fallback), else the one
-            # Belfry finds or makes ("Event ticket"); a ticket that states no VAT needs no tax
+            # Belfry finds or makes ("Event ticket"); a ticket that states no VAT needs no tax.
+            # Passes to give away (gifts.py) are lines of the same product.
             product = ensure_ticket_product(svc, env, remote)
-            untaxed = not tax and not float(o.get("vat_rate") or 0)
+            untaxed = not tax and not any(float(x.get("vat_rate") or 0) for x in lines)
         if not product or not (tax or untaxed):
             raise sales.Refused("no Odoo product or tax picked for this product")
-        unit = o["unit"] / 100
+        on_top = 0.0
         if tax and not org:
             # A person's price includes VAT. When the tax picked for people is one Odoo adds on
             # top (the same tax picked twice, say), the line carries the price before VAT, or
@@ -404,25 +406,24 @@ def _post_invoice(svc: Services, o: dict[str, Any], partner: int | None = None) 
             )
             rate = float(rows_t[0].get("amount") or 0) if rows_t else 0.0
             if rows_t and rate and not rows_t[0].get("price_include"):
-                unit = round(o["unit"] / (100 + rate), 2)
+                on_top = rate
+
+        def line_vals(x: dict[str, Any]) -> dict[str, Any]:
+            unit = round(x["unit"] / (100 + on_top), 2) if on_top else x["unit"] / 100
+            return {
+                "product_id": int(product),
+                "name": x["name"],
+                "quantity": int(x["count"]),
+                "price_unit": unit,
+                "discount": float(x.get("percent_off") or 0),
+                "tax_ids": [[6, 0, [int(tax)] if tax else []]],
+            }
+
         vals: dict[str, Any] = {
             "move_type": "out_invoice",
             "partner_id": partner or _partner(svc, remote, o, st["company"]),
             "ref": ref,
-            "invoice_line_ids": [
-                [
-                    0,
-                    0,
-                    {
-                        "product_id": int(product),
-                        "name": o["product_name"],
-                        "quantity": 1,
-                        "price_unit": unit,
-                        "discount": float(o["total"]["percent_off"]),
-                        "tax_ids": [[6, 0, [int(tax)] if tax else []]],
-                    },
-                ]
-            ],
+            "invoice_line_ids": [[0, 0, line_vals(x)] for x in lines],
         }
         b = o.get("billing") or {}
         if org and b.get("vat") and o.get("tax_id_on") in ("company_registry", "note"):
@@ -848,10 +849,7 @@ def _reissue(svc: Services, o: dict[str, Any], by: str, why: str, expect: str | 
     if paid:
         charged = int(run["charged"])  # what was paid stands
     else:
-        b = o.get("billing") or {}
-        charged = sales.split(
-            o["unit"], o.get("vat_rate") or 0, o["total"]["percent_off"], b.get("kind") or "person"
-        )["gross"]
+        charged = sales.computed_gross(o)  # line by line (passes to give away, gifts.py)
     drop = {"invoice_pdf_missing", "odoo_read_failed"}
     if total["gross"] == charged:
         drop.add("odoo_total")

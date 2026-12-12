@@ -148,11 +148,12 @@ def prepare(svc: Services, env: str = "live", force: bool = False) -> None:
 
 def clean_checkout_url(svc: Services, raw: Any) -> str:
     """The console's "Where people buy tickets": a template on the belfry's own domain with
-    only the placeholders ``{link}`` and ``{id}``; "" = none. ValueError when it is not one."""
+    only the placeholders ``{link}``, ``{id}`` and ``{invite}`` (a pass given away, gifts.py);
+    "" = none. ValueError when it is not one."""
     url = str(raw or "").strip()
     if not url:
         return ""
-    plain = url.replace("{link}", "x").replace("{id}", "x")
+    plain = url.replace("{link}", "x").replace("{id}", "x").replace("{invite}", "x")
     if len(url) > 500 or not URL_OK.match(url) or "{" in plain or "}" in plain:
         raise ValueError("not a template")
     try:
@@ -181,13 +182,26 @@ def clean_checkout_url(svc: Services, raw: Any) -> str:
 
 def checkout_url(svc: Services, ev: events.Event, t: events.Ticket, template: str = "") -> str:
     """The template filled for one ticket ("" when none is set): ``{link}`` = the event's
-    address (its slug, else its id), ``{id}`` = the ticket's d tag, both URL-encoded."""
+    address (its slug, else its id), ``{id}`` = the ticket's d tag, both URL-encoded. An
+    ``{invite}`` placeholder (gifts.py) is left out of a ticket's own address."""
     template = template or sales.settings(svc)["checkout_url"]
     if not template:
         return ""
+    template = _no_invite(template)
     return template.replace("{link}", quote(events.link_of(svc, ev), safe="")).replace(
         "{id}", quote(t.d, safe="")
     )
+
+
+def _no_invite(template: str) -> str:
+    """The template without its ``{invite}`` placeholder (and the parameter holding it)."""
+    if "{invite}" not in template:
+        return template
+    out = re.sub(r"[?&][^?&#=]*=\{invite\}(?=&|$)", "", template)
+    out = out.replace("{invite}", "")
+    if "?" not in out and "&" in out:
+        out = out.replace("&", "?", 1)
+    return out
 
 
 # ── what a ticket costs and how many are left ───────────────────────────────────────────────
@@ -440,8 +454,10 @@ def offer_url(svc: Services, f: dict[str, Any]) -> str:
     template = sales.settings(svc)["checkout_url"]
     if not template or not f.get("ticket") or not f.get("event"):
         return ""
-    url = template.replace("{link}", quote(link(svc, f["event"]), safe="")).replace(
-        "{id}", quote(f["ticket"], safe="")
+    url = (
+        _no_invite(template)
+        .replace("{link}", quote(link(svc, f["event"]), safe=""))
+        .replace("{id}", quote(f["ticket"], safe=""))
     )
     return url + ("&" if "?" in url else "?") + "offer=" + quote(f["id"], safe="")
 
@@ -535,6 +551,9 @@ def _admit(
         if o.get("offer") and o["total"]["percent_off"] == 100:
             # an approved request (in kind, sponsored) settled it, not a payment
             tags = [["paid", "offer"] if x[:1] == ["paid"] else x for x in tags]
+        elif o.get("gift_of"):
+            # a pass someone else paid for and gave away (gifts.py)
+            tags = [["paid", "gift"] if x[:1] == ["paid"] else x for x in tags]
         if not events.publish(svc, 9000, tags):
             raise RuntimeError("the event's group could not be reached")
     return "admitted"
@@ -576,7 +595,9 @@ def activate(svc: Services, o: dict[str, Any]) -> None:
 
     st = sales.store(svc)
     oid = o["id"]
-    test = sales.env_of(o) == "test"
+    # a tester's own test order. A pass given away from one (gifts.py) is a test admission too
+    # (["test", "1"], no place: _admit), for whoever took it, made like any buyer's account
+    test = sales.env_of(o) == "test" and not o.get("gift_of")
     ev = events.load(svc, o["event"])
     if ev is None:
         raise RuntimeError("the event could not be read")  # the tick tries again
@@ -629,6 +650,10 @@ def activate(svc: Services, o: dict[str, Any]) -> None:
         o = st.update(oid, bunker_url=bunker.get("bunker_url") or None)
     o = st.update(oid, state="active", activated=sales.iso(sales.now()), error=None)
     o = st.update(oid, step=sales.next_after_pass(o))
+    if o.get("extras"):
+        from . import gifts
+
+        gifts.ensure(svc, o)  # made when it was paid; here again if that failed
     if o["step"] != "invoice":  # else the receipt waits for the invoice (with its PDF)
         from . import salesmail
 

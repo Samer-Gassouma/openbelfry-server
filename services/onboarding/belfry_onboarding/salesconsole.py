@@ -235,6 +235,36 @@ REISSUE_WHY = {  # what was wrong, as the admin picks it (the buyer's words: sal
 }
 
 
+def gifts_html(svc: Services, o: dict[str, Any]) -> str:
+    """An order's other lines (passes to give away, gifts.py) and, once paid, their codes,
+    used or not; a pass given away says from which order."""
+    from . import gifts
+
+    out = ""
+    if o.get("gift_from"):
+        out += f'<br><span class="hint">given by order {E(o["gift_from"])}</span>'
+    if not o.get("extras"):
+        return out
+    for x in o.get("lines") or []:
+        if not x.get("own"):
+            out += f'<br><span class="hint">+ {int(x["count"])} × {E(x["name"])} to give away · {_money(x["total"]["gross"])}</span>'
+    rows = gifts.console_rows(svc, o)
+    if rows:
+        used = sum(1 for r in rows if r.get("used_at"))
+        items = "".join(
+            f"<li><code>{E(r['code'])}</code> · {E(r.get('name') or r['ticket'])} · "
+            + (
+                f"used {E(str(r['used_at'])[:10])} (order {E(r.get('redeemed') or '')})"
+                if r.get("used_at")
+                else "unused"
+            )
+            + "</li>"
+            for r in rows
+        )
+        out += f"<details><summary>Passes given: {used} of {len(rows)} used</summary><ul>{items}</ul></details>"
+    return out
+
+
 def _when(iso: str | None) -> str:
     return E((iso or "")[:16].replace("T", " "))
 
@@ -417,7 +447,9 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
 <label><input type="checkbox" name="tickets" value="1"{" checked" if st["tickets"] else ""}> Sell event tickets through the checkout</label>
 <p class="hint">An event's ticket with a price in {E(st["currency"])} is then paid by card or by transfer, like a pass; once paid, the buyer is admitted to the event. Off: the hosts settle the price themselves. Testers can try it while it is off.</p>{can}
 <label>Where people buy tickets <input type="text" name="checkout_url" value="{E(st["checkout_url"])}" placeholder="https://{E(svc.settings.nip05_domain)}/tickets?event={{link}}&amp;ticket={{id}}"></label>
-<p class="hint">The page of your website that runs the checkout. The public event page links each ticket that can be bought to it, with {{link}} = the event's address and {{id}} = the ticket's id. Empty: no links.</p>
+<p class="hint">The page of your website that runs the checkout. The public event page links each ticket that can be bought to it, with {{link}} = the event's address and {{id}} = the ticket's id. Empty: no links. A pass given away is sent there with {{invite}} = its code (added as invite=… when the address has no {{invite}}).</p>
+<label>Day tickets <input type="text" name="day_tickets" value="{E(" ".join(st["day_tickets"]))}" placeholder="the ids of the day tickets, separated by spaces"></label>
+<p class="hint">A pass given away "for any day" becomes one of these tickets, picked by whoever uses it. They must all have the same price. Empty: no passes for any day.</p>
 <div class="actions"><button class="btn" type="submit">Save</button></div></form></div>"""
     # ── codes
     popts = _opt("", "any product", "") + "".join(
@@ -588,10 +620,11 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
 <div class="actions"><button class="btn ghost" type="submit" name="do" value="keep_data">Clear</button></div></form></details>"""
         renote, react = reissue_html(csrf, o)
         act += react
+        what = E(o["product_name"] if o.get("ticket") else o["product"]) + gifts_html(svc, o)
         row = (
             f"<tr><td>{E(o['created'][:10])}{'<br><span class=test-mark>TEST</span>' if test else ''}</td><td>{E(o['name'])}<br><span class='hint'>{E(o['email'])}</span>"
             f"{f'<br><span class=hint>{bl}</span>' if (bl := billing_line(o.get('billing'))) else ''}</td>"
-            f"<td>{E(o['product_name'] if o.get('ticket') else o['product'])}</td><td>{_money(o['total']['gross'])}</td><td>{'invoice ' + E(inv) if inv else E(o.get('reference') or '')}{renote}</td>"
+            f"<td>{what}</td><td>{_money(o['total']['gross'])}</td><td>{'invoice ' + E(inv) if inv else E(o.get('reference') or '')}{renote}</td>"
             f"<td>{E(o['state'])}{f'<br><span class=flags>{E(flags)}</span>' if flags else ''}{erase}</td><td>{act}</td></tr>"
         )
         if test:
@@ -689,7 +722,10 @@ def register(app: FastAPI) -> None:
         except ValueError:
             return back(request, err="checkout_url_bad", at="tickets")
         on = form.get("tickets") == "1"
-        await run_in_threadpool(sales.save_settings, s, {"tickets": on, "checkout_url": url})
+        days = sales.day_tickets_of(str(form.get("day_tickets") or ""))
+        await run_in_threadpool(
+            sales.save_settings, s, {"tickets": on, "checkout_url": url, "day_tickets": days}
+        )
         log.info(
             "sales: %s turned ticket sales %s", me["name"] or "an admin", "on" if on else "off"
         )

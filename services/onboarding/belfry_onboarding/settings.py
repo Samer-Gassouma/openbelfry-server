@@ -250,6 +250,9 @@ class Settings(BaseSettings):
     accounting_issuer: str = Field(default="", alias="ACCOUNTING_ISSUER")
     # Pass tier -> product, "*" for any other line: e.g. "day=11,week=12,full=13,*=14"
     accounting_products: str = Field(default="", alias="ACCOUNTING_PRODUCTS")
+    # The day tickets a pass given away "any day" can become (gifts.py, docs/sales.md §16), when
+    # the console's own setting is empty: their d tags, separated by commas or spaces
+    sales_day_tickets: str = Field(default="", alias="SALES_DAY_TICKETS")
     accounting_tax_included: str = Field(default="", alias="ACCOUNTING_TAX_INCLUDED")
     accounting_tax_excluded: str = Field(default="", alias="ACCOUNTING_TAX_EXCLUDED")
     # Payment journals: Stripe's payouts, and payments stewards mark by hand (empty: left open)
