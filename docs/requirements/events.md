@@ -146,3 +146,9 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   account they get is saved (it has their proven address). (Owner, 2026-12-09.) (server:
   docs/checkin.md "Applying to an event"; the web chat's screens to follow, the phone apps
   only apply signed in.)
+- **EV-71** [server] A buyer can pay, in one order, for their own ticket and for extra passes
+  to give away (a given ticket, or "any day" among the event's day tickets). Each extra pass
+  becomes a single-use invitation link once the order is paid; whoever uses it gives a name
+  and an address and gets the pass with nothing to pay. Extra passes take a place only when
+  used; an unused one is a donation, never refunded. Whoever uses a link sees only the buyer's
+  first name. (docs/sales.md §16)

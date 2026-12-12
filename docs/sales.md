@@ -1210,3 +1210,106 @@ real run is in a test environment, and in production stays a preview until the o
 - **the double count**: what Odoo does with a payment registered in this journal when the
   journal has no outstanding receipts account. If it books it on the bank account at once, the
   synced line counts the money twice. The first run asks the admin to have checked this.
+
+## 16. Extra passes to give away (2026-12-12)
+
+A buyer pays once for their own ticket and for extra passes they give to other people. Once
+the order is paid, each extra pass is a single-use invitation link. Code: `gifts.py`; rule
+EV-71.
+
+### Buying
+
+`POST /api/v1/checkout` (NIP-98, as in §10) takes, next to `ticket` (the buyer's own, required):
+
+```json
+{"ticket": "<30402 d>", "name": "…", "email": "…",
+ "items": [{"ticket": "day", "count": 2}, {"ticket": "<30402 d>", "count": 1}]}
+```
+
+- `ticket` of an item: a ticket's `d` tag, or `"day"` = any one of the sales setting
+  `day_tickets`, picked later by whoever uses the link. Without `day_tickets`: 409
+  `no_day_tickets`. The day tickets on sale must all have the same price, else 409
+  `day_prices`; an "any day" pass is sold at that price.
+- `count` 1 to 50 per item, at most 50 extra passes in all; the same ticket twice adds up.
+  Anything else: 422 `invalid`. `items` with a `product` instead of a `ticket`: 422 `invalid`.
+- Never with a discount: `items` with `code` or `offer`, or when the buyer's own approved
+  request would cover the ticket (§13), is 422 `items_with_code`.
+- An extra pass is checked as on sale (409 `not_on_sale`, `unknown_ticket`…) but takes **no
+  place**: places are taken when a link is used. The buyer's own ticket takes its place as
+  before.
+- The order has **lines**: the buyer's own ticket, then one per item, each at its ticket's
+  price rules of now, with its own VAT; the order's total is their sum. Stripe Checkout gets
+  one line item per line ("2 × Day pass (any day)"); an Odoo invoice one invoice line per line
+  (the "Event ticket" product, quantity = count); without Odoo the receipt lists the lines. A
+  transfer works the same.
+- The answer, and `GET /checkout/<order>`, gain
+  `items: [{ticket, count, unit, vat, total}]` (the extra lines, in euros).
+- `POST /checkout` takes `client_id` (docs/retries.md): a repeat gets the first answer (an
+  answer that carries a session runs again and finds its own order).
+
+### The links
+
+When the order is paid (Stripe, Mark paid, an Odoo invoice paid, a late payment reopening it),
+one code per extra pass is made, once (table `gift_invites` in sales.sqlite: 12 characters
+of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, found by their SHA-256; the order, the ticket or
+`"day"`, used_at, used_by, the order made with it). A paid signal that comes again makes
+nothing more.
+
+`GET /checkout/<order>` (the buyer) then has
+`invites: [{code, ticket, url, used, used_at}]`. `url` is the console's checkout address
+(`checkout_url`) filled with `{link}` (the event; for `"day"` the buyer's event), `{id}` (the
+ticket's d, or `day`) and the new `{invite}` (the code); a template without `{invite}` gets
+`invite=<code>` added. No template: `url` is null and the receipt gives the code. The paid
+receipt lists one link per line, saying which pass each gives.
+
+`GET /api/v1/checkout/invite/<code>` — no signature, CORS as the other public sales reads
+(apex and previews), 60 a minute per address:
+
+```json
+{"ticket": "<d> | day", "event": "<event's link>", "title": "Two weeks · …",
+ "day": false, "used": false, "from": "<the buyer's first name>"}
+```
+
+Only the first name of the buyer: never the rest of the name, never an address. An unknown
+code, or one of an order that is not paid (or cancelled since): 404 `unknown_invite`.
+
+### Using a link
+
+`POST /api/v1/checkout` (NIP-98 by the browser's key, like any buyer) with
+`{"ticket", "invite": "<code>", "name", "email", "client_id"?}`. `pay`, `billing`, `code` and
+`items` are ignored (`items`: 422 `items_with_code`).
+
+- A `"day"` code: `ticket` is one of `day_tickets`; any other code: `ticket` is the code's.
+  Else 409 `invite_ticket`.
+- Admitted at once with nothing to pay: an order of its own (total 0, `gift_from` = the
+  buyer's order), a guest of the event's group like any ticket's buyer (same account rules,
+  site sessions, unproven address), its 9000 with `["paid", "gift"]`. Its receipt says whose
+  gift it was (first name).
+- A place is taken now: 409 `sold_out` when none is left (the code stays usable).
+- Once: the code is taken in the same transaction that makes the order; two tries at once,
+  one wins. A used code: 409 `invite_used`; the same key asking again gets its order (200).
+- Also 404 `unknown_invite`, 409 `not_on_sale`, `event_over`, `already`, `email_mismatch`
+  (§10's checks).
+- A code of a test order (a tester's, §9) admits as a test: `["test", "1"]`, no place, for
+  whoever uses it (a real guest account is made for them).
+
+### Never refunded
+
+An unused link is a donation: nothing is refunded and the order's total stays. Unpaid orders
+end as before (expiry, credit note on the whole invoice) and never have codes. Cancelling a
+paid order stops its unused codes.
+
+### Console
+
+Sales → Orders shows each extra line and, once paid, the codes, used or not (with the order
+made by each). Sales → Tickets has the `day_tickets` field (ticket ids separated by spaces);
+the environment variable `SALES_DAY_TICKETS` (the same, as text: commas, spaces or a JSON list)
+is used when the console has none.
+
+### Old orders
+
+An order without `lines` is one line, as before: invoices, Stripe sessions, receipts and
+reissues are unchanged for it (tested).
+
+**Not verified** against the real Stripe and Odoo: several line items in one Checkout session,
+and an invoice of several lines with quantities (the fakes accept both).
