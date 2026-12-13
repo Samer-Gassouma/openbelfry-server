@@ -134,9 +134,11 @@ know in a map (`Setting.extra`, `relay/src/setting.rs`) and an extension only pa
 it asks for; tables nobody asks for are ignored (newer builds log one warning,
 `configuration section has no registered extension`). Fields are another matter: `[auth]` and
 `[private_kinds]` are parsed with `deny_unknown_fields`. So the official image and images `-1`
-and `-2` read a file with `[auth_hosts]` exactly as before (checked on the Brussels box with
-`-2`: it starts, reloads, and accepts an AUTH for another relay), while a `hosts` field inside
-`[auth]` would have stopped them. **Image and template can therefore be rolled out in either
+and `-2` read a file with `[auth_hosts]` exactly as before (checked on 2026-12-13 on the
+Brussels box with `-2` and with the official v0.4.9 image, each on a side port with the
+rendered new template: it starts, reloads a whitelist change written in place, and accepts an
+AUTH for another relay; `-2` logs the one warning), while a `hosts` field inside `[auth]` would
+have stopped them. **Image and template can therefore be rolled out in either
 order**: old image + new template = no check; new image + old template = no check; new image
 + new template = the check.
 
@@ -170,6 +172,14 @@ is the one of `-1` and `-2`):
 
 The way back at any step: put `RELAY_IMAGE` back to `…-2` and apply. No config change is needed
 for it, and none for going forward again.
+
+`live-test/` holds the side-port test that was run against the built image before any box got
+it (`run.sh` on a box that has the image and the onboarding image; it expects itself, `live.py`,
+`hold.py`, `relay_whitelist.py` and this template in `/root/relay-build-3/live/work`, uses
+throwaway keys, containers named `relaytest3*` on 127.0.0.1:3391, and touches nothing else):
+AUTH for the relay's hosts in every spelling, for another relay, without a tag, the empty list
+and the missing section, reloads in place (new list, invalid list, a connection signed in
+before), the private-kinds rules, and the older images with the new template.
 
 ### Moving a belfry from `rnostr/rnostr:latest` (v0.4.9) to this image
 
