@@ -595,7 +595,14 @@ def test_connecting_tells_the_app_on_each_of_its_relays(apps, caplog):
         app = r.json()["app"]
         assert set(app) == {
             "id", "name", "url", "host", "image", "decrypt", "created", "used", "expires",
+            "profile", "follows", "state", "via",
         }  # fmt: skip
+        assert (app["profile"], app["follows"], app["state"], app["via"]) == (
+            True,
+            True,
+            "connected",
+            "nostrconnect",
+        )
         assert (app["name"], app["host"], app["decrypt"], app["used"]) == (
             "Git Workshop",
             "gitworkshop.dev",

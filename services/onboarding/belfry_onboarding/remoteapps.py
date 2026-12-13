@@ -14,12 +14,20 @@ listens on its own relay only and never sends the acknowledgement such an app wa
   members who have a connection there, and the answers. ``allowed`` says what an app may ask.
 
 The URI's secret is used once, for the acknowledgement, and never stored or logged.
+
+The other way round (NIP-46 started by the signer): ``POST /api/remote-apps/bunker`` makes a
+``bunker://`` link the member pastes into an app (Primal, Amethyst…). The remote-signer pubkey
+is the member's own, the relay is the belfry's bunker relay, and the secret is good for one
+``connect`` within ten minutes; only its SHA-256 is kept. ``POST /api/remote-apps/<id>/
+permissions`` changes a connection's switches (decrypt, profile, follows).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -58,6 +66,18 @@ TOKEN_SECONDS = 300
 TOUCH_SECONDS = 60
 REFRESH_SECONDS = 30.0
 URI_MAX = 4096
+LINK_SECONDS = 600  # a bunker link is good for one connect within this
+LINK_BAD = 5  # wrong secrets tried against a link before it ends
+LINK_MEMORY = 3600  # how long after a link was made an unknown app is told "invalid secret"
+CLAIMS_PER_MINUTE = 10  # connects of unknown apps read per member
+LINK_READY_SECONDS = 3.0
+NAME_MAX = 40
+# the contact list and the NIP-51 lists a Nostr app keeps for its user (the `follows` switch):
+# follows, mutes, pins, relays (NIP-65), bookmarks, search and blocked relays, interests,
+# emojis, the relays for private messages (NIP-17), follow sets and relay sets
+FOLLOW_KINDS = frozenset(
+    {3, 10000, 10001, 10002, 10003, 10006, 10007, 10015, 10030, 10050, 30000, 30002}
+)
 NO_STORE = {"Cache-Control": "no-store"}
 
 HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -67,7 +87,7 @@ HOST = re.compile(
 PATH = re.compile(r"^[A-Za-z0-9._~/%-]{0,120}$")
 PERM = re.compile(r"^[a-z0-9_]{1,40}(:[A-Za-z0-9_.-]{1,40})?$")
 PRIVATE_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home", ".corp", ".arpa")
-OPEN_METHODS = ("connect", "ping", "get_public_key", "get_relays")
+OPEN_METHODS = ("connect", "ping", "get_public_key", "get_relays", "switch_relays")
 CRYPT_METHODS = ("nip44_encrypt", "nip44_decrypt", "nip04_encrypt", "nip04_decrypt")
 DECRYPT_METHODS = ("nip44_decrypt", "nip04_decrypt")
 
@@ -315,8 +335,16 @@ def _tag(event: dict[str, Any], name: str) -> list[str]:
     ]
 
 
-def _forbidden(event: dict[str, Any], perms: list[str] | None, own: Own) -> bool:
-    """The events no remote app gets signed, whatever its perms say."""
+def _forbidden(
+    event: dict[str, Any],
+    perms: list[str] | None,
+    own: Own,
+    profile: bool | None = None,
+    follows: bool | None = None,
+) -> bool:
+    """The events no remote app gets signed, whatever its perms say. PROFILE and FOLLOWS are
+    the member's switches of a connection (kind 0; the contact list and the lists of
+    FOLLOW_KINDS); None is a connection from before them, and every other caller."""
     kind = event.get("kind")
     if kind == 27235:  # NIP-98: never for the belfry's own hosts (the API acts on this key)
         hosts = [_host(u) for u in _tag(event, "u")]
@@ -345,8 +373,19 @@ def _forbidden(event: dict[str, Any], perms: list[str] | None, own: Own) -> bool
     if kind == 24242:  # Blossom: never for the belfry's own storage, nor for "any server"
         servers = [_host(s) for s in _tag(event, "server")]
         return not servers or any(not s or s in own.blossom for s in servers)
-    if kind in (0, 3):  # the profile and the contact list: only when the app said so
-        return perms is None or f"sign_event:{kind}" not in perms
+    if isinstance(kind, int) and (8550 <= kind <= 8579 or kind in (28572, 38576)):
+        # the belfry's own kinds: approving apps (8550–8552), devices and their keys (8560–8564,
+        # 8570, 8574, 8575), encrypted conversations (8571–8573, 8576, 8577, typing 28572, a
+        # group's receipts 38576). An outside app has no part in them.
+        return True
+    if kind == 0:  # the profile: the member's switch; before it, only when the app said so
+        if profile is None:
+            return perms is None or "sign_event:0" not in perms
+        return not profile
+    if kind in FOLLOW_KINDS:  # the contact list and the other lists: the same
+        if follows is None:
+            return kind == 3 and (perms is None or "sign_event:3" not in perms)
+        return not follows
     if kind == 30078:
         # app data under the belfry's own names is the belfry's protocol: the sealed
         # conversations' anchor (belfry:sealed), the read state, the channel order, a channel's
@@ -374,9 +413,12 @@ def allowed(
     method: str,
     event: dict[str, Any] | None,
     own: Own,
+    *,
+    profile: bool | None = None,
+    follows: bool | None = None,
 ) -> bool:
-    """Whether a connection (the URI's PERMS, the member's DECRYPT choice) may have METHOD
-    done; EVENT is the template of a ``sign_event``."""
+    """Whether a connection (the URI's PERMS, the member's DECRYPT choice and their PROFILE
+    and FOLLOWS switches) may have METHOD done; EVENT is the template of a ``sign_event``."""
     if method in OPEN_METHODS:
         return True
     if method in CRYPT_METHODS:
@@ -390,7 +432,7 @@ def allowed(
         return False
     if not covered(perms, "sign_event", kind):
         return False
-    return not _forbidden(event, perms, own)
+    return not _forbidden(event, perms, own, profile, follows)
 
 
 # ── the register's rows ─────────────────────────────────────────────────────────────────────
@@ -404,8 +446,37 @@ def _now() -> int:
     return int(time.time())
 
 
+def unused(row: dict[str, Any]) -> bool:
+    """A bunker link no app connected with yet (it has no client key)."""
+    return not row.get("client")
+
+
 def expires(row: dict[str, Any]) -> int:
+    if unused(row):
+        return int(row.get("secret_until") or 0)
     return int(row.get("used") or row["created"]) + IDLE_DAYS * 86400
+
+
+def _flag(row: dict[str, Any], name: str, kind: int) -> bool:
+    """A switch as shown: the member's choice, or for a row from before the switches what
+    the app's perms said."""
+    if row.get(name) is not None:
+        return bool(row[name])
+    return f"sign_event:{kind}" in (row.get("perms") or [])
+
+
+def secret_hash(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def bunker_relay(settings: Any) -> str:
+    """The relay a bunker link names: the bunker relay as apps reach it (the first of
+    BUNKER_PUBLIC_RELAYS, else ``wss://bunker.<domain>``); "" when neither is known."""
+    for part in re.split(r"[\s,]+", str(getattr(settings, "bunker_relays", "") or "")):
+        if part.strip():
+            return part.strip().rstrip("/")
+    domain = str(getattr(settings, "nip05_domain", "") or "").strip().lower().rstrip(".")
+    return f"wss://bunker.{domain}" if domain else ""
 
 
 def live(row: dict[str, Any] | None, now: int | None = None) -> bool:
@@ -421,6 +492,10 @@ def public(row: dict[str, Any]) -> dict[str, Any]:
         "host": _host(row.get("url")) or None,
         "image": row.get("image"),
         "decrypt": bool(row.get("decrypt")),
+        "profile": _flag(row, "profile", 0),
+        "follows": _flag(row, "follows", 3),
+        "state": "pending" if unused(row) else "connected",
+        "via": row.get("via") or "nostrconnect",
         "created": int(row["created"]),
         "used": int(row["used"]) if row.get("used") else None,
         "expires": expires(row),
@@ -517,6 +592,14 @@ def _default_connect(url: str) -> Any:
     return _Guarded(url)
 
 
+def _inner_connect(url: str) -> Any:
+    """The belfry's own bunker relay at its internal address (SESSION_RELAY_URL): a name of
+    the belfry's settings, never one an app gave."""
+    from websockets.asyncio.client import connect
+
+    return connect(url, open_timeout=10, close_timeout=3, max_size=2**18, proxy=None)
+
+
 CONNECT: Connect = _default_connect  # tests put a network of fake relays here
 
 
@@ -554,7 +637,12 @@ class Hub:
         self.clock = clock
         self.sleep = sleep
         self.own = own_hosts(svc.settings)
+        self.bunker = bunker_relay(svc.settings)  # what a bunker link names
+        self.inner = str(getattr(svc.settings, "session_relay_url", "") or "").strip()
         self.rows: dict[tuple[str, str], dict[str, Any]] = {}  # (member, client) → row
+        # bunker links: who has one that was made in the last hour (member → their contact);
+        # an app nobody knows that says ``connect`` to one of them is read
+        self.linked: dict[str, int] = {}
         self.pending: dict[tuple[str, str], dict[str, Any]] = {}  # being acknowledged
         self.links: dict[str, Link] = {}
         self.seen: OrderedDict[str, None] = OrderedDict()
@@ -563,10 +651,21 @@ class Hub:
         self.tokens: dict[int, tuple[str, str, float]] = {}
         self.queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(500)
         self.handled = 0  # requests answered or refused (tests wait on it)
+        self._mirrors: set[asyncio.Task[Any]] = set()
         self._lock = asyncio.Lock()
 
     def connect(self, url: str) -> Any:
-        return (self._connect or CONNECT)(url)
+        fn = self._connect or CONNECT
+        if fn is _default_connect and url == self.bunker and self.inner:
+            return _inner_connect(self.inner)
+        return fn(url)
+
+    def _placed(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A connection made by a bunker link is on the bunker relay, whatever the relay was
+        called when the link was made (the belfry may have moved to another domain since)."""
+        if row is not None and row.get("via") == "bunker" and self.bunker:
+            row["relays"] = [self.bunker]
+        return row
 
     # the register → who is listened for, where
     async def refresh(self) -> None:
@@ -574,11 +673,24 @@ class Hub:
             rows = await run_in_threadpool(self.svc.odoo.remote_list)
             now = int(self.clock())
             found: dict[tuple[str, str], dict[str, Any]] = {}
+            linked: dict[str, int] = {}
+            stale = False
             for r in rows:  # the newest first
-                if live(r, now):
+                self._placed(r)
+                if r.get("via") == "bunker" and self.bunker:
+                    if now - int(r["created"]) < LINK_MEMORY:
+                        linked.setdefault(r["pubkey"], int(r["partner_id"]))
+                    elif unused(r):
+                        stale = True
+                if live(r, now) and not unused(r):
                     found.setdefault((r["pubkey"], r["client"]), r)
             self.rows = found
+            self.linked = linked
+            if stale:
+                with contextlib.suppress(Exception):
+                    await run_in_threadpool(self.svc.odoo.remote_prune, now - LINK_MEMORY)
             ids = {r["id"] for r in found.values()}
+            ids |= {"link:" + k for k in linked}
             for gone in [i for i in self.rates if i not in ids]:
                 self.rates.pop(gone, None)
                 self.touched.pop(gone, None)
@@ -589,6 +701,8 @@ class Hub:
         for r in [*self.rows.values(), *self.pending.values()]:
             for url in r["relays"]:
                 want.setdefault(url, set()).add(r["pubkey"])
+        for pubkey in self.linked:
+            want.setdefault(self.bunker, set()).add(pubkey)
         return {u: tuple(sorted(k)) for u, k in want.items()}
 
     async def _apply(self) -> None:
@@ -612,7 +726,7 @@ class Hub:
     def relays_for(self, relays: list[str]) -> list[str]:
         """Those of RELAYS a new connection uses: the ones in use already, and new ones while
         there is room (MAX_RELAYS over all)."""
-        used = set(self._wanted())
+        used = set(self._wanted()) - {self.bunker}  # the belfry's own relay takes no place
         room = max(0, MAX_RELAYS - len(used))
         keep = [r for r in relays if r in used]
         keep += [r for r in relays if r not in used][:room]
@@ -641,6 +755,8 @@ class Hub:
                 (r for r in [*self.rows.values(), *self.pending.values()] if r["pubkey"] == pubkey),
                 None,
             )
+            if row is None and pubkey in self.linked:
+                row = {"partner_id": self.linked[pubkey], "pubkey": pubkey}
             if row is None:
                 continue
             try:
@@ -856,10 +972,10 @@ class Hub:
         if row is None:
             return None
         fresh = await run_in_threadpool(self.svc.odoo.remote_get, row["id"])
-        if not live(fresh, int(self.clock())):
+        if not live(fresh, int(self.clock())) or unused(fresh):
             self.rows.pop(key, None)  # disconnected, or the pass closed: at once
             return None
-        return fresh
+        return self._placed(fresh)
 
     async def handle(self, url: str, e: dict[str, Any]) -> str | None:
         """One event from a relay. What was done with it: None (not a request of a connected
@@ -875,7 +991,10 @@ class Hub:
         if abs(int(self.clock()) - e["created_at"]) > MAX_AGE or len(content) > 2**17:
             return None
         row = await self._row(targets[0], client)
-        if row is None or url not in row["relays"]:
+        known = row is not None and url in row["relays"]
+        # an app nobody knows on this relay, to a member who made a bunker link
+        claim = not known and url == self.bunker and targets[0] in self.linked
+        if not known and not claim:
             return None
         try:
             genuine = event_id(e) == eid and verify_signature(e)
@@ -883,6 +1002,16 @@ class Hub:
             genuine = False
         if not genuine or not self._mark(eid):
             return None
+        if claim:
+            if self._rate("link:" + targets[0]) > CLAIMS_PER_MINUTE:
+                return "dropped"
+            try:
+                return await self._claim(url, targets[0], client, content)
+            except SignerDown as exc:
+                log.warning("remote apps: signer: %s", exc)
+                return "error"
+            finally:
+                self.handled += 1
         n = self._rate(row["id"])
         if n > 2 * REQUESTS_PER_MINUTE:
             return "dropped"  # not even read: the signer is asked nothing for it
@@ -940,17 +1069,87 @@ class Hub:
             await answer(error=result)
         return state
 
+    async def _claim(self, url: str, member_key: str, client: str, content: str) -> str:
+        """``connect`` from an app that is nobody's yet: the secret of one of the member's
+        unused bunker links makes the app that link's one client ("ack"). Anything else is
+        "invalid secret", and counts against the member's unused links."""
+        partner = self.linked[member_key]
+        ghost = {"id": "", "partner_id": partner, "pubkey": member_key, "client": client}
+        scheme = "nip04" if "?iv=" in content else "nip44"
+        try:
+            req = json.loads(await self._signer(ghost, f"{scheme}_decrypt", client, content))
+        except ValueError:
+            return "error"
+        rid = req.get("id") if isinstance(req, dict) else None
+        if not isinstance(rid, str) or len(rid) > 128:
+            return "error"
+        params = req.get("params")
+        given = ""
+        if (
+            req.get("method") == "connect"
+            and isinstance(params, list)
+            and len(params) > 1
+            and all(isinstance(p, str) for p in params)
+            and params[0].lower() == member_key
+            and len(params[1]) <= 256
+        ):
+            given = params[1]
+        now = int(self.clock())
+        rows = await run_in_threadpool(lambda: self.svc.odoo.remote_list(partner_id=partner))
+        waiting = [r for r in rows if unused(r) and live(r, now) and r.get("secret_hash")]
+        digest = secret_hash(given)
+        match = None
+        for r in waiting:  # every one compared, each in constant time
+            if hmac.compare_digest(str(r["secret_hash"]), digest) and given:
+                match = r
+        state = "gone"
+        if match is not None:
+            state = await run_in_threadpool(
+                self.svc.odoo.remote_bind, match["id"], digest, client, now
+            )
+        if state == "ok":
+            row = self._placed(await run_in_threadpool(self.svc.odoo.remote_get, match["id"]))
+            self.rows[(member_key, client)] = row
+            await self.send(url, await self.signed(row, {"id": rid, "result": "ack"}, scheme))
+            log.info("remote apps: a bunker link was used")
+            return "ok"
+        if match is None and waiting:
+            ended = await run_in_threadpool(
+                self.svc.odoo.remote_bad, [r["id"] for r in waiting], LINK_BAD
+            )
+            if ended:
+                log.info("remote apps: %d bunker link(s) ended after wrong secrets", ended)
+        await self.send(
+            url, await self.signed(ghost, {"id": rid, "error": "invalid secret"}, scheme)
+        )
+        return "refused"
+
+    def _mirror(self, row: dict[str, Any], event: dict[str, Any], token: str) -> None:
+        """A profile signed for an app is the member's profile here too: the same event, on
+        the community relay and the groups relay, behind the answer."""
+
+        def sign(template: dict[str, Any]) -> dict[str, Any]:
+            return self.svc.keycast.sign_event(token, {**template, "pubkey": row["pubkey"]})
+
+        task = asyncio.create_task(run_in_threadpool(mirror_profile, self.svc, event, sign))
+        self._mirrors.add(task)
+        task.add_done_callback(self._mirrors.discard)
+
     async def _do(self, row: dict[str, Any], method: str, params: list[str]) -> tuple[str, str]:
         """(state, the result or the error's text) of one request."""
         perms, decrypt = row.get("perms"), bool(row.get("decrypt"))
+        switches = {"profile": row.get("profile"), "follows": row.get("follows")}
         if method == "connect":
+            if row.get("via") == "bunker":  # NIP-46: a bunker link's connect is answered "ack"
+                return "ok", "ack"
             return "ok", params[1] if len(params) > 1 and params[1] else "ack"
         if method == "ping":
             return "ok", "pong"
         if method == "get_public_key":
             return "ok", row["pubkey"]
-        if method == "get_relays":
-            return "ok", "{}"
+        if method in ("get_relays", "switch_relays"):
+            # switch_relays: the signer has no other relays to move the connection to
+            return "ok", "{}" if method == "get_relays" else "null"
         if method in CRYPT_METHODS:
             if not allowed(perms, decrypt, method, None, self.own):
                 return "refused", "Not allowed"
@@ -971,7 +1170,7 @@ class Hub:
             event = _template(template, row["pubkey"], int(self.clock()))
             if event is None:
                 return "error", "Invalid params"
-            if not allowed(perms, decrypt, method, event, self.own):
+            if not allowed(perms, decrypt, method, event, self.own, **switches):
                 return "refused", "Not allowed"
             done = await self._signer(row, "sign_event", event)
             if (
@@ -980,6 +1179,9 @@ class Hub:
                 or done.get("kind") != event["kind"]
             ):
                 raise SignerDown("sign_event: not the event asked for")
+            if event["kind"] == 0:
+                with contextlib.suppress(Exception):
+                    self._mirror(row, done, await self._token(row))
             return "ok", json.dumps(done, separators=(",", ":"), ensure_ascii=False)
         return "error", "Unsupported method"
 
@@ -1035,6 +1237,28 @@ def _template(raw: Any, pubkey: str, now: int) -> dict[str, Any] | None:
     if raw.get("pubkey") not in (None, pubkey):
         return None
     return {"pubkey": pubkey, "kind": kind, "created_at": at, "tags": tags, "content": content}
+
+
+def mirror_profile(svc: Services, event: dict[str, Any], sign: Any) -> int:
+    """Publish a member's signed profile, as it is, on the community relay and the groups
+    relay (best effort): how many took it."""
+    from . import followers
+
+    done = 0
+    if svc.relay is not None:
+        try:
+            svc.relay.publish(event, sign)
+            done += 1
+        except Exception as exc:  # noqa: BLE001
+            log.warning("remote apps: profile not on the community relay: %s", type(exc).__name__)
+    try:
+        got = followers._relay(svc)
+        if got is not None:
+            got[0].publish(event, got[1])
+            done += 1
+    except Exception as exc:  # noqa: BLE001
+        log.warning("remote apps: profile not on the groups relay: %s", type(exc).__name__)
+    return done
 
 
 @contextlib.asynccontextmanager
@@ -1176,6 +1400,9 @@ def register(app: FastAPI) -> None:
             "created": now,
             "used": None,
             "revoked": False,
+            "via": "nostrconnect",
+            "profile": True,  # the defaults of a new connection (the owner, 2026-12-13)
+            "follows": True,
         }
         try:
             reached = await hub.acknowledge(row, uri["secret"])
@@ -1196,6 +1423,88 @@ def register(app: FastAPI) -> None:
         log.info("remote apps: a connection made (%d relay(s))", len(relays))
         return JSONResponse({"app": public(row)}, status_code=201, headers=NO_STORE)
 
+    @app.post(API + "/bunker")
+    async def remote_bunker(request: Request) -> JSONResponse:
+        """A bunker link: not repeatable (docs/retries.md keeps no answer that carries a
+        secret); a repeat makes another link, within the limits."""
+        s, key, partner, body = await caller(request, "POST", API + "/bunker")
+        name = body.get("name")
+        if name is not None and (
+            not isinstance(name, str) or len(name.strip()) > NAME_MAX or not _name(name)
+        ):
+            raise ApiError(422, "invalid", f"name: one line, {NAME_MAX} characters at most")
+        want = body.get("decrypt", False)
+        if not isinstance(want, bool):
+            raise ApiError(422, "invalid", "decrypt: true or false")
+        await run_in_threadpool(token_of, s, partner, key)
+        rows = await run_in_threadpool(mine, s, partner)
+        if len(rows) >= MAX_APPS:
+            raise ApiError(409, "limit", f"{MAX_APPS} apps at most: disconnect one first.")
+        if CONNECTS.over(partner):
+            raise ApiError(429, "too_many", "Too many tries. Wait a little.")
+        hub: Hub | None = getattr(request.app.state, "remote_apps", None)
+        if hub is None or not hub.bunker:
+            raise ApiError(503, "signer", "The signer isn't answering: try again in a moment.")
+        CONNECTS.count(partner)
+        now = _now()
+        secret = secrets.token_urlsafe(24)
+        row = {
+            "id": secrets.token_urlsafe(12),
+            "partner_id": partner,
+            "pubkey": key,
+            "client": "",
+            "relays": [hub.bunker],
+            "perms": None,
+            "decrypt": want,
+            "name": _name(name),
+            "url": None,
+            "image": None,
+            "created": now,
+            "used": None,
+            "revoked": False,
+            "via": "bunker",
+            "secret_hash": secret_hash(secret),
+            "secret_until": now + LINK_SECONDS,
+            "profile": True,
+            "follows": True,
+        }
+        await run_in_threadpool(s.odoo.remote_put, row)
+        await hub.refresh()
+        link = hub.links.get(hub.bunker)
+        try:  # listening before the link is shown: an app may use it at once
+            if link is None:
+                raise TimeoutError
+            await asyncio.wait_for(link.ready.wait(), LINK_READY_SECONDS)
+        except TimeoutError as exc:
+            await run_in_threadpool(lambda: s.odoo.remote_revoke(app_id=row["id"]))
+            await hub.refresh()
+            raise ApiError(
+                503, "relay", "The relay isn't answering: try again in a moment."
+            ) from exc
+        log.info("remote apps: a bunker link made")
+        out = {
+            "id": row["id"],
+            "url": f"bunker://{key}?relay={hub.bunker}&secret={secret}",
+            "expires_at": row["secret_until"],
+            "app": public(row),
+        }
+        return JSONResponse(out, status_code=201, headers=NO_STORE)
+
+    @app.post(API + "/{app_id}/permissions")
+    async def remote_permissions(request: Request, app_id: str) -> JSONResponse:
+        s, _key, partner, body = await caller(request, "POST", f"{API}/{app_id}/permissions")
+        flags = {k: body[k] for k in ("decrypt", "profile", "follows") if k in body}
+        if not all(isinstance(v, bool) for v in flags.values()):
+            raise ApiError(422, "invalid", "decrypt, profile, follows: true or false")
+        row = await run_in_threadpool(s.odoo.remote_get, app_id)
+        if row is None or int(row["partner_id"]) != partner or not live(row):
+            raise ApiError(404, "not_found", "No such app.")
+        if flags.get("decrypt"):  # only what the app could ask for at all, as at connecting
+            flags["decrypt"] = asks(row.get("perms"))["decrypt"]
+        await run_in_threadpool(s.odoo.remote_flags, app_id, flags)
+        row = await run_in_threadpool(s.odoo.remote_get, app_id)
+        return JSONResponse({"app": public(row)}, headers=NO_STORE)
+
     @app.get(API)
     async def remote_list(request: Request) -> JSONResponse:
         s, _key, partner, _ = await caller(request, "GET", API)
@@ -1215,4 +1524,13 @@ def register(app: FastAPI) -> None:
         return JSONResponse({"ok": True}, headers=NO_STORE)
 
 
-__all__ = ["register", "running", "closed", "allowed", "parse_uri", "Hub"]
+__all__ = [
+    "register",
+    "running",
+    "closed",
+    "allowed",
+    "parse_uri",
+    "Hub",
+    "bunker_relay",
+    "mirror_profile",
+]

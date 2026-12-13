@@ -158,6 +158,9 @@ def document(settings: Any) -> dict[str, Any]:
         # docs/outside-messages.md: members are reachable from any Nostr client (NIP-17,
         # NIP-04) on these relays; left out when the belfry has it off
         "outside": _outside(settings),
+        # docs/remote-apps.md: members use other Nostr apps with the belfry as their remote
+        # signer; `bunker`: it also makes bunker links (POST /api/v1/remote-apps/bunker)
+        "remote_apps": {"bunker": True},
         "mint": {"url": _url(settings.mint_public_url), "unit": settings.mint_unit}
         if settings.mint_url
         else None,

@@ -12,8 +12,20 @@ apps. The onboarding service does the NIP-46 part and asks Keycast for each oper
 `POST /api/nostr` with the member's token (`clients/keycast.py`: `sign_event`,
 `nip44_encrypt`, `nip44_decrypt`, `nip04_encrypt`, `nip04_decrypt`).
 
+There are two ways in, both NIP-46, and after either the connection is the same thing:
+
+- **the app's code** (`nostrconnect://`, started by the client): the member scans the app's QR
+  with a phone app, or pastes the address on the web or on the iPhone (the API takes the string
+  as it is: `POST /remote-apps {"uri": "nostrconnect://…"}`);
+- **a bunker link** (`bunker://`, started by the signer): the member asks the belfry for a link
+  and pastes it into the app (Primal, Amethyst, any app with "remote signer" / "bunker URL").
+  See "Bunker links" below.
+
+The member's key never leaves the signer in either (PRIV-30): the app gets signatures, never
+the key.
+
 Code: `services/onboarding/belfry_onboarding/remoteapps.py`; rows in the own register
-(`register.py`, table `remote_apps`); tests `tests/test_remote_apps.py`.
+(`register.py`, table `remote_apps`); tests `tests/test_remote_apps.py`, `tests/test_remote_apps_bunker.py`.
 
 ## Who may
 
@@ -27,9 +39,9 @@ with), on `https://belfry.<domain>/api/v1/remote-apps…` (the same routes answe
 | a guest | 403 `guest` |
 | an agent | 403 `agent` |
 | a key that is nobody's account here, a website session key included | 403 `no_pass` |
-| a member who holds their own key (preview and connect only) | 409 `own_key` |
+| a member who holds their own key (preview, connect and bunker link only) | 409 `own_key` |
 | a belfry on Odoo's register | 409 `unsupported` |
-| the signer not answering (preview and connect) | 503 `signer` |
+| the signer not answering (preview, connect and bunker link) | 503 `signer` |
 
 ## The API
 
@@ -78,10 +90,12 @@ true only when the app could ask for it at all (`asks.decrypt`); default false.
 
 Errors: those of preview; 422 `invalid` (`decrypt` not a boolean); 409 `key_taken` (this
 client key is, or once was, connected to **another** account: revoked connections count);
-409 `limit` (10 live apps per account); 429 `too_many` (10 connects an hour per account,
+409 `limit` (10 live apps per account, unused bunker links included); 429 `too_many` (10 connects an hour per account,
 counted in memory); 502 `unreachable`; 503 `signer`; 503 `relays_full` (see Limits).
 
 Connecting the same client key again for the same account replaces the old row (new `id`).
+
+A new connection starts with `profile` and `follows` on (see "The member's switches").
 
 The secret is used for the acknowledgement and then forgotten: never stored, never logged.
 
@@ -91,17 +105,49 @@ The live connections, the newest first:
 
 ```json
 {"id": "…", "name": "Git Workshop", "url": "https://gitworkshop.dev",
- "host": "gitworkshop.dev", "image": null, "decrypt": false,
+ "host": "gitworkshop.dev", "image": null,
+ "decrypt": false, "profile": true, "follows": true,
+ "state": "connected", "via": "nostrconnect",
  "created": 1795000000, "used": 1795000300, "expires": 1797592300}
 ```
 
-No keys and no relays. `used` is null until the app's first request and is written at most
-once a minute. `expires` = `used` (or `created`) + 30 days.
+No keys, no relays, no link. `used` is null until the app's first request and is written at
+most once a minute. `expires` = `used` (or `created`) + 30 days.
+
+- `state`: `connected`, or `pending` for a bunker link no app has used yet (its `expires` is
+  the end of its ten minutes; after that it is no longer listed).
+- `via`: `nostrconnect` (the app's code) or `bunker` (a bunker link).
+- `decrypt`, `profile`, `follows`: the member's switches. For a connection made before
+  `profile` and `follows` existed they show what the app's perms had asked (`sign_event:0`,
+  `sign_event:3`), which is what still applies to it.
+
+### `POST /remote-apps/bunker` `{"name"?: "Primal", "decrypt"?: false}` → 201
+
+```json
+{"id": "…", "url": "bunker://<the member's pubkey, hex>?relay=wss://bunker.<domain>&secret=<one-time secret>",
+ "expires_at": 1795000600, "app": { … as in the list, "state": "pending", "via": "bunker" }}
+```
+
+See "Bunker links". `name`: what the member calls it, one line of at most 40 characters, or
+absent. `decrypt`: a boolean, default false. Errors: 422 `invalid`; 409 `own_key`; 409 `limit`;
+429 `too_many` (links count with connects: 10 an hour per account); 503 `signer`; 503 `relay`
+(the bunker relay did not take the belfry's subscription within 3 seconds: no link is made).
+
+This call takes no `client_id` (docs/retries.md): an answer that carries a secret is never
+kept, so a repeat makes another link. The app shows the link once; it cannot be read again.
+
+### `POST /remote-apps/<id>/permissions` `{"decrypt"?: bool, "profile"?: bool, "follows"?: bool}` → `{"app": {…}}`
+
+Changes the switches named, leaves the others, and answers the connection as in the list. It
+takes effect at the app's next request. Works for a pending link too. 422 `invalid` (a value
+that is not a boolean); 404 `not_found` (someone else's, unknown, ended or lapsed). `decrypt`
+is kept true only when the app could ask for it at all, as at connecting. Setting the same
+values again changes nothing: safe to repeat.
 
 ### `POST /remote-apps/<id>/disconnect` → `{"ok": true}`
 
 Idempotent for the owner; 404 `not_found` for someone else's or an unknown id. The next
-request of the app is ignored at once.
+request of the app is ignored at once. A pending bunker link is taken back the same way.
 
 ### What else ends a connection
 
@@ -115,6 +161,99 @@ request of the app is ignored at once.
 apps decode that list strictly; a new kind of row could break released builds). Use
 `GET /remote-apps`.
 
+## Bunker links
+
+`POST /remote-apps/bunker` stores a row with no client key (`pending`) and hands out
+
+```
+bunker://<remote-signer pubkey>?relay=wss://bunker.<primary domain>&secret=<secret>
+```
+
+- **The remote-signer pubkey is the member's own pubkey**, as in the `nostrconnect://` way, so
+  `get_public_key` answers the same key. Why not a key per connection: the belfry's signer
+  (`services/signer`) listens on the bunker relay only for the bunker keys of its own
+  connections (keys derived per connection, never an account's key; its subscription is
+  `#p` = those keys and it drops anything else before any crypto), so requests addressed to a
+  member's pubkey there reach only this service: no collision. And a key per connection
+  would be a private key held by the onboarding service, which today holds none. NIP-46 allows
+  both shapes.
+- **The relay** is the belfry's bunker relay as apps reach it: the first of
+  `BUNKER_PUBLIC_RELAYS`, else `wss://bunker.<domain>`. The service itself connects to it at
+  its internal address (`SESSION_RELAY_URL`) when there is one. That relay takes kind 24133
+  from any key and must never require AUTH for writes (the phone apps depend on it too).
+  It takes none of the thirty relay places. If the belfry later moves to another domain, a
+  link's connection stays on the bunker relay under its new name; the old name reaches the
+  same relay while the old domain still answers (docs/domains.md).
+- **The secret** is 32 characters of `secrets.token_urlsafe`. Only its SHA-256 is stored; it is
+  never logged; it is in no answer but this one. It is good for **one `connect` within 10
+  minutes**.
+
+What the Hub does with a kind 24133 event on the bunker relay, `p` = a member who made a link
+in the last hour, from a client key that has no connection there:
+
+1. id, signature, age and "seen before" as for any request; at most 10 such events a minute
+   per member are read, the rest are dropped unread.
+2. It is decrypted with the member's key (NIP-44, or NIP-04 when it carries `?iv=`).
+3. `connect` with `params` = `[<the member's pubkey>, <secret>, <perms, ignored>]`: the
+   secret's hash is compared, in constant time, with each of the member's unused, unexpired
+   links. A match binds the client key to that link in one statement (the secret's hash is
+   dropped, `used` is set) and the answer is `"ack"`. The account's older connection of the
+   same client key is replaced.
+4. Anything else (a wrong secret, a used one, an expired one, another method, a client key
+   that is or was another account's) is answered `{"id", "error": "invalid secret"}` and no
+   more. A wrong secret counts against every unused link of the member (the service cannot
+   know which one was meant); **a link that counted 5 ends**.
+5. From then on the connection is a remote app like any other: same request checks, limits,
+   idle expiry, disconnect. `connect` again from the bound client answers `"ack"`.
+
+A member with no link made in the last hour is not listened for on the bunker relay, and an
+unknown app that addresses them gets no answer (nothing is decrypted for it).
+
+The perms an app names in `connect` are not kept: what a bunker-link connection may do is
+decided by the member's switches and the rules below, not by the app.
+
+Unused links are deleted from the register an hour after their time ended (they hold no client
+key, so nothing has to be remembered).
+
+## The member's switches
+
+Per connection, set at connecting (`decrypt`) and changed with
+`POST /remote-apps/<id>/permissions`:
+
+| Switch | What it opens | Default for a new connection |
+| --- | --- | --- |
+| (none) | posting: notes, reactions, articles, zap requests, the seals of NIP-17 messages… everything the rules below do not refuse | always |
+| `profile` | kind 0 | **on** |
+| `follows` | kind 3 and the lists an app keeps for its user: 10000 (mutes), 10001 (pins), 10002 (relays, NIP-65), 10003 (bookmarks), 10006, 10007 (blocked and search relays), 10015 (interests), 10030 (emojis), 10050 (relays for private messages), 30000 (follow sets), 30002 (relay sets) | **on** |
+| `decrypt` | `nip44_decrypt`, `nip04_decrypt`: the app reads what is encrypted to the member's key | **off** |
+
+Defaults decided by the owner, 2026-12-13, for both ways in. Connections made before that keep
+what they had: kind 0 and kind 3 only when the app's perms named them, the other lists open
+(`profile` and `follows` are null in the register until the member sets them).
+
+For a `nostrconnect://` app that gave perms, the perms still bound it: a switch never opens
+what the app's own code did not ask for.
+
+**A profile signed for an app is the member's profile.** After a kind 0 is signed, the service
+publishes that same signed event, unchanged, to the community relay and the groups relay (best
+effort, behind the answer), so Belfry's apps show the same name and picture. The app publishes
+it where it likes.
+
+## What the member should know
+
+- A bunker link is a one-time secret: shown once, good for ten minutes and one app. Whoever
+  has it in that time signs as the member within the rules below. An unused link can be taken
+  back (Remove).
+- The app never gets the key, and can never: call the belfry's API as the member, sign in to
+  the belfry's relays, moderate or join groups, upload to or delete from the belfry's storage,
+  touch the belfry's own settings, labels, devices or encrypted conversations.
+- Private messages between members are encrypted per conversation with keys held by the
+  members' devices (format 3, docs/encrypted.md). The account's key does not open them, so no
+  remote app can read them, with or without `decrypt`.
+- With `decrypt` on, the app reads what is encrypted to the member's key: NIP-17 and NIP-04
+  messages addressed to them (messages from people outside the belfry, and older ones).
+- Removing an app ends it at its next request.
+
 ## The signer loop (`Hub`)
 
 Started with the service (`remoteapps.running`, own register only), rebuilt from the register
@@ -122,6 +261,8 @@ at start and every 30 seconds, and at once after a connect or disconnect.
 
 - One websocket per distinct relay over all live connections, with one subscription:
   `{"kinds": [24133], "#p": [members with a connection on that relay], "since": now - 10}`.
+  On the bunker relay the members who made a bunker link in the last hour are listened for
+  too.
   A change sends a new REQ on the same socket. A relay that is down or refuses is tried again
   with backoff (1 s to 5 min) and logged once per relay per hour (its host name only).
 - Before connecting, the relay's name is looked up; an address that is not a public one
@@ -142,10 +283,11 @@ at start and every 30 seconds, and at once after a connect or disconnect.
 
 | Method | Result |
 | --- | --- |
-| `connect` | the secret the request carries in `params[1]`, else `"ack"` |
+| `connect` | a `nostrconnect://` connection: the secret the request carries in `params[1]`, else `"ack"`; a bunker-link connection: `"ack"` |
 | `ping` | `"pong"` |
 | `get_public_key` | the member's pubkey |
 | `get_relays` | `"{}"` |
+| `switch_relays` | `"null"` (the signer has no other relays to move to) |
 | `sign_event` (`params[0]` = the event as JSON) | the signed event as JSON, after the rules below; a template with someone else's `pubkey` is `Invalid params` |
 | `nip44_encrypt`, `nip04_encrypt` (`[peer pubkey, text]`) | the ciphertext |
 | `nip44_decrypt`, `nip04_decrypt` | the text; `Could not decrypt` when the signer cannot |
@@ -153,7 +295,7 @@ at start and every 30 seconds, and at once after a connect or disconnect.
 
 ## What an app may ask (`allowed`, one pure function)
 
-1. `connect`, `ping`, `get_public_key`, `get_relays`: always.
+1. `connect`, `ping`, `get_public_key`, `get_relays`, `switch_relays`: always.
 2. If the URI had `perms`, the request must be covered: `sign_event` alone covers every kind,
    `sign_event:<kind>` that kind, a method's name that method. Perms that named nothing
    readable cover nothing.
@@ -170,21 +312,43 @@ at start and every 30 seconds, and at once after a connect or disconnect.
    - kinds 9000–9009, 9021 and 9022 (NIP-29 moderation and joins).
    - kind 24242 (Blossom) whose `server` tag is the belfry's Blossom host (`BLOSSOM_PUBLIC_URL`,
      `BLOSSOM_HOSTS`, `blossom.<domain>`) or that has no `server` tag.
-   - kinds 0 and 3 unless the perms name `sign_event:0` / `sign_event:3` explicitly.
+   - kind 30078 whose `d` starts with `belfry:`, and kind 1985 in a `belfry/…` namespace (the
+     belfry's settings and decisions).
+   - kinds 8550–8579, 28572 and 38576: the belfry's own kinds (approving apps, devices and
+     their keys, encrypted conversations and their receipts, typing in them).
+   - kind 0 when `profile` is off; kind 3 and the lists above when `follows` is off. For a
+     connection from before the switches: kinds 0 and 3 unless the perms name `sign_event:0` /
+     `sign_event:3` explicitly.
+
+   "The belfry's domain" means every domain of it: the primary one, those that also answer and
+   those that redirect (docs/domains.md).
 5. A refusal answers `{"id", "error": "Not allowed"}`.
 
 Why: with rule 4 an outside app can post as the member on public relays, but cannot call the
 belfry's API as them, cannot authenticate to the members-only relays, cannot moderate or join
 groups, and cannot upload to or delete from the belfry's storage.
 
+`allowed` is also what `/api/nostr` applies to an approved outside app (`appsignin.py`), and
+`services/signer/vectors/limits.json` holds it and the signer's `limits.rs` to the same cases.
+That file is unchanged and still passes. Two things are in the service only:
+
+- the `profile` and `follows` switches exist for remote apps alone (keyword arguments of
+  `allowed`, absent for every other caller, who keeps "kinds 0 and 3 are refused");
+- the refusal of kinds 8550–8579, 28572 and 38576 is new here and applies to remote apps and
+  to `/api/nostr`. The Rust signer's `limits.rs` does not have it yet: a NIP-46 connection of
+  scope `outside` made by the signer itself is still signed these kinds. To add there, with
+  cases in `limits.json`, at the next signer change.
+
 ## Limits
 
 | What | Limit |
 | --- | --- |
-| live apps per account | 10 (409 `limit`) |
-| connects per account | 10 an hour (429 `too_many`; in memory, reset by a restart) |
+| live apps per account | 10, unused bunker links included (409 `limit`) |
+| connects and bunker links per account | 10 an hour together (429 `too_many`; in memory, reset by a restart) |
+| a bunker link | one `connect`, 10 minutes, 5 wrong secrets |
+| events of unknown apps read for a member with a recent link | 10 a minute, then dropped unread |
 | relays per URI | 8 |
-| distinct relays over all connections | 30. A new connection uses those of its relays already in use plus as many new ones as fit; when none remains: 503 `relays_full` |
+| distinct relays over all connections | 30, the bunker relay not counted. A new connection uses those of its relays already in use plus as many new ones as fit; when none remains: 503 `relays_full` |
 | requests per connection | 120 a minute, then error `Too many requests`; beyond 240 a minute requests are dropped unread (the signer is not asked to decrypt them) |
 | idle | 30 days |
 
@@ -203,7 +367,25 @@ groups, and cannot upload to or delete from the belfry's storage.
 - **The rate counters, the seen ids and the token cache are in memory**: one onboarding
   process is assumed.
 
+- **A bunker link and the bunker relay down**: no link is made (503 `relay`). Later, while the
+  relay is down, apps connected by a link get no answers; the Hub reconnects with backoff.
+- **Someone who knows a member's pubkey** can, during the hour after that member made a link,
+  have up to 10 events a minute decrypted and answered "invalid secret", and can end the
+  member's unused links with 5 wrong connects. They gain nothing else; the member makes a new
+  link.
+
 ## Not verified
+
+- Nothing of the bunker-link way ran against a real app (Primal, Amethyst, an nsec.app-style
+  client) or the real bunker relay: whether each accepts a remote-signer pubkey that equals
+  the user's pubkey, sends `connect` with `[pubkey, secret]`, accepts `"ack"`, copes with a
+  refused kind, and whether the bunker relay's limits (100 messages a second per connection)
+  and the signer's own traffic there leave room for it. `switch_relays` answering `"null"`
+  follows the NIP's text and was tried with no client.
+- Whether the released phone apps decode `GET /remote-apps` rows with the new fields
+  (`state`, `via`, `profile`, `follows`) and a `pending` row.
+- The copy of a signed kind 0 to the community relay and the groups relay ran against fakes
+  only.
 
 - Nothing ran against a real Keycast: that `POST /api/nostr` takes `nip44_encrypt`,
   `nip44_decrypt`, `nip04_encrypt`, `nip04_decrypt` with params `[pubkey, text]` and answers

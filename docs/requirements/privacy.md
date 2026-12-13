@@ -55,7 +55,7 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
   a key linked to one account is never accepted for another. (owner, 2026-11-10)
 - **PRIV-35** [server] Third-party Nostr apps signing with a member's key (remote apps) may never
   ask the belfry's own hosts or relays to authenticate, moderate groups, or sign Belfry's private
-  settings and labels; decrypting needs a per-app consent. Members only, Android only for now.
+  settings and labels; decrypting needs a per-app consent. Members only (every platform: PRIV-42).
   (owner, 2026-11-20) → docs/remote-apps.md
 - **PRIV-36** [server] The relay surface for unknown keys stays minimal: only keys vouched for by
   an existing identity or a new sign-up get on the whitelist. (owner, 2026-11-21)
@@ -64,6 +64,21 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
   any token, sets no cookie and keeps nothing about who fetched it but the time of the first
   fetch. Wherever the app explains "opened" it says that mail programs may fetch or block
   pictures on their own. (owner, 2026-11-30; MSG-83)
+
+- **PRIV-42** [all] A member uses any Nostr app that accepts a remote signer with the belfry as
+  that signer: by a bunker link the belfry makes (pasted into the app) or by the app's own code
+  (scanned or pasted), from the web, the iPhone and the Android app. The key never leaves the
+  signer (PRIV-30). Guests and agents are excluded; a member who holds their own key connects
+  the app with it. (owner, 2026-12-13; replaces "Android only" in PRIV-35) → docs/remote-apps.md
+- **PRIV-43** [all] What such an app may do, per app, with a switch the member can change at
+  any time: posting yes; the profile yes; follows and the other lists yes; reading private
+  messages **off** unless the member turns it on for that app. What PRIV-35 refuses stays
+  refused whatever the switches say, on every domain of the belfry. (owner, 2026-12-13)
+- **PRIV-44** [server] A bunker link is a one-time secret: shown once, good for one app and ten
+  minutes, ended by five wrong tries; only its hash is stored and it is never logged.
+- **PRIV-45** [all] The member sees the list of their connected apps and links not used yet,
+  each with its switches and a Remove that ends it at once. A profile changed through such an
+  app is the member's profile in Belfry's apps too.
 
 ## Admin actions
 

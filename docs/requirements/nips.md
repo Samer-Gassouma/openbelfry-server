@@ -22,7 +22,7 @@ contract is. Rule for everyone:
 | N-2 | NIP-05 | username@domain identities; `_smtp@` (mail bridge = belfry key), `_groups@` (groups key) in nostr.json | docs/mail.md |
 | N-3 | NIP-11 | relay info carries the community's name | |
 | N-4 | NIP-42 AUTH | both relays; community relay (rnostr, Belfry's build) whitelists active passes; "complete"/"absent" only count after AUTH | iOS SPEC 19.42 |
-| N-5 | NIP-46 | the signer: sessions per device (client key bound at creation); kind 24133; also the remote signer for third-party apps (`nostrconnect://`) | docs/own-signer.md, docs/remote-apps.md |
+| N-5 | NIP-46 | the signer: sessions per device (client key bound at creation); kind 24133; also the remote signer for third-party apps (`nostrconnect://` and `bunker://` links, PRIV-42) | docs/own-signer.md, docs/remote-apps.md |
 | N-6 | NIP-98 (kind 27235) | auth for every API call; short-lived token exchange planned | |
 | N-7 | NIP-86 | relay management (admins of every group) | |
 | N-8 | NIP-29 groups | channels, groups, events' and proposals' chats on zooid (patched: guests, moderategroups, applicants): 9000 9001 9002 9005 9007 9008 9021 9022, 39000–39003, `h` tag | docs/membership.md, docs/archive.md |

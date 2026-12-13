@@ -207,6 +207,20 @@ class Register(OdooApi):
             self._db.execute(
                 "ALTER TABLE group_cards ADD COLUMN join_as TEXT NOT NULL DEFAULT 'member'"
             )
+        # remote apps (docs/remote-apps.md): bunker links and the member's switches per app.
+        # Rows made before them: a nostrconnect connection, no profile / follows choice (NULL =
+        # what the app's perms said, as it was)
+        have = {r[1] for r in self._db.execute("PRAGMA table_info(remote_apps)")}
+        for column, kind in (
+            ("via", "TEXT NOT NULL DEFAULT 'nostrconnect'"),
+            ("secret_hash", "TEXT"),
+            ("secret_until", "INTEGER"),
+            ("bad", "INTEGER NOT NULL DEFAULT 0"),
+            ("profile", "INTEGER"),
+            ("follows", "INTEGER"),
+        ):
+            if column not in have:
+                self._db.execute(f"ALTER TABLE remote_apps ADD COLUMN {column} {kind}")
         self._card_full_told: dict[int, float] = {}  # invite → when the log last said "full"
         self._push_one_row_per_identity()
         self._profile_visibility_once()
@@ -3282,6 +3296,12 @@ class Register(OdooApi):
         "created",
         "used",
         "revoked",
+        "via",
+        "secret_hash",
+        "secret_until",
+        "bad",
+        "profile",
+        "follows",
     )
 
     def _remote_row(self, row: tuple[Any, ...]) -> dict[str, Any]:
@@ -3290,19 +3310,24 @@ class Register(OdooApi):
         out["perms"] = json.loads(out["perms"]) if out["perms"] is not None else None
         out["decrypt"] = bool(out["decrypt"])
         out["revoked"] = bool(out["revoked"])
+        for flag in ("profile", "follows"):  # None: a row from before the switches
+            out[flag] = None if out[flag] is None else bool(out[flag])
         return out
 
     def remote_put(self, row: dict[str, Any]) -> None:
         """Store a connection. The account's older rows for the same client key go: an app
         that connects again replaces its connection."""
+        flag = lambda v: None if v is None else (1 if v else 0)  # noqa: E731
         with self._lock:
-            self._db.execute(
-                "DELETE FROM remote_apps WHERE partner_id = ? AND client = ?",
-                (int(row["partner_id"]), row["client"]),
-            )
+            if row["client"]:  # a bunker link nobody used yet has no client key: it replaces none
+                self._db.execute(
+                    "DELETE FROM remote_apps WHERE partner_id = ? AND client = ?",
+                    (int(row["partner_id"]), row["client"]),
+                )
             self._db.execute(
                 "INSERT INTO remote_apps (id, partner_id, pubkey, client, relays, perms, decrypt,"
-                " name, url, image, created, used, revoked) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                " name, url, image, created, used, revoked, via, secret_hash, secret_until, bad,"
+                " profile, follows) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,0,?,?)",
                 (
                     row["id"],
                     int(row["partner_id"]),
@@ -3316,8 +3341,79 @@ class Register(OdooApi):
                     row.get("image"),
                     int(row["created"]),
                     row.get("used"),
+                    row.get("via") or "nostrconnect",
+                    row.get("secret_hash"),
+                    row.get("secret_until"),
+                    flag(row.get("profile")),
+                    flag(row.get("follows")),
                 ),
             )
+
+    def remote_bind(self, app_id: str, secret_hash: str, client: str, at: int) -> str:
+        """A bunker link is used: CLIENT becomes its one client key and the secret's hash goes.
+        ``ok``; ``gone`` (used, ended, expired, or another secret); ``taken`` (the key is, or
+        was, another account's). The account's older connection of the same key is replaced."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT partner_id FROM remote_apps WHERE id = ? AND client = '' AND revoked = 0"
+                " AND secret_hash = ? AND secret_until > ?",
+                (app_id, secret_hash, int(at)),
+            ).fetchone()
+            if row is None:
+                return "gone"
+            partner = int(row[0])
+            if self._db.execute(
+                "SELECT 1 FROM remote_apps WHERE client = ? AND partner_id != ? LIMIT 1",
+                (client, partner),
+            ).fetchone():
+                return "taken"
+            self._db.execute(
+                "DELETE FROM remote_apps WHERE partner_id = ? AND client = ?", (partner, client)
+            )
+            self._db.execute(
+                "UPDATE remote_apps SET client = ?, secret_hash = NULL, secret_until = NULL,"
+                " used = ? WHERE id = ?",
+                (client, int(at), app_id),
+            )
+        return "ok"
+
+    def remote_bad(self, app_ids: list[str], limit: int) -> int:
+        """A wrong secret was tried against these unused bunker links: each counts it, and one
+        that counted LIMIT ends. Returns how many ended."""
+        ended = 0
+        with self._lock:
+            for app_id in app_ids:
+                self._db.execute(
+                    "UPDATE remote_apps SET bad = bad + 1 WHERE id = ? AND client = ''", (app_id,)
+                )
+                ended += self._db.execute(
+                    "UPDATE remote_apps SET revoked = 1, secret_hash = NULL WHERE id = ?"
+                    " AND client = '' AND revoked = 0 AND bad >= ?",
+                    (app_id, int(limit)),
+                ).rowcount
+        return ended
+
+    def remote_flags(self, app_id: str, flags: dict[str, bool]) -> None:
+        """The member's switches of one connection: decrypt, profile, follows."""
+        sets = [k for k in ("decrypt", "profile", "follows") if k in flags]
+        if not sets:
+            return
+        with self._lock:
+            self._db.execute(
+                f"UPDATE remote_apps SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?",
+                (*(1 if flags[k] else 0 for k in sets), app_id),
+            )
+
+    def remote_prune(self, before: int) -> int:
+        """Bunker links nobody used and whose time ended before BEFORE go (they hold no client
+        key, so nothing has to be remembered of them)."""
+        with self._lock:
+            cur = self._db.execute(
+                "DELETE FROM remote_apps WHERE client = '' AND secret_until IS NOT NULL"
+                " AND secret_until < ?",
+                (int(before),),
+            )
+        return cur.rowcount
 
     def remote_get(self, app_id: str) -> dict[str, Any] | None:
         with self._lock:
