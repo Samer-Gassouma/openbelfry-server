@@ -127,7 +127,9 @@ def _deliver(svc: Services, m: dict[str, Any]) -> bool:
     if built and not getattr(mailer.s, "smtp_host", ""):
         # no mail provider yet: kept, tried again hourly until one is set
         subject, lines, button, files = built
-        mailer.send(m["address"], subject, lines, button=button, attachments=files)
+        mailer.send(
+            m["address"], subject, lines, button=button, attachments=files, cc=cc_of(svc, m)
+        )
         st.mail_done(
             m["id"], "no_provider" if old else "due", tried=False, next_at=None if old else hourly
         )
@@ -135,7 +137,9 @@ def _deliver(svc: Services, m: dict[str, Any]) -> bool:
     ok = False
     if built:
         subject, lines, button, files = built
-        ok = mailer.send(m["address"], subject, lines, button=button, attachments=files)
+        ok = mailer.send(
+            m["address"], subject, lines, button=button, attachments=files, cc=cc_of(svc, m)
+        )
     if ok:
         st.mail_done(m["id"], "sent")
         if m["kind"] in CANCEL_KINDS:
@@ -151,6 +155,18 @@ def _deliver(svc: Services, m: dict[str, Any]) -> bool:
     else:
         st.mail_done(m["id"], "due")
     return False
+
+
+def cc_of(svc: Services, m: dict[str, Any]) -> str | None:
+    """The sales setting ``mail_cc``, copied on every mail of this outbox to a buyer (all of
+    BUILD's kinds, a test order's too). Never on the example of a corrected invoice (it goes to
+    an admin only, ``<order>:<round>:x<n>``), nor to the copy's own address."""
+    from . import sales
+
+    if m["kind"] == "invoice_reissued" and len(str(m["ref"]).split(":")) > 2:
+        return None
+    cc = sales.settings(svc).get("mail_cc") or ""
+    return cc if cc and cc != str(m["address"]).strip().lower() else None
 
 
 TEST_LINE = "TEST ORDER: made through the test environment (Stripe's test mode). No real money."

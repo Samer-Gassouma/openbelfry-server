@@ -101,6 +101,8 @@ MSG = {
     "refunded": "Order marked refunded.",
     "erase_cleared": "The request to erase their data after the event is cleared.",
     "tickets": "Saved.",
+    "mails": "Saved.",
+    "mail_cc_bad": "That copy address is not one e-mail address.",
     "stay_reward": "Saved: what a place to stay is worth.",
     "stay_reward_off": "Saved: no offers of a place to stay are taken.",
     "stay_reward_bad": "That is not a reward rule. Its shape: "
@@ -415,6 +417,17 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
 <label>IBAN <input type="text" name="iban" value="{E(salespay.iban_spaced(st["bank_iban"]))}"></label>
 <label>BIC <input type="text" name="bic" value="{E(st["bank_bic"])}"></label>
 <div class="actions"><button class="btn" type="submit">Save</button>{'<a href="/pay">See the pay page</a>' if s["bank"] else ""}</div></form></div>"""
+    # ── the mails to buyers (salesmail.py)
+    saved = sales._param(svc, sales.SETTINGS_PARAM)
+    raw_cc = sales.mail_cc_of(saved.get("mail_cc")) if isinstance(saved, dict) else ""
+    env_cc = "" if raw_cc else st["mail_cc"]  # SALES_MAIL_CC, shown as the fallback
+    mails = f"""<h2 id="mails">Mails to buyers</h2><div class="card"><form method="post" action="{PATH}/mails" class="f">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>Closing line <input type="text" name="mail_closing" maxlength="200" value="{E(st["mail_closing"])}"></label>
+<p class="hint">One line of your own under a corrected invoice's mail. Empty: none.</p>
+<label>Copy to (Cc) <input type="email" name="mail_cc" value="{E(raw_cc)}" placeholder="{E(env_cc or "an address that gets a copy")}"></label>
+<p class="hint">Every mail to a buyer (receipts, invoices, corrected invoices, reminders, passes to give away, answers to their requests) is copied to this address. Empty: no copy{" (the server's own setting is used: " + E(env_cc) + ")" if env_cc else ""}.</p>
+<div class="actions"><button class="btn" type="submit">Save</button></div></form></div>"""
     # ── products
     prods = ""
     for p in sales.products(svc):
@@ -639,7 +652,7 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
 <table class="list test">{head}{trow}</table>"""
     body = f"""{STYLE}<div class="sales"><h1>Sales</h1>
 <p class="muted">Passes and event tickets people buy: free with a code, or paid by card or bank transfer{" against an invoice in your Odoo" if s["odoo"] else ""}.</p>
-{note}{state}{products}{tickets}{codes}{offers}{orders}{bank}</div>"""
+{note}{state}{products}{tickets}{codes}{offers}{orders}{bank}{mails}</div>"""
     return console.frame("Sales", PATH, who, body)
 
 
@@ -730,6 +743,20 @@ def register(app: FastAPI) -> None:
             "sales: %s turned ticket sales %s", me["name"] or "an admin", "on" if on else "off"
         )
         return back(request, msg="tickets", at="tickets")
+
+    @app.post("/console/sales/mails")
+    @admin_only
+    async def mails(request: Request, me: dict[str, Any], form: Any):
+        raw = str(form.get("mail_cc") or "").strip()
+        cc = sales.mail_cc_of(raw)
+        if raw and not cc:
+            return back(request, err="mail_cc_bad", at="mails")
+        closing = " ".join(str(form.get("mail_closing") or "").split())[:200]
+        await run_in_threadpool(
+            sales.save_settings, svc(request), {"mail_cc": cc, "mail_closing": closing}
+        )
+        log.info("sales: %s saved the mails to buyers", me["name"] or "an admin")
+        return back(request, msg="mails", at="mails")
 
     @app.post("/console/sales/product")
     @admin_only

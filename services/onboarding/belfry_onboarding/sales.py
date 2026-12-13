@@ -775,6 +775,10 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         # one closing line of the community's own under a corrected invoice's mail
         # (salesmail._invoice_reissued), e.g. "We are looking forward to seeing you at …!"
         "mail_closing": " ".join(str(st.get("mail_closing") or "").split())[:200],
+        # one address copied (Cc) on every sales mail to a buyer (salesmail._deliver); the
+        # console's, else SALES_MAIL_CC; "" when unset or not an address
+        "mail_cc": mail_cc_of(st.get("mail_cc"))
+        or mail_cc_of(getattr(cfg, "sales_mail_cc", "") or ""),
         # the Stripe → Odoo sync (stripesync.py, docs/sales.md §15): off until an admin turns it on
         "stripe_journal": _int(st.get("stripe_journal")),
         "stripe_journal_name": st.get("stripe_journal_name") or "",
@@ -843,6 +847,14 @@ def _env_products(spec: str) -> dict[str, int]:
         return parse_ids(spec or "")
     except ValueError:
         return {}
+
+
+def mail_cc_of(raw: Any) -> str:
+    """The sales setting ``mail_cc``: one e-mail address, lowercased; "" for anything else
+    (empty, a list, several addresses, a name with the address)."""
+    v = str(raw or "").strip().lower() if isinstance(raw, str) else ""
+    ok = v and len(v) <= 254 and EMAIL.match(v) and not any(c in v for c in ',;<>"()')
+    return v if ok else ""
 
 
 def save_settings(svc: Services, values: dict[str, Any], env: str = "live") -> None:

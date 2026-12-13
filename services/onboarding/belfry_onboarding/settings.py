@@ -253,6 +253,9 @@ class Settings(BaseSettings):
     # The day tickets a pass given away "any day" can become (gifts.py, docs/sales.md §16), when
     # the console's own setting is empty: their d tags, separated by commas or spaces
     sales_day_tickets: str = Field(default="", alias="SALES_DAY_TICKETS")
+    # One address copied (Cc) on every sales mail to a buyer (salesmail.py, docs/sales.md §5),
+    # when the console's own setting is empty. Empty: no copy
+    sales_mail_cc: str = Field(default="", alias="SALES_MAIL_CC")
     accounting_tax_included: str = Field(default="", alias="ACCOUNTING_TAX_INCLUDED")
     accounting_tax_excluded: str = Field(default="", alias="ACCOUNTING_TAX_EXCLUDED")
     # Payment journals: Stripe's payouts, and payments stewards mark by hand (empty: left open)

@@ -120,16 +120,23 @@ class Mailer:
         headers: dict[str, str] | None = None,
         attachments: list[tuple[str, bytes, str]] | None = None,
         after: list[Paragraph] | None = None,
+        cc: str | list[str] | None = None,
     ) -> bool:
         """PARAGRAPHS and FOOTER are plain text (escaped here); BUTTON is (url, label); AFTER:
-        more paragraphs, under the button; ATTACHMENTS are (file name, bytes, media type)."""
+        more paragraphs, under the button; ATTACHMENTS are (file name, bytes, media type); CC:
+        addresses copied (a ``Cc:`` header, and SMTP recipients too), never one already in TO."""
         rcpts = [to] if isinstance(to, str) else list(to)
         rcpts = [r for r in rcpts if r and "@" in r]
         if not rcpts:
             return False
+        copies = [cc] if isinstance(cc, str) else list(cc or [])
+        low = {r.strip().lower() for r in rcpts}
+        copies = [c for c in copies if c and "@" in c and c.strip().lower() not in low]
         msg = EmailMessage(policy=POLICY)
         msg["From"] = self.sender()
         msg["To"] = ", ".join(rcpts)
+        if copies:
+            msg["Cc"] = ", ".join(copies)
         msg["Subject"] = one_line(subject)[:200]
         msg["Date"] = email.utils.formatdate(localtime=False)
         msg["Message-ID"] = email.utils.make_msgid(domain=self.s.nip05_domain or "localhost")
@@ -147,6 +154,7 @@ class Mailer:
         for fname, data, mime in attachments or []:
             main, _, sub = mime.partition("/")
             msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=fname)
+        rcpts = rcpts + copies
         if not self.s.smtp_host:
             _keep(msg)
             log.warning(

@@ -465,6 +465,16 @@ made here (no sponsor checkout in this version).
   sent only once the mail provider took them (claimed first, so the tick and a request never
   both send one); retried each tick, hourly after 8 failures, given up after 3 days; with no
   mail provider yet, kept and tried hourly until one is set (3 days at most).
+- **A copy of the buyers' mails** (2026-12-13, SRV-77): the sales setting `mail_cc` (one
+  e-mail address; console Sales → "Mails to buyers", next to the closing line `mail_closing`;
+  else the environment variable `SALES_MAIL_CC`, read as text; empty or not one address = off)
+  is copied on every mail of this outbox, all to a buyer: receipts (with the links of passes to
+  give away), the order's confirmation, invoices and their PDF, corrected invoices with their
+  credit note, transfer details, reminders, the answer to a request, a stay's house. A `Cc:`
+  header and an SMTP recipient of the same message; a test order's mails too. Not copied: the
+  `[Example]` of a corrected invoice (it goes to an admin only), a mail to the copy's own
+  address, and every mail that is not a sale's (codes, sign-in, admins' alerts). The logs show
+  the copy's address masked, like any other.
 - **Active** = `core.activate_free_pass`-style activation with the product's tier, role and
   dates, the receipt mail (with the confirm-your-e-mail link when unverified) and the usual
   welcome.

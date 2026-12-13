@@ -200,3 +200,6 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   The journal Stripe is synced into is the journal card payments are registered in; changing
   it is confirmed by an admin who is told what changes, and never books anything back. All of
   the Stripe account is synced, also what other projects were paid through it.
+- **SRV-77** [server] An admin may set one address that gets a copy (Cc) of every sales mail to
+  a buyer (receipts, invoices, corrected invoices, reminders, passes to give away, answers to
+  requests); never of an admin's example or of mails that are not a sale's. (docs/sales.md §5)
