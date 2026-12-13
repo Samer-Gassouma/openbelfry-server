@@ -1342,3 +1342,40 @@ reissues are unchanged for it (tested).
 
 **Not verified** against the real Stripe and Odoo: several line items in one Checkout session,
 and an invoice of several lines with quantities (the fakes accept both).
+
+## 17. Patrons (2026-12-13)
+
+Who bought passes to give away (§16) for an event, for the website to thank them. Code:
+`patrons.py`; rule EV-72.
+
+`GET /api/v1/patrons?event=<the event's link or d>`: no signature; CORS for the apex and the
+previews like the other public sales reads; 120 a minute per address (429 `too_many`); the
+answer is kept 60 seconds per event (`Cache-Control: public, max-age=60`).
+
+```json
+{"patrons": [{"name": "…", "picture": "https://…", "two_week": 1, "day": 3, "given": 1}],
+ "anonymous": {"patrons": 1, "passes": 3},
+ "totals": {"patrons": 3, "passes": 11, "given": 1, "left": 10}}
+```
+
+- **Which orders**: paid or active, live (never a tester's), with passes to give away of that
+  event or of its day events (the events whose `a` tag points to it, as in the event's
+  activity). An "any day" pass counts for the order's event. Never an unpaid, cancelled or
+  expired order, nor one refunded (by hand, `refunded`, or a ticket refunded after admission,
+  `refunded_admitted`): such an order is left out whole, also when some of its links were used.
+- **day / two_week**: a pass for any day, or for one of the sales setting `day_tickets`, is
+  `day`; any other ticket `two_week`.
+- **One row per buyer**: their orders merged by account, else by address (lowercased). The
+  merging key is never in the answer. When any one of the buyer's orders gave the
+  `public_name` consent, the merged row is public.
+- **The name**: an organisation's name when an order was billed to one; else the profile's
+  name (kind 0 `display_name` / `name`) when the buyer has an account; else the name given at
+  checkout. A name that looks like an address or a key is no name: the row counts under
+  `anonymous`. **The picture**: the kind 0 `picture` of the buyer's account only (an `https://`
+  address), never for an organisation, never Gravatar or anything made from an address.
+- Buyers without consent are counted in `anonymous` (`patrons`, `passes`), never named.
+- `given` = links used; `totals.left` = passes not used yet (passes − given).
+- Never an address, an amount, an order, a code or a key.
+- Sorted by passes (two_week + day), most first, then by name.
+- Errors: 404 `unknown_event` (no such event, no `event`, or an event that is not public),
+  409 `unsupported` (Odoo as the register), 503 `relay` / `unavailable`.

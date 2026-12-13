@@ -154,3 +154,8 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   first name. A buyer may also buy only passes to give away, with no ticket of their own
   (they have one already, or their approved request covers it): nothing is admitted or held
   for them, never with a discount. (docs/sales.md §16)
+- **EV-72** [server] The website can thank the people who bought passes to give away for an
+  event: a public list with how many passes each bought (two weeks / day) and how many were
+  used, and totals. A buyer is named only with their consent (`public_name`), else counted
+  anonymously; never an address, an amount or an order. Test, unpaid and refunded orders never
+  count. (docs/sales.md §17)

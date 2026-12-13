@@ -327,6 +327,8 @@ PREVIEW_PATHS = re.compile(
     r"^/api/(?:products|codes/check|checkout|checkout/[^/]+|checkout/[^/]+/pay"
     # a pass someone gave away (gifts.py): read by its link's page
     r"|checkout/invite/[^/]+"
+    # who bought passes to give away for an event (patrons.py): public
+    r"|patrons"
     r"|billing|offers|offers/[^/]+|events|events/[^/]+"
     # reading the public requests and an event's activity (webrequests.py); a comment is the
     # author's own, from the real site only: /requests/<id>/comments never matches

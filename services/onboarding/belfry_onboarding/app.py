@@ -84,6 +84,7 @@ from . import (
     pages,
     passkeys,
     passlogin,
+    patrons,
     places,
     plugins,
     programme,
@@ -348,6 +349,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     events.register(app)  # <domain>/events/<link> and /api/events: Belfry events (events.py)
     sales.register(app)  # /api/products, /checkout, /codes, /offers: selling passes (sales.py)
     webrequests.register(app)  # /api/requests, /api/events/<link>/activity (webrequests.py)
+    patrons.register(app)  # /api/patrons: who bought passes to give away (patrons.py)
     sales.register_pages(app)  # belfry.<domain>/sales/confirm/<token>, /sales/thanks
     salespay.register(app)  # belfry.<domain>/pay: bank transfers with an EPC QR (salespay.py)
     salesstripe.register(app)  # belfry.<domain>/hooks/stripe: card payments (salesstripe.py)
