@@ -118,7 +118,7 @@ envelope was found in. A key is only ever used for the conversation its `p` tags
 
 People conversation, on the community relay:
 ```
-kind 8571, pubkey = a one-time key E, created_at backdated as NIP-59
+kind 8571, pubkey = a one-time key E, created_at = now (never backdated: §17.11; the relay refuses one more than 300 s off)
 tags: ["p", <account>], ["d", <alias>]
 content: JSON {<device pubkey>: nip44(conv(E secret, device pub), <seal JSON>), …}
 ```
@@ -155,7 +155,7 @@ nip44(conv(device secret, K), rumor JSON). Every holder of `k` opens it with con
 
 People conversation, one copy per person (the sender included), community relay:
 ```
-kind 8572, pubkey = a one-time key, created_at backdated as NIP-59
+kind 8572, pubkey = a one-time key, created_at = now (never backdated: §17.11; the relay refuses one more than 300 s off)
 tags: ["p", <account>], ["d", <alias of K for that account>], ["silent","1"] on the sender's own copy
 content: nip44(conv(one-time secret, K), seal JSON)
 ```
@@ -364,7 +364,7 @@ Where this section and an earlier one differ, this one counts.
 12. **Asking again:** an 8574 is sent again after 24 hours, and when another device of the
     account appears on the list. An 8575 with `["device", pubkey]` and no `e` answers the card
     for a device that never asked.
-13. **Catch-up** for 8571–8573 goes back two days before the last seen event (they are backdated).
+13. **Catch-up** for 8571–8573 went back two days before the last seen event when these were backdated. They no longer are (§17.11): a client's usual look-back is enough; a longer one does no harm.
 
 ## 17. Changes after Android's adversarial review (2026-11-23)
 
