@@ -253,6 +253,7 @@ def test_a_member_makes_a_bunker_link(apps, caplog):
         r = call(c, w.bob, f"/remote-apps/{got['id']}/permissions", {"decrypt": True})
         assert r.status_code == 404
         # belfry.json says the belfry makes such links
+        w.svc.settings.register_mode = "belfry"  # as on a belfry with its own register
         assert discovery.document(w.svc.settings)["remote_apps"] == {"bunker": True}
     # the secret: in no log line, and nowhere in the register's files
     assert secret not in caplog.text and q["secret"][0] not in caplog.text

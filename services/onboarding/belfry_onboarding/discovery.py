@@ -99,6 +99,18 @@ def _outside(settings: Any) -> dict[str, Any] | None:
     return outside.document(settings)
 
 
+def _bunker_links(settings: Any) -> bool:
+    """Whether POST /remote-apps/bunker can work here: the belfry's own register (the endpoint
+    and the Hub exist only there) and a bunker relay to name in the link."""
+    from . import remoteapps
+    from .settings import uses_register
+
+    try:
+        return bool(uses_register(settings) and remoteapps.bunker_relay(settings))
+    except Exception:  # noqa: BLE001 — a document without it rather than none
+        return False
+
+
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
     public = _url(settings.public_url)
@@ -160,7 +172,7 @@ def document(settings: Any) -> dict[str, Any]:
         "outside": _outside(settings),
         # docs/remote-apps.md: members use other Nostr apps with the belfry as their remote
         # signer; `bunker`: it also makes bunker links (POST /api/v1/remote-apps/bunker)
-        "remote_apps": {"bunker": True},
+        "remote_apps": {"bunker": _bunker_links(settings)},
         "mint": {"url": _url(settings.mint_public_url), "unit": settings.mint_unit}
         if settings.mint_url
         else None,

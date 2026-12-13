@@ -42,6 +42,22 @@ def test_discovery_document(services, client, monkeypatch):
     assert doc["skills"]["steward"] == BASE + "/skills/steward.md"
 
 
+def test_bunker_links_are_named_only_where_they_can_work(services):
+    """remote_apps.bunker: the belfry's own register (the endpoint and its Hub are only there)
+    and a bunker relay to put in the link."""
+    from belfry_onboarding import discovery
+
+    s = services.settings
+    s.nip05_domain, s.bunker_relays = "belfry.test", "wss://bunker.belfry.test"
+    s.register_mode = "belfry"
+    assert discovery.document(s)["remote_apps"] == {"bunker": True}
+    s.register_mode = "odoo"  # Odoo as the register: POST /remote-apps/bunker answers 409
+    assert discovery.document(s)["remote_apps"] == {"bunker": False}
+    s.register_mode = "belfry"
+    s.bunker_relays, s.nip05_domain = "", ""  # no relay a link could name
+    assert discovery.document(s)["remote_apps"] == {"bunker": False}
+
+
 def test_skills_are_served_by_name(services, client):
     services.settings.site_url = "https://belfry.test"
     r = client.get("/skills/steward.md")
