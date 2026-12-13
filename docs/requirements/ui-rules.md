@@ -288,3 +288,11 @@ screen and every review starts from these rules; UI-71 is their first statement.
   payload". A profile update has no separate "at the belfry" step: the belfry accepts or
   refuses it in one answer. (owner, 2026-12-05, as recorded by the canvas) →
   local/belfry-events, local/belfry-events-all
+- **UI-84** [apps] One composer. Every place where a person writes (a channel, a thread, a
+  reply, a comment on a to-do, an event's chat, a proposal, a private message, an e-mail
+  reply) uses the same composer component on that platform, with the same abilities: text,
+  pictures and files, @ people and # channel autocomplete, drafts, the outbox. A place turns an
+  ability off by an explicit option when the wire cannot carry it, never by having its own
+  copy. The same holds for every repeated part (rows, headers, sheets): one component, reused,
+  so there is less to maintain and the behaviour is the same everywhere; a new component needs
+  a reason. (Owner, 2026-12-14; strengthens UI-79.)
