@@ -92,6 +92,7 @@ def o(world, keycast, monkeypatch):
     rsvc, _p, _k, ada, ada_id, _s = world
     bob, bob_id = person(rsvc, "bob@belfry.test", "Bob")
     s = rsvc.settings
+    s.outside_messages = True  # the belfry turned it on
     s.belfry_nsec = BELFRY.secret.hex()
     s.encrypted_format = 3
     rsvc.relay.require_auth = False  # copies are signed by keys used once
@@ -240,7 +241,10 @@ def test_the_settings_are_read_as_environment_text(monkeypatch):
     monkeypatch.setenv("BELFRY_NSEC", BELFRY.secret.hex())
     monkeypatch.setenv("ENCRYPTED_FORMAT", "3")
     s = Settings(_env_file=None)
-    assert s.outside_messages is True  # the default: on
+    assert s.outside_messages is False  # the default: off, a belfry turns it on
+    assert outside.document(s) is None
+    monkeypatch.setenv("OUTSIDE_MESSAGES", "1")
+    s = Settings(_env_file=None)
     assert outside.relays(s) == [R1, R2, R3]
     assert outside.document(s) == {"messages": True, "relays": [R1, R2, R3]}
     monkeypatch.setenv("OUTSIDE_MESSAGES", "0")
@@ -256,7 +260,8 @@ def test_the_settings_are_read_as_environment_text(monkeypatch):
     monkeypatch.setenv("OUTSIDE_MESSAGES", "1")
     assert Settings(_env_file=None).outside_messages is True
     monkeypatch.setenv("OUTSIDE_MESSAGES", "")
-    assert Settings(_env_file=None).outside_messages is True
+    assert Settings(_env_file=None).outside_messages is False
+    monkeypatch.setenv("OUTSIDE_MESSAGES", "1")
     # format 1: nothing to deliver with, so not offered
     monkeypatch.setenv("ENCRYPTED_FORMAT", "1")
     assert outside.document(Settings(_env_file=None)) is None

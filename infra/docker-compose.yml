@@ -740,7 +740,7 @@ services:
       ENCRYPTED_FORMAT: ${ENCRYPTED_FORMAT:-1}
       DEVICE_LISTS: ${DEVICE_LISTS:-0}
       # docs/outside-messages.md: NIP-17 / NIP-04 messages with people outside the belfry
-      OUTSIDE_MESSAGES: ${OUTSIDE_MESSAGES:-1}
+      OUTSIDE_MESSAGES: ${OUTSIDE_MESSAGES:-0}
       OUTSIDE_RELAYS: ${OUTSIDE_RELAYS:-wss://relay.damus.io wss://nos.lol wss://relay.primal.net}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}

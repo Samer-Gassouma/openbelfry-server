@@ -176,7 +176,7 @@ class Settings(BaseSettings):
 
     # docs/outside-messages.md: any Nostr client writes to a member at their name@domain
     # (NIP-17, NIP-04), the belfry in between. "1" / "0"; needs ENCRYPTED_FORMAT=3.
-    outside_messages: bool = Field(default=True, alias="OUTSIDE_MESSAGES")
+    outside_messages: bool = Field(default=False, alias="OUTSIDE_MESSAGES")
     # The public relays members are found and written to on: wss:// addresses, spaces or commas.
     outside_relays: str = Field(
         default="wss://relay.damus.io wss://nos.lol wss://relay.primal.net",
@@ -185,10 +185,11 @@ class Settings(BaseSettings):
 
     @field_validator("outside_messages", mode="before")
     @classmethod
-    def _on_unless_zero(cls, v: object) -> object:
-        """Docker passes environment values as text; an empty one is the default (on)."""
+    def _on_only_when_asked(cls, v: object) -> object:
+        """Docker passes environment values as text; an empty one is the default (off): a
+        belfry turns this on once its members' apps know outside conversations."""
         if isinstance(v, str):
-            return v.strip().lower() not in ("0", "false", "no", "off")
+            return v.strip().lower() in ("1", "true", "yes", "on")
         return v
 
     # docs/encrypted.md §3: the belfry publishes every account's device list (kind 8570,

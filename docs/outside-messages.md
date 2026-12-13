@@ -43,7 +43,7 @@ Settings (environment text, `infra/docker-compose.yml`):
 
 | Setting | Default | |
 |---|---|---|
-| `OUTSIDE_MESSAGES` | `1` | `0` turns the whole feature off for the belfry |
+| `OUTSIDE_MESSAGES` | `0` | `1` turns the feature on for the belfry (off by default: a belfry turns it on once its members' apps show outside conversations; a member's own switch is then on by default) |
 | `OUTSIDE_RELAYS` | `wss://relay.damus.io wss://nos.lol wss://relay.primal.net` | spaces or commas; only `wss://` names on the public internet, none of the belfry's own, at most 8 |
 
 It also needs `ENCRYPTED_FORMAT=3`, the belfry's own register and the belfry key: without
