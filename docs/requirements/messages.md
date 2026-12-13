@@ -240,3 +240,9 @@ Encryption rules are in encryption.md.
   belfry" lock; conversations between members carry the end-to-end lock. The lock is only an
   icon next to the correspondent's name: it never adds a line to the header, and there is no
   "outside" chip or tag. A tap on it explains the level (MSG-98). (Owner, 2026-12-13.)
+- **MSG-104** [apps] The two locks: end-to-end (conversations between members) is a double lock;
+  through the belfry (outside Nostr people, e-mail) is the plain single lock. The sheet behind
+  each lock is a still sketch of the path the message takes (their side, the stops between,
+  your devices), each stop marked with whether it can read the message; the belfry stop carries
+  the belfry's name ("<community> Belfry"; a name already ending in "Belfry" alone). No
+  animation. (Owner, 2026-12-14.)
