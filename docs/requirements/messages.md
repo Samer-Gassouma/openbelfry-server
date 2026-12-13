@@ -235,3 +235,8 @@ Encryption rules are in encryption.md.
   files, edits. Not taken from outside: files, reactions, group chats. Limits: 30 messages an
   hour from one sender to one member, 200 an hour to one member, 60 an hour out per member,
   40 000 bytes a message.
+- **MSG-103** [apps] The outside world has one lock. Everything that passes through the belfry
+  (a conversation with an outside Nostr person, an e-mail thread) carries the same "through the
+  belfry" lock; conversations between members carry the end-to-end lock. The lock is only an
+  icon next to the correspondent's name: it never adds a line to the header, and there is no
+  "outside" chip or tag. A tap on it explains the level (MSG-98). (Owner, 2026-12-13.)
