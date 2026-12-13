@@ -1226,7 +1226,17 @@ man = d / "manifest.webmanifest"
 if name and man.is_file():
     m = json.loads(man.read_text(encoding="utf-8"))
     if m.get("name") == "Open Source Village":
-        m["name"], m["short_name"] = name, name[:12]
+        # a launcher's short name: the whole name when it fits in 12, else the words that
+        # fit, else the first word whole (never cut inside a word)
+        short = name
+        if len(name) > 12:
+            words, short = name.split(), ""
+            for w in words:
+                if len((short + " " + w).strip()) > 12:
+                    break
+                short = (short + " " + w).strip()
+            short = short or words[0]
+        m["name"], m["short_name"] = name, short
     man.write_text(json.dumps(m, indent=2), encoding="utf-8")
 PY
 }
