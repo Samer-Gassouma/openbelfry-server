@@ -67,9 +67,12 @@ TOUCH_SECONDS = 60
 REFRESH_SECONDS = 30.0
 URI_MAX = 4096
 LINK_SECONDS = 600  # a bunker link is good for one connect within this
-LINK_BAD = 5  # wrong secrets tried against a link before it ends
+LINK_BAD = 5  # wrong secrets one client key may try before it is ignored for LINK_IGNORE
+LINK_IGNORE = 3600
 LINK_MEMORY = 3600  # how long after a link was made an unknown app is told "invalid secret"
-CLAIMS_PER_MINUTE = 10  # connects of unknown apps read per member
+CLAIMS_PER_MINUTE = 10  # requests of one unknown client key read per minute
+CLAIMS_PER_MEMBER = 120  # the backstop: requests of every unknown key read per member a minute
+CLAIM_KEYS = 5000  # unknown client keys remembered (rates, wrong secrets) at a time
 LINK_READY_SECONDS = 3.0
 NAME_MAX = 40
 # the contact list and the NIP-51 lists a Nostr app keeps for its user (the `follows` switch):
@@ -432,6 +435,13 @@ def allowed(
         return False
     if not covered(perms, "sign_event", kind):
         return False
+    if kind == 22242 and not decrypt:
+        # TEMPORARY (docs/remote-apps.md "AUTH: only with private messages on"): the community
+        # relay does not check the `relay` tag of an AUTH event yet, so an AUTH signed for any
+        # relay, carrying the community relay's challenge, would let the app read the
+        # members-only relay as the member. Until the relay checks it, an AUTH is signed only
+        # for a connection the member already lets read their private messages.
+        return False
     return not _forbidden(event, perms, own, profile, follows)
 
 
@@ -616,6 +626,7 @@ class Link:
         self.challenge = ""
         self.authed = False
         self.logged = 0.0
+        self.unauthed = -3600.0  # when "no AUTH is given here" was last logged
 
 
 class SignerDown(Exception):
@@ -647,6 +658,11 @@ class Hub:
         self.links: dict[str, Link] = {}
         self.seen: OrderedDict[str, None] = OrderedDict()
         self.rates: dict[str, deque[float]] = {}
+        # apps nobody knows yet (bunker links), per client key: what they asked in the last
+        # minute, the wrong secrets they tried, and until when one is ignored. Bounded.
+        self.claims: OrderedDict[str, deque[float]] = OrderedDict()
+        self.wrong: OrderedDict[str, tuple[int, float]] = OrderedDict()
+        self.ignored: OrderedDict[str, float] = OrderedDict()
         self.touched: dict[str, float] = {}
         self.tokens: dict[int, tuple[str, str, float]] = {}
         self.queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(500)
@@ -694,6 +710,7 @@ class Hub:
             for gone in [i for i in self.rates if i not in ids]:
                 self.rates.pop(gone, None)
                 self.touched.pop(gone, None)
+            self._tidy_claims()
             await self._apply()
 
     def _wanted(self) -> dict[str, tuple[str, ...]]:
@@ -743,22 +760,46 @@ class Hub:
             link.logged = now
             log.warning("remote apps: relay %s: %s", _host(link.url), what)
 
+    def _auth_rows(self, link: Link) -> list[dict[str, Any]]:
+        """Whom an AUTH may be signed as on LINK's relay. On the belfry's own bunker relay
+        (its challenge is its own): everyone listened for. On an app's relay: only members
+        with a connection there whose private messages switch is on (TEMPORARY, see
+        ``allowed``: a hostile relay could pass on the community relay's challenge, and the
+        answer would open the members-only relay)."""
+        found: dict[str, dict[str, Any]] = {}
+        ours = bool(self.bunker) and link.url == self.bunker
+        for r in [*self.rows.values(), *self.pending.values()]:
+            if link.url not in r["relays"] or r["pubkey"] not in link.keys:
+                continue
+            if ours or r.get("decrypt"):
+                found.setdefault(r["pubkey"], r)
+        if ours:
+            for pubkey, partner in self.linked.items():
+                found.setdefault(pubkey, {"partner_id": partner, "pubkey": pubkey})
+        return [found[k] for k in sorted(found)][:5]
+
     async def _auth(self, link: Link) -> bool:
-        """Answer the relay's NIP-42 challenge as the members listened for here (a relay that
+        """Answer the relay's NIP-42 challenge as members listened for here (a relay that
         asks for it before it serves or accepts their events). Once per connection."""
         if link.authed or not link.challenge:
             return False
+        rows = self._auth_rows(link)
+        if not rows:
+            # nobody here lets an app read their private messages: no AUTH; the relay may
+            # then not serve us (said once an hour, nothing of the challenge)
+            now = self.clock()
+            if now - link.unauthed >= 3600:
+                link.unauthed = now
+                log.info(
+                    "remote apps: relay %s asks for AUTH: not given (no connection there "
+                    "with private messages on)",
+                    _host(link.url),
+                )
+            return False
         link.authed = True
         done = False
-        for pubkey in link.keys[:5]:
-            row = next(
-                (r for r in [*self.rows.values(), *self.pending.values()] if r["pubkey"] == pubkey),
-                None,
-            )
-            if row is None and pubkey in self.linked:
-                row = {"partner_id": self.linked[pubkey], "pubkey": pubkey}
-            if row is None:
-                continue
+        for row in rows:
+            pubkey = row["pubkey"]
             try:
                 token = await self._token(row)
                 event = await run_in_threadpool(
@@ -963,6 +1004,60 @@ class Hub:
         q.append(now)
         return len(q)
 
+    # apps nobody knows yet: each client key has its own count, so that a stranger can
+    # neither end a member's link nor take the real app's place in the minute
+    def _tidy_claims(self) -> None:
+        now = self.clock()
+        for key in [k for k, q in self.claims.items() if not q or now - q[-1] > 60]:
+            del self.claims[key]
+        for key in [k for k, (_n, at) in self.wrong.items() if now - at > LINK_IGNORE]:
+            del self.wrong[key]
+        for key in [k for k, until in self.ignored.items() if until <= now]:
+            del self.ignored[key]
+
+    def _claim_rate(self, client: str) -> int:
+        """How many requests this unknown client key made in the last minute, this one
+        included."""
+        now = self.clock()
+        q = self.claims.setdefault(client, deque())
+        self.claims.move_to_end(client)
+        while q and now - q[0] > 60:
+            q.popleft()
+        q.append(now)
+        while len(self.claims) > CLAIM_KEYS:
+            self.claims.popitem(last=False)
+        return len(q)
+
+    def _is_ignored(self, client: str) -> bool:
+        until = self.ignored.get(client)
+        if until is None:
+            return False
+        if until <= self.clock():
+            del self.ignored[client]
+            return False
+        return True
+
+    def _wrong_secret(self, client: str) -> None:
+        """CLIENT said ``connect`` with a secret that is no link's: the fifth within the hour
+        has that key ignored for an hour. The link itself never ends by guesses (its secret
+        is 192 random bits), so nobody can end somebody else's link."""
+        now = self.clock()
+        n, since = self.wrong.get(client, (0, now))
+        if now - since > LINK_IGNORE:
+            n, since = 0, now
+        n += 1
+        if n >= LINK_BAD:
+            self.wrong.pop(client, None)
+            self.ignored[client] = now + LINK_IGNORE
+            while len(self.ignored) > CLAIM_KEYS:
+                self.ignored.popitem(last=False)
+            log.info("remote apps: an unknown app is ignored for an hour after wrong secrets")
+            return
+        self.wrong[client] = (n, since)
+        self.wrong.move_to_end(client)
+        while len(self.wrong) > CLAIM_KEYS:
+            self.wrong.popitem(last=False)
+
     async def _row(self, member_key: str, client: str) -> dict[str, Any] | None:
         key = (member_key, client)
         row = self.pending.get(key)
@@ -996,6 +1091,8 @@ class Hub:
         claim = not known and url == self.bunker and targets[0] in self.linked
         if not known and not claim:
             return None
+        if claim and self._is_ignored(client):
+            return None  # not even its signature is checked
         try:
             genuine = event_id(e) == eid and verify_signature(e)
         except Exception:  # noqa: BLE001 — not an event
@@ -1003,7 +1100,11 @@ class Hub:
         if not genuine or not self._mark(eid):
             return None
         if claim:
-            if self._rate("link:" + targets[0]) > CLAIMS_PER_MINUTE:
+            # this client key's own count first: a stranger's flood is the stranger's alone;
+            # the member's count is only the backstop against many keys
+            if self._claim_rate(client) > CLAIMS_PER_MINUTE:
+                return "dropped"
+            if self._rate("link:" + targets[0]) > CLAIMS_PER_MEMBER:
                 return "dropped"
             try:
                 return await self._claim(url, targets[0], client, content)
@@ -1072,7 +1173,8 @@ class Hub:
     async def _claim(self, url: str, member_key: str, client: str, content: str) -> str:
         """``connect`` from an app that is nobody's yet: the secret of one of the member's
         unused bunker links makes the app that link's one client ("ack"). Anything else is
-        "invalid secret", and counts against the member's unused links."""
+        "invalid secret". A ``connect`` with a wrong secret counts against that client key
+        alone (``_wrong_secret``); nothing an unknown app sends ends a link."""
         partner = self.linked[member_key]
         ghost = {"id": "", "partner_id": partner, "pubkey": member_key, "client": client}
         scheme = "nip04" if "?iv=" in content else "nip44"
@@ -1113,12 +1215,8 @@ class Hub:
             await self.send(url, await self.signed(row, {"id": rid, "result": "ack"}, scheme))
             log.info("remote apps: a bunker link was used")
             return "ok"
-        if match is None and waiting:
-            ended = await run_in_threadpool(
-                self.svc.odoo.remote_bad, [r["id"] for r in waiting], LINK_BAD
-            )
-            if ended:
-                log.info("remote apps: %d bunker link(s) ended after wrong secrets", ended)
+        if match is None and given:
+            self._wrong_secret(client)
         await self.send(
             url, await self.signed(ghost, {"id": rid, "error": "invalid secret"}, scheme)
         )

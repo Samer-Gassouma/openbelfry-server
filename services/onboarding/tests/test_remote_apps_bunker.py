@@ -428,7 +428,7 @@ def test_the_right_secret_once_makes_the_app_the_links_client(apps, monkeypatch,
     assert "the-one-time-secret" not in caplog.text and pk(app_key) not in caplog.text
 
 
-def test_five_wrong_secrets_end_a_link(apps):
+def test_wrong_secrets_silence_the_key_that_tried_them_never_the_link(apps):
     w = apps
     me = pk(w.bob)
     row = linked(w, w.bob, w.bob_id, "right")
@@ -437,22 +437,57 @@ def test_five_wrong_secrets_end_a_link(apps):
     async def run():
         hub = await started(w)
         try:
+            # requests that are no connect with a secret count for nothing, from anybody
+            for i in range(8):
+                other = PrivateKey()
+                assert await hub.handle(B, request(other, me, "ping", rid=f"p{i}")) == "refused"
+                assert await hub.handle(B, request(other, me, "connect", [me])) == "refused"
+            assert hub.wrong == {} and hub.ignored == {}
             for i in range(4):
                 req = request(guess, me, "connect", [me, f"wrong-{i}"], rid=f"w{i}")
                 assert await hub.handle(B, req) == "refused"
                 assert last(w, guess, w.bob) == {"id": f"w{i}", "error": "invalid secret"}
+            assert await hub.handle(B, request(guess, me, "connect", [me, "wrong-4"])) == "refused"
+            # the fifth: that key is not read any more, not even its signature
+            asked = len(w.keycast.rpc)
+            assert await hub.handle(B, request(guess, me, "connect", [me, "right"])) is None
+            assert len(w.keycast.rpc) == asked
+            # the link is as it was: the member's own app connects with it
             got = w.svc.odoo.remote_get(row["id"])
-            assert got["bad"] == 4 and not got["revoked"]
-            # a connect without a secret, or naming another signer, counts too
-            assert await hub.handle(B, request(guess, me, "connect", [me])) == "refused"
-            got = w.svc.odoo.remote_get(row["id"])
-            assert got["revoked"] and got["secret_hash"] is None
-            # the right one comes too late, and is told nothing else
+            assert got["bad"] == 0 and not got["revoked"] and got["secret_hash"]
             good = PrivateKey()
-            req = request(good, me, "connect", [me, "right"], rid="late")
-            assert await hub.handle(B, req) == "refused"
-            assert last(w, good, w.bob) == {"id": "late", "error": "invalid secret"}
-            assert w.svc.odoo.remote_get(row["id"])["client"] == ""
+            req = request(good, me, "connect", [me, "right"], rid="mine")
+            assert await hub.handle(B, req) == "ok"
+            assert last(w, good, w.bob) == {"id": "mine", "result": "ack"}
+            assert w.svc.odoo.remote_get(row["id"])["client"] == pk(good)
+            # an hour later the key is read again
+            hub.ignored[pk(guess)] = hub.clock() - 1
+            assert await hub.handle(B, request(guess, me, "ping")) == "refused"
+        finally:
+            await hub.stop()
+
+    asyncio.run(run())
+
+
+def test_a_strangers_flood_does_not_take_the_real_apps_place(apps):
+    w = apps
+    me = pk(w.bob)
+    row = linked(w, w.bob, w.bob_id, "right")
+    stranger = PrivateKey()
+
+    async def run():
+        hub = await started(w)
+        try:
+            states = [
+                await hub.handle(B, request(stranger, me, "ping", rid=f"f{i}")) for i in range(30)
+            ]
+            assert states[:10] == ["refused"] * 10 and set(states[10:]) == {"dropped"}
+            asked = len(w.keycast.rpc)
+            assert await hub.handle(B, request(stranger, me, "ping")) == "dropped"
+            assert len(w.keycast.rpc) == asked  # nothing asked of the signer for it
+            good = PrivateKey()
+            assert await hub.handle(B, request(good, me, "connect", [me, "right"])) == "ok"
+            assert w.svc.odoo.remote_get(row["id"])["client"] == pk(good)
         finally:
             await hub.stop()
 
@@ -491,8 +526,8 @@ def test_a_link_lasts_ten_minutes_and_a_key_is_one_accounts(apps, monkeypatch):
             assert w.svc.odoo.remote_get(row["id"])["client"] == pk(mine)
             assert await hub.handle(B, request(mine, me, "ping")) == "ok"
             assert await hub.handle(R1, request(mine, me, "ping")) is None  # not its relay now
-            # unknown apps are read ten times a minute per member, then dropped unread
-            monkeypatch.setattr(remoteapps, "CLAIMS_PER_MINUTE", 4)
+            # the backstop: every unknown key together, per member a minute, then dropped unread
+            monkeypatch.setattr(remoteapps, "CLAIMS_PER_MEMBER", 4)
             asked = len(w.keycast.rpc)
             req = request(PrivateKey(), me, "connect", [me, "x"])
             assert await hub.handle(B, req) == "refused"  # the fourth this minute

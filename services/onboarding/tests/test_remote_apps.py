@@ -389,6 +389,10 @@ def ev(kind, *tags):
         (None, True, "sign_event", ev(22242, ["relay", "WSS://Relay.Belfry.Test:443/x"]), False),
         (None, True, "sign_event", ev(22242), False),
         (None, True, "sign_event", ev(22242, ["relay", "wss://relay.example.org"]), True),
+        # an AUTH for any relay: never while the app may not read private messages (the
+        # community relay takes an AUTH naming another relay; until it checks, docs/remote-apps.md)
+        (None, False, "sign_event", ev(22242, ["relay", "wss://relay.example.org"]), False),
+        (["sign_event:22242"], False, "sign_event", ev(22242, ["relay", "wss://x.example"]), False),
         # any host under the belfry's domain, as for NIP-98: git.<domain> admits members by AUTH
         (None, True, "sign_event", ev(22242, ["relay", "wss://git.belfry.test"]), False),
         (None, True, "sign_event", ev(22242, ["relay", "wss://belfry.test"]), False),
@@ -873,8 +877,11 @@ def test_requests_are_answered_as_the_member(apps):
                 assert (state, got) == ("refused", {"id": "no", "error": "Not allowed"}), bad
                 kinds = [e["kind"] for e in w.keycast.signed[before:]]
                 assert kinds == [24133], "only the answer was signed"
+            # an AUTH for the app's own relay: only once the member lets the app read their
+            # private messages (the community relay does not check an AUTH's relay tag yet)
             ok = {"kind": 22242, "content": "", "tags": [["relay", R1], ["challenge", "c"]]}
-            assert (await ask("sign_event", [json.dumps(ok)]))[0] == "ok"
+            state, got = await ask("sign_event", [json.dumps(ok)], rid="au")
+            assert (state, got) == ("refused", {"id": "au", "error": "Not allowed"})
             # encrypting is fine; reading is off for this connection
             other = PrivateKey()
             state, got = await ask("nip44_encrypt", [pk(other), "for you"])
@@ -1123,10 +1130,42 @@ def test_relays_one_socket_each_resubscribed_and_reconnected(apps, caplog):
     asyncio.run(run())
 
 
+def test_no_auth_for_an_apps_relay_without_private_messages_on(apps, caplog):
+    """A hostile app relay could pass on the community relay's challenge: the hub signs an
+    AUTH there only as members whose connection on that relay reads private messages."""
+    w = apps
+    connected(w, w.bob, w.bob_id, PrivateKey())  # decrypt off
+    w.net[R1].challenge = "passed-on-challenge"
+    caplog.set_level("INFO")
+
+    async def run():
+        async def nap(_s):
+            await asyncio.sleep(0.01)
+
+        before = len(w.keycast.signed)
+        hub = Hub(w.svc, sleep=nap)
+        await hub.refresh()
+        try:
+            await until(lambda: w.net[R1].opened >= 3)
+            assert w.net[R1].authed == [] and w.net[R1].filters == []
+            assert 22242 not in [e["kind"] for e in w.keycast.signed[before:]]
+            # another member, with the switch on, on the same relay: only they are named
+            connected(w, w.ada, w.ada_id, PrivateKey(), decrypt=True)
+            await hub.refresh()
+            await until(lambda: w.net[R1].authed)
+            assert [a["pubkey"] for a in w.net[R1].authed] == [pk(w.ada)]
+        finally:
+            await hub.stop()
+
+    asyncio.run(run())
+    said = [r.message for r in caplog.records if "asks for AUTH" in r.message]
+    assert len(said) == 1 and "passed-on-challenge" not in caplog.text
+
+
 def test_a_relay_that_wants_to_know_who_asks(apps):
     w = apps
     app_key = PrivateKey()
-    connected(w, w.bob, w.bob_id, app_key)
+    connected(w, w.bob, w.bob_id, app_key, decrypt=True)
     w.net[R1].challenge = "who-are-you"
 
     async def run():

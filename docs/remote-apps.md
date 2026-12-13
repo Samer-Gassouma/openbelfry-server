@@ -191,8 +191,10 @@ bunker://<remote-signer pubkey>?relay=wss://bunker.<primary domain>&secret=<secr
 What the Hub does with a kind 24133 event on the bunker relay, `p` = a member who made a link
 in the last hour, from a client key that has no connection there:
 
-1. id, signature, age and "seen before" as for any request; at most 10 such events a minute
-   per member are read, the rest are dropped unread.
+1. id, signature, age and "seen before" as for any request. Each unknown client key has its
+   own count: at most 10 of its events a minute are read, the rest are dropped unread, so a
+   stranger's flood is the stranger's alone. Behind it a backstop per member: 120 events a
+   minute from every unknown key together.
 2. It is decrypted with the member's key (NIP-44, or NIP-04 when it carries `?iv=`).
 3. `connect` with `params` = `[<the member's pubkey>, <secret>, <perms, ignored>]`: the
    secret's hash is compared, in constant time, with each of the member's unused, unexpired
@@ -201,8 +203,12 @@ in the last hour, from a client key that has no connection there:
    same client key is replaced.
 4. Anything else (a wrong secret, a used one, an expired one, another method, a client key
    that is or was another account's) is answered `{"id", "error": "invalid secret"}` and no
-   more. A wrong secret counts against every unused link of the member (the service cannot
-   know which one was meant); **a link that counted 5 ends**.
+   more. A `connect` that carries a **non-empty wrong secret** counts against **the client
+   key that sent it**: after 5 within the hour that key is ignored for an hour (its events
+   are dropped before the signature check; nothing is decrypted for it). **Nothing an unknown
+   app sends ends a link**: the secret is 192 random bits, guessing it is not a risk worth a
+   switch that would let any stranger end a member's links. (Before 2026-12-13 five signed
+   requests of any kind from anybody ended every pending link of a member.)
 5. From then on the connection is a remote app like any other: same request checks, limits,
    idle expiry, disconnect. `connect` again from the bound client answers `"ack"`.
 
@@ -268,7 +274,11 @@ at start and every 30 seconds, and at once after a connect or disconnect.
 - Before connecting, the relay's name is looked up; an address that is not a public one
   (private, loopback, link-local…) is refused and the socket goes to the address checked.
 - A relay that asks for NIP-42 before it serves or accepts (CLOSED / OK `auth-required`) gets
-  an AUTH signed as up to five of the members listened for there, once per connection.
+  an AUTH signed as up to five of the members listened for there, once per connection. On an
+  app's relay only members whose connection **on that relay** has `decrypt` on are named; when
+  there is none, no AUTH is given (logged once per relay per hour, never the challenge) and the
+  relay may then not serve the belfry. See "AUTH: only with private messages on" below. The
+  belfry's own bunker relay is exempt (its challenge is its own).
 - A request counts only when: kind 24133; exactly one `p` tag, a member's key; its author is
   the client key of a live connection of that member; it came from one of that connection's
   relays; id and signature are right; `created_at` within 2 minutes; not seen before (the last
@@ -308,6 +318,8 @@ at start and every 30 seconds, and at once after a connect or disconnect.
    - kind 22242 (NIP-42 AUTH) whose `relay` tag is the community relay, the groups relay or
      the bunker relay (from the settings, plus `relay.`, `groups-relay.`, `bunker.<domain>`),
      or that has no `relay` tag. Other relays, other subdomains included, are allowed.
+   - kind 22242 for **any** relay while the connection's `decrypt` is off (temporary, see
+     "AUTH: only with private messages on").
    - kind 24133.
    - kinds 9000–9009, 9021 and 9022 (NIP-29 moderation and joins).
    - kind 24242 (Blossom) whose `server` tag is the belfry's Blossom host (`BLOSSOM_PUBLIC_URL`,
@@ -328,6 +340,24 @@ Why: with rule 4 an outside app can post as the member on public relays, but can
 belfry's API as them, cannot authenticate to the members-only relays, cannot moderate or join
 groups, and cannot upload to or delete from the belfry's storage.
 
+### AUTH: only with private messages on (temporary)
+
+The community relay (rnostr) accepts a NIP-42 AUTH event whatever relay its `relay` tag names.
+So an AUTH signed "for `wss://anything`" that carries the community relay's challenge opens
+the members-only relay as the member: a remote app could ask for one with `sign_event`, and a
+hostile app relay could pass the community relay's challenge on to the Hub and get one back.
+Refusing the belfry's own relay names (above) does not stop either.
+
+Until the relay itself checks the `relay` tag (a relay patch, separate from this service), the
+interim rule is: a kind 22242 is signed, by `sign_event` or by the Hub for an app's relay, only
+for a connection whose `decrypt` switch is on. Such a connection can already read the member's
+private messages, so the AUTH gives it nothing it was not given by the member. Connections
+from before this rule keep the `decrypt` value they have. When the relay patch is live on every
+belfry this rule goes, and an AUTH for an outside relay is signed for any connection again.
+
+What it costs meanwhile: an app whose relay demands AUTH (private relays, some paid ones) does
+not work for a member who left "private messages" off for it.
+
 `allowed` is also what `/api/nostr` applies to an approved outside app (`appsignin.py`), and
 `services/signer/vectors/limits.json` holds it and the signer's `limits.rs` to the same cases.
 That file is unchanged and still passes. Two things are in the service only:
@@ -345,8 +375,10 @@ That file is unchanged and still passes. Two things are in the service only:
 | --- | --- |
 | live apps per account | 10, unused bunker links included (409 `limit`) |
 | connects and bunker links per account | 10 an hour together (429 `too_many`; in memory, reset by a restart) |
-| a bunker link | one `connect`, 10 minutes, 5 wrong secrets |
-| events of unknown apps read for a member with a recent link | 10 a minute, then dropped unread |
+| a bunker link | one `connect`, 10 minutes |
+| wrong secrets in `connect` per unknown client key | 5 an hour, then that key is ignored for an hour (in memory) |
+| events of one unknown client key read, for a member with a recent link | 10 a minute, then dropped unread |
+| events of every unknown key together, per such member (the backstop) | 120 a minute, then dropped unread |
 | relays per URI | 8 |
 | distinct relays over all connections | 30, the bunker relay not counted. A new connection uses those of its relays already in use plus as many new ones as fit; when none remains: 503 `relays_full` |
 | requests per connection | 120 a minute, then error `Too many requests`; beyond 240 a minute requests are dropped unread (the signer is not asked to decrypt them) |
@@ -370,9 +402,22 @@ That file is unchanged and still passes. Two things are in the service only:
 - **A bunker link and the bunker relay down**: no link is made (503 `relay`). Later, while the
   relay is down, apps connected by a link get no answers; the Hub reconnects with backoff.
 - **Someone who knows a member's pubkey** can, during the hour after that member made a link,
-  have up to 10 events a minute decrypted and answered "invalid secret", and can end the
-  member's unused links with 5 wrong connects. They gain nothing else; the member makes a new
-  link.
+  have up to 10 events a minute per client key (120 a minute over all their keys) decrypted
+  and answered "invalid secret". They cannot end a link, and they take the real app's place
+  only by filling the member's 120 a minute, which the app's retry outlasts. They gain
+  nothing else.
+
+## Known limits
+
+- **An AUTH is signed only for connections with `decrypt` on** (temporary; "AUTH: only with
+  private messages on"). A connection with `decrypt` on can still obtain an AUTH that the
+  community relay accepts, and so read the members-only relay as the member: that is within
+  what the member granted (their private messages), but it is more than "decrypt" says, and it
+  ends only with the relay patch that checks the `relay` tag.
+- The counts of unknown client keys (rates, wrong secrets, ignored keys) are in memory, at most
+  5000 keys each, the oldest forgotten first; a restart forgets them.
+- `Register.remote_bad` and the `bad` column are no longer used (kept: the column is in live
+  databases).
 
 ## Not verified
 
