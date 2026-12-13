@@ -272,3 +272,6 @@ home.
   kind 9. Nothing new is invented; an app that does not know the tags on such a kind still shows
   the text. A to-do comment keeps its 2000-character limit. Mentions on these notes notify like
   mentions in a message.
+  In a private conversation between people (kind 14 / 15, its threads, Notes) a mention is the
+  `nostr:npub…` in the text only, never a `p` tag: there every `p` is a participant. A private
+  group is a group: `p` tags as in a channel.
