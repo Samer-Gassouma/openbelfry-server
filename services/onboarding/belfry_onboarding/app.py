@@ -81,6 +81,7 @@ from . import (
     mentions,
     moderation,
     mypass,
+    outside,
     pages,
     passkeys,
     passlogin,
@@ -328,6 +329,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             actions.running(app),  # buttons on messages: the belfry answers belfry: presses
             agents.running(app),  # members' agents follow their member into channels (agents.py)
             remoteapps.running(app),  # the remote signer of members' other Nostr apps
+            outside.running(app),  # NIP-17 / NIP-04 with people outside (outside.py)
             devices.running(app),  # device lists, kind 8570 (docs/encrypted.md §3)
             dbcheck.running(app),  # the SQLite files checked every hour (dbcheck.py)
             seedcheck.running(app),  # can the signer make new accounts (seedcheck.py)
@@ -407,6 +409,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     sessionnames.register(app)  # POST /api/sessions/device (docs/encrypted.md §29)
     devices.register(app)  # /api/sessions/removed (docs/encrypted.md §16.6; devices.py)
     remoteapps.register(app)  # /api/remote-apps: sign in to other Nostr apps (remoteapps.py)
+    outside.register(app)  # /api/outside-*: messages with other Nostr clients (outside.py)
     eventchat.register(app)  # /api/events/<link>/chat, photos, links, participants
     sitenotify.register(app)  # /api/site/notifications, /notifications/<token> (sitenotify.py)
     volunteer.register(app)  # /shifts, /admin/shifts: volunteers' shifts (volunteer.py)

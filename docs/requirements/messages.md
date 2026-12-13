@@ -199,12 +199,39 @@ Encryption rules are in encryption.md.
   is looked up by NIP-05 first; a bare domain means its "_" name. A key that does not come from
   one of this belfry's own names is a direct-message target only when this belfry knows it as a
   member, agent or guest (what the device knows, then /whois): not known, a name@domain becomes
-  an e-mail, and a bare domain or a typed key is answered with "Messages to people outside this belfry aren't possible yet.";
-  no answer from the belfry, "This address could not be checked just now. Try again.", never a
-  guess. A failed lookup at one of our own names never becomes an e-mail. (The membership check
-  is the lead's ruling: an outside key cannot read this belfry's relay, so a message to it would
-  never arrive, and their answer could not come in. TEMPORARY: the owner asked the iPhone agent
-  the same day to "accept nip05 addresses to start a proper nostr dm conversation (user@domain
-  or just domain)", his example a domain outside the belfry. That needs outside direct messages
-  (delivery to the outsider's relays, a way in for their answers), proposed 2026-12-04, not
-  decided, not built.)
+  an e-mail, and a bare domain or a typed key opens an outside conversation (MSG-95; the
+  lookup is the belfry's, `POST /outside-lookup`); no answer from the belfry, "This address
+  could not be checked just now. Try again.", never a guess. A failed lookup at one of our own
+  names never becomes an e-mail. (Until 2026-12-13 an outside key was refused with "Messages to
+  people outside this belfry aren't possible yet."; replaced by MSG-95. Open: a name@domain
+  that is both a Nostr name and a mailbox elsewhere becomes an e-mail or an outside
+  conversation? To decide with the owner.)
+
+## Outside messages (owner, 2026-12-13; contract docs/outside-messages.md)
+
+- **MSG-95** [all] Any Nostr client can write to a member at their name@domain, and be
+  answered: NIP-17 (kind 14 in a gift wrap) and NIP-04 (kind 4). A member is found the standard
+  way (NIP-05 with relays, a kind 10050, a kind 10002 and their profile on public relays).
+- **MSG-96** [server] The belfry is a proxy, as for e-mail: a message from outside is opened
+  once with the member's identity key (in the signer, which the key never leaves) and at once
+  encrypted again in format 3 for the member's devices; the answer goes device → belfry in
+  format 3 and leaves as standard NIP-17. The belfry keeps no clear text: what cannot be
+  delivered yet is held as the encrypted event it came as.
+- **MSG-97** [all] Nothing changes between people of the same belfry: format 3, end to end,
+  never on a public relay. An outside conversation is never offered for somebody of this belfry.
+- **MSG-98** [apps] Two levels, shown differently and never with the same lock: "end-to-end"
+  (format 3: only the people's devices) and "through the belfry" (outside messages, like
+  e-mail: encrypted on the way, readable by the belfry's server for the moment it passes). An
+  outside conversation never shows the end-to-end lock or its words.
+- **MSG-99** [apps] A message from an outside key the person has never written to lands in a
+  "Message requests" row, not among the conversations; answering it makes it a conversation.
+  (Boards first; the server does not sort them.)
+- **MSG-100** [all] NIP-04 is answered, never started: a conversation the outside person began
+  with NIP-04 is answered with NIP-04; every conversation a member starts is NIP-17.
+- **MSG-101** [all] Each member has a switch in Me › Privacy, "Messages from other Nostr apps",
+  on by default. Off: the belfry stops listening for them and publishes empty relay lists.
+  Guests, agents and accounts that hold their own key are never reachable this way.
+- **MSG-102** [all] Not sent outside in the first version: read receipts, typing, reactions,
+  files, edits. Not taken from outside: files, reactions, group chats. Limits: 30 messages an
+  hour from one sender to one member, 200 an hour to one member, 60 an hour out per member,
+  40 000 bytes a message.

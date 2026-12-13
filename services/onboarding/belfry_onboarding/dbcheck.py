@@ -198,12 +198,13 @@ def _rebuild(svc: Any, name: str) -> None:
 
 def open_early(svc: Any) -> None:
     """Open the stores now, before the background threads start (see the module's text)."""
-    from . import devices, events, sales
+    from . import devices, events, outside, sales
 
     for name, opener in (
         ("events", events.store),
         ("sales", sales.store),
         ("devices", devices.store),
+        ("outside", outside.store),
     ):
         try:
             opener(svc)

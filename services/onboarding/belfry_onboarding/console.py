@@ -220,6 +220,10 @@ async def status_data(svc: Services) -> dict[str, Any]:
     services += await run_in_threadpool(dbcheck.status_rows, svc)
     # "New members": the signer cannot read the custody seed (seedcheck.py); no row otherwise
     services += seedcheck.status_rows(svc)
+    # "Outside messages": listening on N relays, or off (outside.py); never any content
+    from . import outside
+
+    services += outside.status_rows(svc)
     log_data = await run_in_threadpool(community.read_changelog, svc.settings.changelog_path) or {}
     entries = log_data.get("entries") or []
     code = next((e for e in entries if e.get("type") == "code"), None)

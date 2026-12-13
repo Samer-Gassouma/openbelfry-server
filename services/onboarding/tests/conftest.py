@@ -50,6 +50,19 @@ def _no_dmarc_dns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_outside_relays(monkeypatch):
+    """No test dials a public relay: the outside-messages hub (outside.py), where a test starts
+    it, finds nobody there. Its own tests give it fake relays."""
+    from belfry_onboarding import outside
+
+    def nobody(url: str):
+        raise ConnectionError("no network in tests")
+
+    monkeypatch.setattr(outside, "CONNECT", nobody)
+    outside.forget()
+
+
+@pytest.fixture(autouse=True)
 def _decisions_are_waited_for(monkeypatch):
     """An admin's decision on a request answers before its work is done (membership.decide);
     tests wait for the work, so what follows sees its result."""

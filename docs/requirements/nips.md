@@ -6,8 +6,13 @@ contract is. Rule for everyone:
 - **N-0** [all] A wire format (kind, tag, endpoint) is never invented by one platform: it comes
   from the lead or the shared SPEC; a platform that needs one asks the lead first. When one
   platform defined it first, the others copy it exactly and port its vectors. (owner, 2026-11-18)
-- **N-00** [all] Prefer an existing NIP; when none fits, use an unassigned kind or a NIP-78 /
-  NIP-32 convention under a `belfry` name, and write it in a contract before shipping.
+- **N-00** [all] Prefer an existing NIP, always. A new kind, tag or format is first discussed
+  with the owner, showing which existing NIP could carry it and what would break if it did;
+  only then an unassigned kind or a NIP-78 / NIP-32 convention under a `belfry` name, written
+  in a contract before shipping. Whatever Belfry adds must degrade gracefully for other Nostr
+  clients: they keep working with the standard part and ignore the rest. (owner, 2026-12-13,
+  strengthened with outside messages: Belfry's own format 3 is why no other client could
+  write to a member.)
 
 ## Relays and signing
 
@@ -27,6 +32,7 @@ contract is. Rule for everyone:
 | Id | Standard | Belfry's use | Contract |
 |---|---|---|---|
 | N-10 | NIP-17 / NIP-59 / NIP-44 v2 | DMs: kind 14 text, 15 files, seals 13, gift wraps 1059; `["silent","1"]` on wraps only for oneself (never pushed); NIP-04 read only | docs/sealed.md §4 |
+| N-10b | NIP-17 / NIP-04 / NIP-05 relays / NIP-65 (10002) / 10050 | outside messages: members reachable from any Nostr client; the belfry re-encrypts to format 3. Tags `outside`, `outside-from`, `outside-to`, `outside-id` on the kind 14 inside an 8572; report kind 7679 | docs/outside-messages.md |
 | N-11 | NIP-22 kind 1111 | threads in groups | docs/one-shape.md |
 | N-12 | NIP-25 / NIP-09 | reactions (7, with `k` of the target), deletions (5); 9005 in groups | |
 | N-13 | kind 1010 (Belfry) | message edits: only the author's latest counts; keeps imeta / topic tags | |

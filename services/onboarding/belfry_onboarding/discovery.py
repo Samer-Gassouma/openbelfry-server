@@ -93,6 +93,12 @@ def moved(settings: Any, headers: Any) -> dict[str, str] | None:
     return {"from": old, "to": to} if old and to else None
 
 
+def _outside(settings: Any) -> dict[str, Any] | None:
+    from . import outside
+
+    return outside.document(settings)
+
+
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
     public = _url(settings.public_url)
@@ -149,6 +155,9 @@ def document(settings: Any) -> dict[str, Any]:
         # docs/encrypted.md §12: the format apps write in encrypted conversations (1 = the
         # letterbox keys of docs/sealed.md, 3 = a key per conversation); they read both
         "encrypted": {"format": 3 if getattr(settings, "encrypted_format", 1) == 3 else 1},
+        # docs/outside-messages.md: members are reachable from any Nostr client (NIP-17,
+        # NIP-04) on these relays; left out when the belfry has it off
+        "outside": _outside(settings),
         "mint": {"url": _url(settings.mint_public_url), "unit": settings.mint_unit}
         if settings.mint_url
         else None,

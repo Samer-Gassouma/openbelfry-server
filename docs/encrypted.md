@@ -7,6 +7,10 @@ Screens: the canvas "Encrypted conversations".
 
 Build order set by Xavier: web, then Android, then iOS, each after his confirmation.
 
+> Messages with people outside the belfry (any Nostr client, NIP-17 / NIP-04) are not format 3
+> on their side: the belfry re-encrypts them, as it does e-mail. See
+> [outside-messages.md](outside-messages.md).
+
 ## 1. In one page
 
 - Every device (a browser, an installed app) makes its own key when it signs in. That key never

@@ -1522,6 +1522,14 @@ def handle_encrypted(svc: Services, event: dict[str, Any]) -> None:
         rumor = enc.open_for(svc, _belfry(svc).secret, event)
     except enc.Later as exc:
         raise Later(str(exc)) from exc
+    from . import outside
+
+    if outside.is_out(rumor):
+        # a direct message for somebody outside the belfry (docs/outside-messages.md §4)
+        outside.handle_out(svc, rumor)
+        return
+    if not svc.settings.mail_in:
+        return  # this belfry takes and sends no mail (MAIL_IN=0), as before
     handle_mail(svc, rumor["pubkey"], rumor, event["id"], encrypted=True)
 
 
@@ -1668,7 +1676,12 @@ async def listen_encrypted(app: FastAPI) -> None:
 
     svc: Services = app.state.services
     key = homepage.belfry_key(svc.settings)
-    if not svc.settings.relay_url or key is None or not svc.settings.mail_in:
+    from . import outside
+
+    # also the way out of members' messages for people outside (docs/outside-messages.md),
+    # which a belfry that takes no mail still has
+    wanted = svc.settings.mail_in or outside.configured(svc.settings)
+    if not svc.settings.relay_url or key is None or not wanted:
         return
     me = key.public_key_xonly.format().hex()
     seen: dict[str, float] = {}
@@ -1729,9 +1742,14 @@ async def member_name(services: Any, name: str) -> JSONResponse:
         return JSONResponse({"names": {}}, status_code=503, headers={**cors, "Retry-After": "5"})
     if not pub:
         return JSONResponse({"names": {}}, headers=cors)
-    return JSONResponse(
-        {"names": {low: pub}}, headers={**cors, "Cache-Control": "public, max-age=60"}
-    )
+    from . import outside
+
+    # docs/outside-messages.md: where any Nostr client writes to this member (NIP-05 relays)
+    found = await run_in_threadpool(outside.name_relays, services, pub)
+    body: dict[str, Any] = {"names": {low: pub}}
+    if found:
+        body["relays"] = {pub: found}
+    return JSONResponse(body, headers={**cors, "Cache-Control": "public, max-age=60"})
 
 
 def register(app: FastAPI) -> None:
