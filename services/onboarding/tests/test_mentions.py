@@ -167,3 +167,52 @@ def test_a_digest_groups_per_channel_and_links_what_the_messages_say(world):
     assert 'href="https://chat.belfry.test/#/c/kitchen/thread/root1"' in page
     assert "you were mentioned 3 times" in page and page.count("Reply →") == 3
     assert "Ana: See https://example.org/menu, and #general for #soup <b>now</b>" in text
+
+
+def test_a_comment_on_a_to_do_that_names_someone_is_in_the_digest(world):
+    """CH-101: a 2103 with the member's key in a p tag is a mention; without one it is not."""
+    svc, relay, ids = world
+    morning = dt.datetime(2026, 11, 10, 9, 0, tzinfo=TZ)
+    at = int(morning.timestamp()) - 3600
+    tags = [["e", "t1"], ["t", "list"], ["h", "garden"]]
+    relay.events += [
+        {
+            "id": "c1",
+            "kind": 2103,
+            "pubkey": ANA,
+            "created_at": at,
+            "tags": tags + [["p", BOB]],
+            "content": f"nostr:{hex_to_npub(BOB)} is this done?",
+        },
+        {
+            "id": "c2",
+            "kind": 2103,
+            "pubkey": ANA,
+            "created_at": at + 1,
+            "tags": tags,
+            "content": "no mention here",
+        },
+        {
+            "id": "c3",
+            "kind": 2103,
+            "pubkey": BOB,
+            "created_at": at + 2,
+            "tags": tags + [["p", BOB]],
+            "content": "my own note",
+        },
+    ]
+    mention(relay, at + 3, eid="m1")
+    mailer.SENT.clear()
+    mentions.morning(svc, morning)
+    assert len(mailer.SENT) == 1 and mailer.SENT[-1]["To"] == "bob@example.org"
+    msg = mailer.SENT[-1]
+    assert "2 mentions on" in msg["Subject"]
+    text = msg.get_body(preferencelist=("plain",)).get_content()
+    assert "Ana in a comment on a to-do: @Bob is this done?" in text
+    assert "Reply: https://chat.belfry.test/#/c/garden/todo/t1" in text
+    assert "no mention here" not in text and "my own note" not in text
+    assert "Ana: Can you water the plants, @Bob?" in text  # a message, as before
+    assert "Reply: https://chat.belfry.test/#/c/garden/m/m1" in text
+    page = msg.get_body(preferencelist=("html",)).get_content()
+    assert "<b>Ana</b> in a comment on a to-do · " in page
+    assert 'href="https://chat.belfry.test/#/c/garden/todo/t1"' in page

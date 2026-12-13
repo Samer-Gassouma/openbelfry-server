@@ -22,7 +22,8 @@ merges and returns them: the switches ``dms``, ``mentions`` (mentions and replie
 mentions | off} (``default`` removes the entry). Kept as register param ``belfry.push.<partner>``.
 
 **Watcher.** Two live subscriptions, reconnecting with backoff: the groups relay as the groups
-key (its owner: it reads every group, closed pods too) for kinds 9, 1111 and 1985 labels
+key (its owner: it reads every group, closed pods too) for kinds 9, 1111, 2103 (a comment on a
+to-do: only the people it mentions are told, as a ``mention``) and 1985 labels
 ``belfry/pin``; the community relay as the belfry key for gift wraps (1059) to people with a
 device. Each event is handled once (ids kept in memory). Group events older than ``MAX_AGE`` on
 arrival are skipped; events the relay sends before EOSE are history on the first connection
@@ -94,6 +95,7 @@ PRUNE_SECONDS = 3600
 WRAP_WINDOW = 3 * 86400  # gift wraps are backdated up to two days (NIP-59)
 NPUB = re.compile(r"nostr:(npub1[02-9ac-hj-np-z]+)")
 URGENT = {"dm", "mention", "reply", "announcement"}
+TODO_COMMENT = 2103  # a comment on a to-do: mentions in it notify like a message's (CH-101)
 ENC_MSG = 8572  # docs/encrypted.md §6: an encrypted message (format 3)
 DM_GAP = 5.0  # seconds: one push per person for a burst of 8572s
 
@@ -580,6 +582,8 @@ class Watcher:
             return [] if silent else self.encrypted(e)
         if e.get("kind") in (9, 1111):
             return self.message(e)
+        if e.get("kind") == TODO_COMMENT:
+            return self.comment(e)
         if e.get("kind") == 1985:
             return self.pin(e)
         return []
@@ -658,6 +662,24 @@ class Watcher:
             else:
                 kinds[k] = "message"
         return self._send_group(e, h, rcpt, kinds, e)
+
+    def comment(self, e: dict[str, Any]) -> list[tuple[str, str]]:
+        """A comment on a to-do (kind 2103, CH-101): the people it names (a ``p`` tag or
+        ``nostr:npub…`` in the text) get a ``mention``, by the rules of a mention in a message
+        of that channel. Nobody else is told: a comment without a mention never notifies."""
+        from .nostr import to_hex_pubkey
+
+        h = _tag(e, "h")
+        if not h:
+            return []
+        tagged = {t[1] for t in _tags(e, "p")}
+        for m in NPUB.finditer(e.get("content") or ""):
+            with contextlib.suppress(Exception):
+                tagged.add(to_hex_pubkey(m.group(1)))
+        if not tagged:
+            return []
+        rcpt = {k: v for k, v in self._recipients(h, e["pubkey"]).items() if k in tagged}
+        return self._send_group(e, h, rcpt, {k: "mention" for k in rcpt}, e, " on a to-do")
 
     def pin(self, e: dict[str, Any]) -> list[tuple[str, str]]:
         from . import apps
@@ -758,9 +780,11 @@ class Watcher:
         rcpt: dict[str, list[dict[str, Any]]],
         kinds: dict[str, str],
         shown: dict[str, Any],
+        where: str = "",
     ) -> list[tuple[str, str]]:
         """Send one notification per device; SHOWN is the message whose text is shown (the
-        event itself, or the pinned message)."""
+        event itself, or the pinned message). WHERE follows the author's name in the body
+        (" on a to-do" for a comment on one)."""
         from . import followers, mentions
         from .nostr import to_hex_pubkey
 
@@ -790,7 +814,7 @@ class Watcher:
                 "domain": domain,
                 "type": t,
                 "title": title,
-                "body": f"{who}: {text}",
+                "body": f"{who}{where}: {text}",
                 "channel": h,
                 "event": shown["id"],
                 "from": shown["pubkey"],
@@ -929,6 +953,8 @@ class Runner:
         since = int(time.time()) - MAX_AGE
         out = [
             {"kinds": [9, 1111], "since": since, "limit": 200},
+            # comments on to-dos, only those that name someone (CH-101)
+            {"kinds": [TODO_COMMENT], "since": since, "limit": 200},
             {"kinds": [1985], "#L": [PIN_NS], "since": since, "limit": 50},
         ]
         if _format3(self.svc):  # private groups' encrypted events (docs/encrypted.md §10)

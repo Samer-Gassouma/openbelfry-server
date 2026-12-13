@@ -1,6 +1,7 @@
 """@mentions by e-mail: a daily (or weekly) digest of the messages that name you.
 
-A mention is a message (kind 9) or a thread reply (1111) in a channel of the groups relay with
+A mention is a message (kind 9), a thread reply (1111) or a comment on a to-do (2103, CH-101)
+in a channel of the groups relay with
 the member's key in a ``p`` tag (the chat writes ``nostr:npub…`` in the text and adds the tag,
 NIP-27). Once a day, at DIGEST_HOUR in DIGEST_TZ, every member whose digest is due gets one mail
 listing the mentions since their last one, with a link to each message, leaving out what they
@@ -107,6 +108,7 @@ def _tag(e: dict[str, Any], k: str) -> str:
     return next((t[1] for t in e.get("tags", []) if t and t[0] == k and len(t) > 1), "")
 
 
+TODO_COMMENT = 2103  # a comment on a to-do: tags e = the to-do, h = the channel
 TOKEN = None  # compiled on first use (_parts)
 SNIPPET = 280  # characters of a message a digest shows
 
@@ -227,7 +229,9 @@ def collect(
         return {}
     relay, sign = got
     keys = [p["pubkey"] for p in people]
-    events = relay.query([{"kinds": [9, 1111], "#p": keys, "since": since, "limit": 2000}], sign)
+    events = relay.query(
+        [{"kinds": [9, 1111, TODO_COMMENT], "#p": keys, "since": since, "limit": 2000}], sign
+    )
     if events:
         # nothing deleted is mailed (moderation.py: a steward's 9005; the author's own kind 5)
         by_id = {e["id"]: e["pubkey"] for e in events if e.get("id")}
@@ -283,6 +287,9 @@ def link(svc: Services, e: dict[str, Any]) -> str:
     channel = _tag(e, "h")
     root = _tag(e, "E") if e.get("kind") == 1111 else ""
     base = f"https://chat.{svc.settings.nip05_domain}/#/c/{channel}"
+    if e.get("kind") == TODO_COMMENT:  # the to-do's own screen, else its channel
+        todo = _tag(e, "e")
+        return f"{base}/todo/{todo}" if todo else base
     return f"{base}/thread/{root}" if root else f"{base}/m/{e['id']}"
 
 
@@ -325,13 +332,15 @@ def digest(
         for e in items:
             who = names.get(e["pubkey"]) or "Someone"
             url = link(svc, e)
+            where = " in a comment on a to-do" if e.get("kind") == TODO_COMMENT else ""
             h.append(
                 f'<div style="border-left:3px solid {color};padding:2px 0 2px 10px;'
-                f'margin:0 0 12px;"><div><b>{E(who)}</b> · {_html_text(svc, e, names, color)}</div>'
+                f'margin:0 0 12px;"><div><b>{E(who)}</b>{where} · '
+                f"{_html_text(svc, e, names, color)}</div>"
                 f'<div style="margin-top:4px;"><a href="{E(url)}" style="color:{color};'
                 f'font-size:13px;text-decoration:none;">Reply →</a></div></div>'
             )
-            t += [f"{who}: {_text(svc, e, names)}", f"Reply: {url}"]
+            t += [f"{who}{where}: {_text(svc, e, names)}", f"Reply: {url}"]
     if len(evs) > MAX_PER_MAIL:
         more = f"…and {len(evs) - MAX_PER_MAIL} more in the chat."
         h.append(

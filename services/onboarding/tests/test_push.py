@@ -746,3 +746,58 @@ def test_an_e_mail_card_from_an_unproven_sender_is_told_to_nobody(scene):
     assert w.handle(unproven, "groups") == []
     proven = ev(keys["Ada"], 9, [*card, ["belfry-auth", "pass"]], "**Hello**")
     assert w.handle(proven, "groups") == [(pk(keys["Bob"]), "message")]
+
+
+def test_a_comment_on_a_to_do_tells_only_the_people_it_mentions(scene):
+    """CH-101: a 2103 notifies like a mention in a message of that channel, and only that."""
+    rsvc, keys, devkeys, _relay, gw, w = scene
+    ada, bob, cy, dee = (pk(keys[n]) for n in ("Ada", "Bob", "Cy", "Dee"))
+    todo = "ab" * 32
+    base = [["e", todo], ["t", "list"], ["h", "garden"]]
+    # no mention: nobody, even at level all
+    push.set_settings(
+        rsvc, rsvc.odoo.push_devices([bob])[0]["partner_id"], {"channels": {"garden": "all"}}
+    )
+    assert w.handle(ev(keys["Ada"], 2103, base, "on it"), "groups") == []
+    assert gw.sent == []
+    push.set_settings(
+        rsvc, rsvc.odoo.push_devices([bob])[0]["partner_id"], {"channels": {"garden": "default"}}
+    )
+    # a p tag: that person, once; the author (tagging herself) and Dee (not in #garden) never
+    e = ev(
+        keys["Ada"],
+        2103,
+        base + [["p", bob], ["p", ada], ["p", dee]],
+        "can you? nostr:" + hex_to_npub(bob),
+    )
+    assert w.handle(e, "groups") == [(bob, "mention")]
+    assert len(gw.sent) == 1 and gw.sent[-1][3] is True
+    got = opened(gw, devkeys, "Bob")
+    assert got["type"] == "mention" and got["title"] == "#garden"
+    assert got["body"] == "Ada on a to-do: can you? @Bob"
+    assert got["channel"] == "garden" and got["event"] == e["id"] and got["from"] == ada
+    assert got["url"].endswith(f"/#/c/garden/todo/{todo}")
+    assert w.handle(e, "groups") == []  # the same event again: nothing
+    # a nostr:npub in the text alone counts, as in a message
+    n = ev(keys["Bob"], 2103, base, f"ask nostr:{hex_to_npub(cy)}")
+    assert w.handle(n, "groups") == [(cy, "mention")]
+    # the Mentions switch off and not at level all: nothing
+    push.set_settings(rsvc, rsvc.odoo.push_devices([cy])[0]["partner_id"], {"mentions": False})
+    assert w.handle(ev(keys["Bob"], 2103, base + [["p", cy]], "again"), "groups") == []
+    # a message and a thread reply are told as before
+    m = ev(keys["Ada"], 9, [["h", "garden"], ["p", bob]], "hi")
+    assert w.handle(m, "groups") == [(bob, "mention")]
+    assert opened(gw, devkeys, "Bob")["body"] == "Ada: hi"
+    assert opened(gw, devkeys, "Bob")["url"].endswith(f"/m/{m['id']}")
+    r = ev(keys["Ada"], 1111, [["h", "garden"], ["E", m["id"], "", ada], ["p", bob]], "and you")
+    assert w.handle(r, "groups") == [(bob, "mention")]
+    # an assignment (2101) is not something the watcher tells
+    assert (
+        w.handle(ev(keys["Ada"], 2101, base + [["action", "assign"], ["p", bob]]), "groups") == []
+    )
+
+
+def test_the_groups_subscription_asks_for_to_do_comments(scene):
+    rsvc, *_rest, w = scene
+    kinds = [k for f in push.Runner(rsvc, w).groups_filters(True) for k in f["kinds"]]
+    assert 2103 in kinds and 2101 not in kinds and 2100 not in kinds

@@ -97,7 +97,9 @@ announcement whose switch is off still comes, as `message`.
 
 `dms: false` turns off direct messages and e-mail threads. Settings are stored in the register
 (param `belfry.push.<partner id>`); e-mail follows (`followers.py`, the bell's e-mail part) and the
-mention e-mail digest (`mentions.py`) stay separate.
+mention e-mail digest (`mentions.py`) stay separate. *(built 2026-12-14, CH-101)* That digest also lists
+comments on to-dos (kind 2103) whose `p` tag names the member: "Ada in a comment on a to-do: …",
+under the channel, linking to `#/c/<group id>/todo/<to-do id>`.
 
 ## 4. Payload
 
@@ -121,6 +123,11 @@ Plaintext (JSON, at most 2 KB before encryption; `body` cut to 180 characters):
   (`event` is the reply's own id). `title` is the channel's label as the e-mails write it
   (`#name`, or a group's / event's own name). A message without text shows "📷 Photo" (or "…").
 - announcement: `title` = "📣 #channel".
+- *(built 2026-12-14, CH-101)* A mention in a comment on a to-do (kind 2103): `type` = `mention`,
+  `title` = the channel's label, `body` = "Ada on a to-do: <the comment>", `channel` = the group
+  id, `event` = the comment's id (not a message of the feed), `from` = its author, `url` =
+  `https://chat.<domain>/#/c/<group id>/todo/<to-do id>` (the comment's `e` tag; the channel's
+  address without one). No new field.
 - The apps never trust `url` blindly: they check its host is `chat.<domain>` of the belfry they
   are signed in to, and open the channel / message by id; otherwise they open the app's home.
 - `collapse` = `dm` for DMs, else the group id. *(built)* `urgent` is true for dm, mention, reply
@@ -150,7 +157,8 @@ A live subscription (reconnecting with backoff, 1 s to 5 min). *(built)* The gro
 as the groups API key (the relay's owner: it sees closed groups too, as followers.py and
 mentions.py do); the community relay as the belfry key:
 
-- groups relay: kinds 9, 1111 (thread replies), 1985 with `L belfry/pin`, for every group;
+- groups relay: kinds 9, 1111 (thread replies), 2103 (comments on to-dos), 1985 with
+  `L belfry/pin`, for every group;
 - community relay: kind 1059 (gift wraps; NIP-17 DMs and Nostr Mail) with a `p` of a person
   who has a device.
 
@@ -169,6 +177,11 @@ count by arrival: only those that come in after EOSE notify.
    theirs, or a 1111 in a thread they wrote in) → announcement (`t announcement` by a group admin,
    the rule of followers.py) → pin (`l pinned` by a group or community admin; the pinned
    message's text) → message (only at level `all`).
+   *(built 2026-12-14, CH-101)* A comment on a to-do (2103) is told only to the people it
+   mentions (`p` tag or `nostr:npub…`), as a mention, with the same recipients rule and
+   settings; without a mention nobody is told, at any level. A to-do's other events (2100,
+   2101 assign / claim / done, 2102) never notify. In a private group a to-do comment travels
+   inside an 8572 and follows that rule (the outer `p`).
 3. Settings: the channel's level and the type's switch decide. An edit (1010), a reaction (7)
    or a deletion never notifies.
 4. Send to each of that person's devices through the gateway, at most one per event per device.
