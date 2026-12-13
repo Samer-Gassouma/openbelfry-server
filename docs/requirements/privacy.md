@@ -79,6 +79,16 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
 - **PRIV-45** [all] The member sees the list of their connected apps and links not used yet,
   each with its switches and a Remove that ends it at once. A profile changed through such an
   app is the member's profile in Belfry's apps too.
+- **PRIV-46** [server] A sign-in to the members-only relay counts only when it was made for
+  that relay: the relay accepts a NIP-42 AUTH only if its `relay` tag names one of the relay's
+  own hosts (the current domain, every older name that still answers, the internal name the
+  belfry's services use), whatever the scheme, port, path or letter case. A missing tag, one
+  that cannot be read, or one naming another relay is refused with `restricted: this sign-in
+  was made for another relay`, and the connection stays signed out. No signer of the belfry
+  gives an outside app an AUTH for any of those hosts (PRIV-35, PRIV-43), so nothing an outside
+  app can have signed opens the relay. A belfry whose relay cannot check yet keeps the interim
+  rule (an AUTH for an outside app only with its private-messages switch on).
+  → infra/relay/README.md, docs/remote-apps.md
 
 ## Admin actions
 

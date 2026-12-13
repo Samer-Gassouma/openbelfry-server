@@ -348,12 +348,25 @@ the members-only relay as the member: a remote app could ask for one with `sign_
 hostile app relay could pass the community relay's challenge on to the Hub and get one back.
 Refusing the belfry's own relay names (above) does not stop either.
 
-Until the relay itself checks the `relay` tag (a relay patch, separate from this service), the
-interim rule is: a kind 22242 is signed, by `sign_event` or by the Hub for an app's relay, only
+The relay patch that closes this exists: `infra/relay/build/patches/0004-auth-relay-hosts.patch`
+(image `belfry-relay:private-2f21979-3`, `infra/relay/README.md` "An AUTH must name this
+relay"). With it the community relay accepts an AUTH only when its `relay` tag names one of the
+relay's own hosts, and those are exactly hosts this service and the signer never sign an AUTH
+for on behalf of an outside app (rule 1 above). An AUTH for `wss://anything` then opens
+nothing here, whoever passes the challenge on.
+
+Until every belfry runs that image with the hosts rendered, the interim rule stays in the code: a kind 22242 is signed, by `sign_event` or by the Hub for an app's relay, only
 for a connection whose `decrypt` switch is on. Such a connection can already read the member's
 private messages, so the AUTH gives it nothing it was not given by the member. Connections
 from before this rule keep the `decrypt` value they have. When the relay patch is live on every
-belfry this rule goes, and an AUTH for an outside relay is signed for any connection again.
+belfry this rule goes (one condition in `allowed`, one in the Hub, and their tests), and an AUTH
+for an outside relay is signed for any connection again. It must not go earlier: a belfry on an
+older relay image, or with an empty `hosts` list, has only this rule.
+
+What the patch changes for a connection with `decrypt` on, already while the interim rule
+stands: the AUTH it can obtain no longer opens the community relay (see "Known limits").
+The groups relay (zooid) always refused an AUTH for another address. The bunker relay asks for
+no AUTH for writes and must never start to.
 
 What it costs meanwhile: an app whose relay demands AUTH (private relays, some paid ones) does
 not work for a member who left "private messages" off for it.
@@ -410,10 +423,18 @@ That file is unchanged and still passes. Two things are in the service only:
 ## Known limits
 
 - **An AUTH is signed only for connections with `decrypt` on** (temporary; "AUTH: only with
-  private messages on"). A connection with `decrypt` on can still obtain an AUTH that the
-  community relay accepts, and so read the members-only relay as the member: that is within
-  what the member granted (their private messages), but it is more than "decrypt" says, and it
-  ends only with the relay patch that checks the `relay` tag.
+  private messages on"). On a belfry whose relay does not check the `relay` tag yet (an image
+  older than `belfry-relay:private-2f21979-3`, or an empty `[auth_hosts]` list), a connection
+  with `decrypt` on can still obtain an AUTH that the community relay accepts, and so read the
+  members-only relay as the member: that is within what the member granted (their private
+  messages), but it is more than "decrypt" says. It ends on each belfry the moment its relay
+  runs the patched image with its hosts rendered.
+- The relay's check stands on one invariant: every host rendered into `[auth_hosts]`
+  (`relay_whitelist.relay_hosts`) is a host `own_hosts` and the signer's
+  `SIGNER_OWN_RELAY_HOSTS` treat as the belfry's own. `tests/test_relay_whitelist.py` holds the
+  Python side; the signer's list is set in `infra/docker-compose.signer.yml` (`relay`, the
+  domain, `SIGNER_ALSO_RELAY_HOSTS`) and has no such test. On a development machine the relay
+  also answers to `localhost`, which the signer's list does not name.
 - The counts of unknown client keys (rates, wrong secrets, ignored keys) are in memory, at most
   5000 keys each, the oldest forgotten first; a restart forgets them.
 - `Register.remote_bad` and the `bad` column are no longer used (kept: the column is in live

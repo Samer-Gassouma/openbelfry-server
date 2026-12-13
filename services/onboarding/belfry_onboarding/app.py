@@ -131,7 +131,7 @@ from .git_members import GitMembers
 from .groups_members import GroupsMembers
 from .register import Register
 from .relay import RelayPublisher
-from .relay_whitelist import RelayWhitelist
+from .relay_whitelist import RelayWhitelist, relay_hosts
 from .settings import Settings, uses_register
 from .stripe_sig import StripeSignatureError, verify_signature
 
@@ -240,6 +240,8 @@ def _build_services(settings: Settings) -> Services:
                 community=settings.community_name or "",
                 # the belfry's key reads every private-kinds event (it sends their pushes)
                 readers=homepage.belfry_pubkey(settings),
+                # the relay's own hosts: an AUTH event must name one of them
+                hosts=" ".join(relay_hosts(settings)),
             )
             if settings.relay_config_path
             else None
