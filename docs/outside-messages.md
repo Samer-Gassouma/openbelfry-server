@@ -134,10 +134,33 @@ format 3 does not allow it. A copy made by a service is accepted only when the r
 is the service (encrypted.md §17); a rumor "by" an outside key, sealed by the belfry, would be
 dropped by every app. Hence `outside-from`.
 
-**Held, never dropped, never in the clear.** When a message cannot be delivered now (the
-member has no device list yet, the signer or the community relay does not answer), the belfry
-keeps the **original encrypted event**, as it came, and opens it again every two minutes, for
-7 days. No clear text is written anywhere. After 7 days it is given up and counted.
+**Held, never in the clear.** When a message cannot be delivered now (the member has no device
+list yet, the signer, the register or the community relay does not answer), the belfry keeps
+the **original encrypted event**, as it came, and opens it again later, for 7 days. No clear
+text is written anywhere. After 7 days it is given up and counted.
+
+**Over a limit is waiting, not lost.** An event that meets a limit (§7a) is *not* marked seen
+and is kept the same way (state `waiting`), to be opened at a later pass. A held row remembers
+only a hash of (member, sender) once a try learned the sender, so that a later pass does not
+open it again while that sender is still over their count.
+
+What is held is bounded: one event of at most 64 kB as it came; per member 200 events or
+2 MB; in all 5000 events or 50 MB. An event that finds no room (or is too big to keep) is
+dropped and counted (`dropped:held_full`, `dropped:held_too_big`, `dropped:rate`) and is **not
+remembered**: when a relay shows it again (at the next connection, for two days) it gets
+another chance. Each pass (every two minutes) opens up to 500 held events, the one that waited
+longest for a try first; after three tries an event is tried less often (up to every 30
+minutes), so every one gets its turn.
+
+**Who is not an outside sender.** A sender whose key is an account of this belfry (a member, a
+guest, an agent, a service key) is dropped and counted (`dropped:inside`): people here are
+written to the usual way, and guests have no direct messages. (Whether a member who uses an
+outside app with their belfry identity should reach another member this way is an **open
+question for the owner**; today both directions say `inside`.)
+
+**Once.** Two wraps of the same message (two relays, or a sender's retry) deliver it once: the
+rumor's id is checked and remembered under a lock, and a copy that arrives while the first is
+being delivered waits and is then dropped as `twice`.
 
 The usual push follows the 8572 ("New message", no content).
 
@@ -212,8 +235,21 @@ account key (`ephemeral-pubkey` tag, NIP-44), with `["r", <the id of the rumor t
 (`inside`, `nip04`, `too_big` and `invalid` are more than the first design listed.)
 
 While something does not answer (the signer, every relay) the belfry tries again (30 s, 2 min,
-10 min, then every 30 minutes) and reports nothing; the app shows "sending". The same rumor is
-never sent twice: a report for its id means it is done, across restarts.
+10 min, then every 30 minutes) and reports nothing; the app shows "sending".
+
+**Never sent twice.** A report for the rumor's id means it is done, across restarts. And before
+anything leaves, the event that will be published (the gift wrap or the kind 4: encrypted) is
+written in `outside.sqlite` under the rumor's id (`sending`). A later try publishes **that same
+event** again (a relay that already has it says so), never a newly built one; the outcome
+(`sent` / `failed`, the code, how many relays) is written before the report, so a report that
+could not be published is published again without sending anything. A record found still
+`sending` when a new try begins means the service stopped in the middle: whether the message
+left is not known, so it is reported `timeout` and **not sent again** (the member sends again
+if they want to). The same answer handled twice at the same moment: the second waits.
+
+On a belfry with `OUTSIDE_MESSAGES` off a kind 14 with `outside-to` is nothing special: it is
+not handled here and no report is published for it. (`off` is reported only where the feature
+is on and either the member's switch is off or the belfry has no usable relay.)
 
 ## 5. Endpoints
 
@@ -228,7 +264,9 @@ false}` sets. Default on.
 
 `available` is false when the belfry has the feature off or the account cannot be reached
 (own key); `relays` is empty unless `on` and `available`. 422 `invalid`, 409 `unsupported`
-(Odoo as the register).
+(Odoo as the register). On a belfry with `OUTSIDE_MESSAGES` off: `{}` answers
+`{"on": false, "available": false, "relays": [], "address": ""}` and a change is refused 409
+`off`; nothing is stored.
 
 **`GET /outside-profile?pubkey=<hex>`**: what to show of an outside person, read from their
 kind 0 on `OUTSIDE_RELAYS` by the belfry (a device never asks a public relay, and never fetches
@@ -257,7 +295,14 @@ the belfry's own), 429 `too_many`, 503 `unreachable` | `off`.
 Both lookups: 30 a minute per member. The NIP-05 request is made by the belfry to
 `https://<domain>/.well-known/nostr.json?name=<name>`: the name must be public, every address
 it resolves to must be public, the connection goes to the address that was checked, and a
-redirect is never followed (NIP-05 forbids them).
+redirect is never followed (NIP-05 forbids them). The whole exchange has 5 seconds, however
+regularly the bytes keep coming (503 `unreachable`), and an answer over 64 kB is not read
+(404 `unknown`).
+
+**Their relays** (a 10050, a 10002, the `relays` of a nostr.json) are used only when they are
+public `wss://` names that are not the belfry's: no host under any of its domains (the primary
+one, those that also answer, those that redirect), none of the hosts in its settings, and no
+other name that resolves to one of the belfry's own addresses or to a private one. At most 4.
 
 ## 6. What is kept, what is logged
 
@@ -266,18 +311,46 @@ as they came (encrypted); the public events signed for members (kind 0, 10050, 1
 relay has which; a hash per NIP-04 conversation (that it exists, not with whom in the clear);
 when each relay was last heard. **No message text.**
 
+Also: each answer sent outside, by the id of the member's rumor (state, code, and while it is
+being sent the encrypted event that leaves), 30 days. Ids of events dropped for good are kept
+3 days (as long as a relay could show them again), delivered ones 30 days.
+
 Logs: counts, the first 8 hex characters of a key, a relay's host. Never text, never a whole
 key. The console's Status page has a row "Outside messages": "listening on N of M relays for K
-members", or "off".
+members", or "off"; no row on a belfry that never turned the feature on. With
+`OUTSIDE_MESSAGES` off nothing of this runs and `outside.sqlite` is not created.
 
-## 7. Limits of this version
+## 7. Limits (in memory, constants in `outside.py`)
+
+| What | Limit | Over it |
+|---|---|---|
+| events opened with one member's key | 600 an hour | `waiting` (kept, not opened) |
+| events opened for the whole belfry | 6000 an hour | opening pauses 5 minutes (logged once with the count); events meanwhile are `waiting` |
+| delivered from one sender to one member | 30 an hour | `waiting` |
+| delivered to one member | 200 an hour | `waiting` |
+| answers sent outside by one member | 60 an hour | reported `rate` |
+| held events | 64 kB each; 200 / 2 MB per member; 5000 / 50 MB in all | dropped, counted, not remembered |
+
+A delivery counts when it was made, an open when it is tried. The limiter forgets keys nobody
+used for its window, so it does not grow.
+
+## 8. Known limits of this version
 
 - A relay that demands NIP-42 AUTH before it serves direct messages is not listened on (the
   belfry would have to AUTH as each member). The three default relays serve kind 1059 by `#p`
   without it, as far as is known: **not verified**.
 - A member who uses another Nostr client with their belfry identity (remote apps) and writes
-  to another member from there: the message comes in as an outside one from a key of this
-  belfry; the answer is refused `inside`. To settle with the apps.
+  to another member from there: the message is dropped (`dropped:inside`) and never shown; an
+  answer to a key of this belfry is refused `inside`. **Open question for the owner.**
+- One sender who floods a member fills that member's 200 held places with their own waiting
+  messages (delivered at 30 an hour); meanwhile another person's message that also has to wait
+  (a limit, the signer down) finds no room and depends on a relay showing it again. A real
+  answer to spam is the apps' "message requests" plus, later, a block list on the server.
+- The outside sender's count is known only after the event is opened; the held row keeps a
+  hash of it, not the key.
+- "The belfry's own addresses" for a relay name are those its primary domain, `belfry.` and
+  `chat.` resolve to; a relay name is looked up when the list is read, and again (public
+  address only) when the connection is made.
 - An app that does not know `outside-from` shows these messages as a conversation with the
   belfry key. Apps should ship reading before a belfry advertises members outside; there is no
   per-app gate.

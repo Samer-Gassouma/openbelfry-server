@@ -131,6 +131,13 @@ def o(world, keycast, monkeypatch):
     enc.forget_keys()
 
 
+@pytest.fixture(autouse=True)
+def no_real_lookups(monkeypatch):
+    """The fake DNS for every test here (a relay's name is looked up before it is used)."""
+    monkeypatch.setattr(linkpreview, "resolve", lambda host: public(host))
+    monkeypatch.setattr(linkpreview, "_own_ips", (float("-inf"), frozenset()))
+
+
 def add_person(w, email, name, tier=None) -> PrivateKey:
     key, pid = person(w.svc, email, name)
     w.keycast.keys[pk(key)] = key.secret
@@ -276,6 +283,25 @@ def test_belfry_json_says_so(o):
     }
     o.svc.settings.outside_messages = False
     assert "outside" not in discovery.document(o.svc.settings)
+
+
+def test_a_limiter_forgets_idle_keys_and_peeks_without_counting():
+    lim = outside.Limiter(2, 60)
+    for i in range(2000):
+        assert lim.allow(f"key-{i}", now=float(i))  # one new key a second
+    assert len(lim._seen) < 700  # the idle ones are gone; it cannot grow without bound
+    # a key in use keeps its count through the tidying
+    busy = outside.Limiter(2, 60)
+    assert busy.allow("me", now=0.0) and busy.allow("me", now=1.0)
+    for i in range(600):
+        busy.allow(f"other-{i}", now=2.0)
+    assert not busy.allow("me", now=30.0)
+    assert busy.allow("me", now=62.0)  # the window moved on, as before
+    # full(): what allow() would say, counting nothing, creating nothing
+    peek = outside.Limiter(1, 60)
+    assert not peek.full("a", now=0.0) and "a" not in peek._seen
+    assert peek.allow("a", now=0.0) and peek.full("a", now=10.0)
+    assert not peek.full("a", now=61.0) and not peek.allow("a", now=10.0)
 
 
 # ── being found ─────────────────────────────────────────────────────────────────────────────
@@ -510,16 +536,203 @@ def test_too_big_is_dropped(o):
     assert mine(o, 8572) == []
 
 
-def test_thirty_an_hour_from_one_sender(o, monkeypatch):
+def test_thirty_an_hour_from_one_sender_and_the_rest_wait(o, monkeypatch):
+    """Over a limit: never marked seen, kept encrypted, delivered at a later pass."""
     bob = pk(o.bob)
+    st = outside.store(o.svc)
     monkeypatch.setattr(outside, "IN_PER_SENDER", outside.Limiter(3, 3600))
-    states = [outside.take_in(o.svc, wrap_from(CAROL, bob, text=f"n{i}")) for i in range(5)]
-    assert states == ["delivered"] * 3 + ["dropped:rate"] * 2
+    wraps = [wrap_from(CAROL, bob, text=f"n{i}") for i in range(5)]
+    states = [outside.take_in(o.svc, w) for w in wraps]
+    assert states == ["delivered"] * 3 + ["waiting"] * 2
+    assert [st.is_seen(w["id"]) for w in wraps] == [True] * 3 + [False] * 2
+    assert [json.loads(r[2]) for r in st.held()] == wraps[3:]  # as they came, nothing else
+    # a later pass while Carol is still over her count: they are not even opened again
+    n = len(o.keycast.rpc)
+    assert outside.retry_held(o.svc) == {"delivered": 0, "held": 2, "gone": 0}
+    assert len(o.keycast.rpc) == n
     # somebody else still gets through, until the member's own ceiling
     monkeypatch.setattr(outside, "IN_PER_MEMBER", outside.Limiter(1, 3600))
     assert outside.take_in(o.svc, wrap_from(DAN, bob, text="a")) == "delivered"
-    assert outside.take_in(o.svc, wrap_from(DAN, bob, text="b")) == "dropped:rate"
-    assert outside.counts()["in:dropped:rate"] == 3
+    assert outside.take_in(o.svc, wrap_from(DAN, bob, text="b")) == "waiting"
+    assert outside.counts()["in:waiting"] >= 3
+    # the hour is over: every one of them arrives, once
+    monkeypatch.setattr(outside, "IN_PER_SENDER", outside.Limiter(30, 3600))
+    monkeypatch.setattr(outside, "IN_PER_MEMBER", outside.Limiter(200, 3600))
+    st._run("UPDATE held SET due = 0")
+    assert outside.retry_held(o.svc) == {"delivered": 3, "held": 0, "gone": 0}
+    assert st.held() == []
+    texts = sorted(read_on_the_phone(o, o.bob, i)["content"] for i in range(len(mine(o, 8572))))
+    assert texts == ["a", "b", "n0", "n1", "n2", "n3", "n4"]
+
+
+def test_the_opens_of_a_member_and_of_the_whole_belfry_have_a_ceiling(o, monkeypatch, caplog):
+    bob, ada = pk(o.bob), pk(o.ada)
+    st = outside.store(o.svc)
+    caplog.set_level(logging.INFO)
+    # one member's key: junk is opened up to the count, then waits unopened
+    monkeypatch.setattr(outside, "OPENS_PER_MEMBER", outside.Limiter(2, 3600))
+    junk = [
+        sign_event(
+            PrivateKey().secret,
+            {"kind": 4, "created_at": int(time.time()), "tags": [["p", bob]], "content": "A?iv=A"},
+        )
+        for _ in range(4)
+    ]
+    n = len(o.keycast.rpc)
+    assert [outside.take_in(o.svc, j) for j in junk] == ["dropped:unreadable"] * 2 + ["waiting"] * 2
+    assert len(o.keycast.rpc) == n + 2
+    assert not st.is_seen(junk[3]["id"])
+    # the whole belfry: after the ceiling nothing is opened for a few minutes, said once
+    monkeypatch.setattr(outside, "OPENS_PER_MEMBER", outside.Limiter(600, 3600))
+    monkeypatch.setattr(outside, "OPENS_ALL", outside.Limiter(1, 3600))
+    o.svc.relay.events.append(device_list(ada, [pk(DEV)]))
+    assert outside.take_in(o.svc, wrap_from(CAROL, ada, text="one")) == "delivered"
+    n = len(o.keycast.rpc)
+    late = [wrap_from(CAROL, ada, text=f"late {i}") for i in range(3)]
+    assert [outside.take_in(o.svc, w) for w in late] == ["waiting"] * 3
+    assert len(o.keycast.rpc) == n
+    said = [r for r in caplog.records if "opening paused" in r.message]
+    assert len(said) == 1 and str(outside.OPENS_PER_HOUR) in said[0].getMessage()
+    # the pause over, the ceiling lifted: the ones that waited arrive
+    outside._paused[0] = 0.0
+    monkeypatch.setattr(outside, "OPENS_ALL", outside.Limiter(6000, 3600))
+    st._run("UPDATE held SET due = 0")
+    assert outside.retry_held(o.svc)["delivered"] == 3
+
+
+def test_what_is_held_has_a_size_and_a_number(o, monkeypatch):
+    bob, ada = pk(o.bob), pk(o.ada)
+    st = outside.store(o.svc)
+    o.keycast.down = True  # everything is held
+    # one event bigger than what is kept: dropped, counted, and not remembered either
+    big = sign_event(
+        CAROL.secret,
+        {"kind": 4, "created_at": int(time.time()), "tags": [["p", bob]], "content": "x" * 70_000},
+    )
+    assert outside.take_in(o.svc, big) == "dropped:held_too_big"
+    assert st.held() == [] and not st.is_seen(big["id"])
+    assert outside.counts()["in:dropped:held_too_big"] == 1
+    # per member
+    monkeypatch.setattr(outside, "HELD_PER_MEMBER", (2, 2 * 1024 * 1024))
+    assert [outside.take_in(o.svc, nip04_from(CAROL, bob, f"m{i}")) for i in range(3)] == [
+        "held",
+        "held",
+        "dropped:held_full",
+    ]
+    assert outside.take_in(o.svc, nip04_from(CAROL, ada)) == "held"  # Ada has her own room
+    monkeypatch.setattr(outside, "HELD_PER_MEMBER", (200, 900))  # bytes
+    assert outside.take_in(o.svc, nip04_from(CAROL, ada, "second")) == "dropped:held_full"
+    # in all
+    monkeypatch.setattr(outside, "HELD_PER_MEMBER", (200, 2 * 1024 * 1024))
+    monkeypatch.setattr(outside, "HELD_TOTAL", (3, 50 * 1024 * 1024))
+    last = nip04_from(DAN, ada)
+    assert outside.take_in(o.svc, last) == "dropped:held_full"
+    assert len(st.held()) == 3 and not st.is_seen(last["id"])
+    # a relay shows it again once there is room: taken then
+    monkeypatch.setattr(outside, "HELD_TOTAL", (5000, 50 * 1024 * 1024))
+    assert outside.take_in(o.svc, last) == "held"
+    # a limit reached with no room left: dropped, counted, never remembered
+    o.keycast.down = False
+    monkeypatch.setattr(outside, "HELD_TOTAL", (0, 0))
+    monkeypatch.setattr(outside, "OPENS_PER_MEMBER", outside.Limiter(0, 3600))
+    over = nip04_from(DAN, bob, "over")
+    assert outside.take_in(o.svc, over) == "dropped:rate"
+    assert not st.is_seen(over["id"]) and outside.counts()["in:dropped:rate"] == 1
+
+
+def test_held_events_take_turns_and_junk_is_not_remembered_for_long(o, monkeypatch):
+    bob = pk(o.bob)
+    st = outside.store(o.svc)
+    o.svc.relay.events.remove(o.lst)  # nothing can be delivered
+    wraps = [wrap_from(CAROL, bob, text=f"t{i}") for i in range(5)]
+    assert [outside.take_in(o.svc, w) for w in wraps] == ["held"] * 5
+    st._run("UPDATE held SET at = at - 100, due = due - 100")
+    monkeypatch.setattr(outside, "HELD_PASS", 2)
+    tried: list[str] = []
+    real = outside.take_in
+
+    def spy(svc, event, again=False, who=""):
+        tried.append(event["id"])
+        return real(svc, event, again, who)
+
+    monkeypatch.setattr(outside, "take_in", spy)
+    for _ in range(3):
+        outside.retry_held(o.svc)
+    # three passes of two: every one had its turn before any had a second
+    assert sorted(tried[:5]) == sorted(w["id"] for w in wraps) and len(set(tried[:5])) == 5
+    # after a few tries one is tried less often
+    monkeypatch.setattr(outside, "HELD_PASS", 500)
+    for _ in range(4):
+        outside.retry_held(o.svc)
+    tried.clear()
+    outside.retry_held(o.svc)
+    assert tried == []  # none is due this pass
+    assert len(st.held()) == 5
+    # what was dropped for good is remembered three days, a delivered message thirty
+    o.svc.relay.events.append(o.lst)
+    monkeypatch.setattr(outside, "take_in", real)
+    junk = sign_event(
+        CAROL.secret,
+        {"kind": 4, "created_at": int(time.time()), "tags": [["p", bob]], "content": "A?iv=A"},
+    )
+    good = wrap_from(DAN, bob, text="kept")
+    assert outside.take_in(o.svc, junk) == "dropped:unreadable"
+    assert outside.take_in(o.svc, good) == "delivered"
+    st.trim(int(time.time()) + 4 * 86400)
+    assert not st.is_seen(junk["id"]) and st.is_seen(good["id"])
+
+
+def test_an_account_of_this_belfry_is_not_an_outside_sender(o):
+    """A member, a guest or an agent writing through a public relay: dropped and counted."""
+    bob = pk(o.bob)
+    gus = add_person(o, "gus@example.org", "Gus", tier="guest")
+    bot = add_person(o, "bot@example.org", "Bot", tier="agent")
+    for who in (o.ada, gus, bot):
+        assert outside.take_in(o.svc, wrap_from(who, bob)) == "dropped:inside"
+        assert outside.take_in(o.svc, nip04_from(who, bob)) == "dropped:inside"
+    assert outside.take_in(o.svc, wrap_from(BELFRY, bob)) == "dropped:inside"
+    assert outside.counts()["in:dropped:inside"] == 7
+    assert mine(o, 8572) == [] and outside.store(o.svc).held() == []
+    # the register not answering: held, not delivered as if they were outside
+    real = o.svc.odoo.search_read
+    o.svc.odoo.search_read = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("down"))
+    try:
+        outside.forget()
+        people = {bob: o.bob_id}
+        outside._reachable[id(o.svc.odoo)] = (time.monotonic(), people)
+        assert outside.take_in(o.svc, wrap_from(CAROL, bob)) == "held"
+    finally:
+        o.svc.odoo.search_read = real
+    assert mine(o, 8572) == []
+
+
+def test_two_wraps_of_one_message_at_once_deliver_it_once(o, monkeypatch):
+    import threading
+
+    bob = pk(o.bob)
+    rumor = dm_rumor(CAROL, bob)
+    one, two = wrap_from(CAROL, bob, rumor), wrap_from(CAROL, bob, rumor)
+    assert one["id"] != two["id"]
+    inside, go = threading.Event(), threading.Event()
+    real = enc.send_people
+
+    def slow(*a, **k):
+        inside.set()
+        assert go.wait(5)
+        return real(*a, **k)
+
+    monkeypatch.setattr(enc, "send_people", slow)
+    states: dict[str, str] = {}
+    first = threading.Thread(target=lambda: states.update(one=outside.take_in(o.svc, one)))
+    first.start()
+    assert inside.wait(5)  # the first is being delivered
+    states["two"] = outside.take_in(o.svc, two)
+    go.set()
+    first.join(5)
+    assert states == {"one": "delivered", "two": "held"} and len(mine(o, 8572)) == 1
+    monkeypatch.setattr(enc, "send_people", real)
+    assert outside.retry_held(o.svc) == {"delivered": 0, "held": 0, "gone": 0}  # "twice"
+    assert outside.store(o.svc).held() == [] and len(mine(o, 8572)) == 1
 
 
 def test_held_while_there_is_no_device_list_then_delivered(o):
@@ -648,6 +861,136 @@ def test_the_same_answer_is_sent_once(o):
     assert report_of(o, o.bob, rid)["code"] == "sent"
 
 
+def test_an_answer_is_recorded_before_it_leaves_and_never_built_twice(o, monkeypatch):
+    later = []
+    monkeypatch.setattr(mail, "_later", lambda s, fn: later.append(s))
+    st = outside.store(o.svc)
+    carol = pk(CAROL)
+    # the record exists, "sending", at the moment the event is handed to the relays
+    states = []
+    real = o.net.publish
+
+    def publish(urls, event, timeout):
+        states.append(st.out_get(rid_now[0])["state"])
+        return real(urls, event, timeout)
+
+    monkeypatch.setattr(o.net, "publish", publish)
+    msg = answer(o, o.bob, carol, text="one")
+    rid_now = [msg["_rid"]]
+    rid = send(o, dict(msg))
+    assert states == ["sending"]
+    got = st.out_get(rid)
+    assert (got["state"], got["code"], got["accepted"], got["event"]) == ("sent", "sent", 3, None)
+    # no relay reached: tried again with the SAME event, not a new wrap
+    o.net.down |= {R1, R2, R3}
+    seen_events = []
+    monkeypatch.setattr(
+        o.net, "publish", lambda u, e, t: (seen_events.append(e["id"]), real(u, e, t))[1]
+    )
+    msg2 = answer(o, o.bob, carol, text="two")
+    rid2 = msg2.pop("_rid")
+    signed = len(o.keycast.signed)
+    mail.take_wrap(o.svc, msg2)
+    assert len(later) == 1 and st.out_get(rid2)["state"] == "again"
+    built = len(o.keycast.signed) - signed
+    o.net.down.clear()
+    signed = len(o.keycast.signed)
+    mail.take_wrap(o.svc, msg2)
+    assert len(seen_events) == 2 and seen_events[0] == seen_events[1]
+    assert built >= 1 and len(o.keycast.signed) == signed  # nothing sealed a second time
+    assert report_of(o, o.bob, rid2)["code"] == "sent" and st.out_get(rid2)["event"] is None
+    # the service stopped between the record and the relays: reported failed, never resent
+    msg3 = answer(o, o.bob, carol, text="three")
+    rid3 = msg3.pop("_rid")
+
+    def crash(urls, event, timeout):
+        raise SystemExit("the service stops here")
+
+    monkeypatch.setattr(o.net, "publish", crash)
+    with pytest.raises(SystemExit):
+        mail.handle_encrypted(o.svc, msg3)
+    assert st.out_get(rid3)["state"] == "sending"
+    monkeypatch.setattr(o.net, "publish", real)
+    n = len(o.net.sent)
+    assert outside.handle_out(o.svc, enc.open_for(o.svc, BELFRY.secret, msg3)) == "timeout"
+    rep = report_of(o, o.bob, rid3)
+    assert (rep["status"], rep["code"]) == ("failed", "timeout") and len(o.net.sent) == n
+    assert st.out_get(rid3)["state"] == "failed"
+    # sent, but the report was lost: the same report again, nothing sent again
+    msg4 = answer(o, o.bob, carol, text="four")
+    rid4 = msg4.pop("_rid")
+    reports = []
+    real_report = outside._out_report
+    monkeypatch.setattr(
+        outside, "_out_report", lambda *a: (_ for _ in ()).throw(ConnectionError("relay"))
+    )
+    with pytest.raises(ConnectionError):
+        outside.handle_out(o.svc, enc.open_for(o.svc, BELFRY.secret, msg4))
+    assert st.out_get(rid4)["state"] == "sent" and reports == []
+    monkeypatch.setattr(outside, "_out_report", real_report)
+    n = len(o.net.sent)
+    assert outside.handle_out(o.svc, enc.open_for(o.svc, BELFRY.secret, msg4)) == "sent"
+    assert len(o.net.sent) == n and report_of(o, o.bob, rid4)["relays"] == 3
+    # the same answer handled twice at once: the second waits its turn
+    with outside._lock:
+        outside._sending.add("f" * 64)
+    with pytest.raises(mail.Later):
+        outside.handle_out(o.svc, {"id": "f" * 64, "pubkey": pk(o.bob), "kind": 14, "tags": []})
+
+
+def test_off_means_nothing_at_all(o, tmp_path, monkeypatch):
+    """OUTSIDE_MESSAGES off: no report, no store, no status row, no switch kept."""
+    from belfry_onboarding import dbcheck
+
+    carol = pk(CAROL)
+    o.svc.settings.outside_messages = False
+    o.svc.settings.mail_in = False
+    outside.forget()
+    # a kind 14 with outside-to is nothing special: no report says "off"
+    send(o, answer(o, o.bob, carol))
+    assert mine(o, 7679) == [] and o.net.sent == []
+    assert outside.handle_out(o.svc, {"id": "a" * 64, "pubkey": pk(o.bob)}) == ""
+    assert outside.take_in(o.svc, wrap_from(CAROL, pk(o.bob))) == "ignored"
+    assert outside.status_rows(o.svc) == []
+    # the store is not even made
+    o.svc.settings.register_path = str(tmp_path / "fresh" / "register.sqlite")
+    monkeypatch.setattr(outside, "_stores", {})
+    dbcheck.open_early(o.svc)
+    assert outside.take_in(o.svc, wrap_from(CAROL, pk(o.bob))) == "ignored"
+    assert not (tmp_path / "fresh" / "outside.sqlite").exists()
+    # the switch: read says off, a change is refused and not stored
+    with TestClient(create_app(o.svc)) as c:
+        r = call(c, o.bob, "/outside-messages", {})
+        assert r.status_code == 200
+        assert r.json() == {"on": False, "available": False, "relays": [], "address": ""}
+        r = call(c, o.bob, "/outside-messages", {"on": False})
+        assert r.status_code == 409 and r.json()["error"] == "off"
+        assert o.svc.odoo.param(outside._param(o.bob_id), "unset") == "unset"
+    assert not (tmp_path / "fresh" / "outside.sqlite").exists()
+    o.svc.settings.outside_messages = True
+    dbcheck.open_early(o.svc)
+    assert (tmp_path / "fresh" / "outside.sqlite").exists()
+
+
+def test_a_failure_at_start_never_stops_the_service(o, monkeypatch):
+    o.svc.settings.relay_url = "ws://relay:8080"
+
+    def broken(svc):
+        raise RuntimeError("the settings cannot be read")
+
+    monkeypatch.setattr(outside, "enabled", broken)
+
+    class App:
+        class state:
+            services = o.svc
+
+    async def run():
+        async with outside.running(App):
+            return outside._hub
+
+    assert asyncio.run(run()) is None
+
+
 def test_nip04_is_answered_never_started(o):
     bob, carol = pk(o.bob), pk(CAROL)
     rid = send(o, answer(o, o.bob, carol, mode="nip04"))
@@ -692,9 +1035,11 @@ def test_refusals(o, monkeypatch):
     outside.set_on(o.svc, o.bob_id, False)
     assert code(answer(o, o.bob, carol, text="h")) == "off"
     outside.set_on(o.svc, o.bob_id, True)
-    o.svc.settings.outside_messages = False
+    # the belfry's relays all taken away (the switch still on): told "off"
+    kept = o.svc.settings.outside_relays
+    o.svc.settings.outside_relays = "wss://10.0.0.1"
     assert code(answer(o, o.bob, carol, text="i")) == "off"
-    o.svc.settings.outside_messages = True
+    o.svc.settings.outside_relays = kept
     # no longer a member (a guest now)
     ids = [
         r["id"] for r in o.svc.odoo.search_read("belfry.pass", [["partner_id", "=", o.bob_id]], [])
@@ -802,7 +1147,9 @@ def test_what_this_wraps_this_reads(o):
     sender, mode, inner = outside._open(o.svc, ada, o.ada_id, wrap)
     assert (sender, mode) == (bob, "nip17")
     assert inner["content"] == TEXT and inner["id"] == rumor["id"]
-    assert outside.take_in(o.svc, wrap) == "held"  # (Ada has no device list in this test)
+    # from an account of this belfry it is not an outside message (people here are written
+    # to the usual way)
+    assert outside.take_in(o.svc, wrap) == "dropped:inside"
 
 
 # ── the other person ────────────────────────────────────────────────────────────────────────
@@ -823,7 +1170,7 @@ def test_an_outside_profile_through_the_belfry(o, monkeypatch):
     monkeypatch.setattr(linkpreview, "resolve", public)
     asked = []
 
-    def get(url, host, ip, accept, max_bytes):
+    def get(url, host, ip, accept, max_bytes, deadline=None):
         asked.append(url)
         if host == "example.org":
             return 200, {}, json.dumps({"names": {"carol": carol}}).encode()
@@ -861,7 +1208,7 @@ def test_lookup_by_address_key_or_npub(o, monkeypatch):
     monkeypatch.setattr(linkpreview, "resolve", public)
     asked = []
 
-    def get(url, host, ip, accept, max_bytes):
+    def get(url, host, ip, accept, max_bytes, deadline=None):
         asked.append(url)
         if "name=nobody" in url:
             return 200, {}, b'{"names": {}}'
@@ -913,8 +1260,103 @@ def test_lookup_by_address_key_or_npub(o, monkeypatch):
         assert (exc.value.status, exc.value.error) == (status, error), bad
 
 
+def test_a_name_lookup_has_a_deadline_and_a_size(o, monkeypatch):
+    carol = pk(CAROL)
+    # the reader of the body: a server that drips bytes for ever is cut at the deadline
+    clock = iter(range(100))
+
+    def drip():
+        while True:
+            yield b" "
+
+    with pytest.raises(TimeoutError):
+        linkpreview._read(drip(), 64 * 1024, 5.0, clock=lambda: float(next(clock)))
+    assert linkpreview._read(iter([b"ab", b"cd"]), 64, None) == b"abcd"
+    assert len(linkpreview._read(drip(), 100, None)) == 101  # and never much past the size
+    # the lookup hands its deadline on, five seconds from now
+    given = {}
+
+    def get(url, host, ip, accept, max_bytes, deadline=None):
+        given.update(deadline=deadline, max_bytes=max_bytes)
+        return 200, {}, json.dumps({"names": {"carol": carol}}).encode()
+
+    monkeypatch.setattr(linkpreview, "_get", get)
+    assert outside.lookup(o.svc, "carol@example.org")["pubkey"] == carol
+    assert 0 < given["deadline"] - time.monotonic() <= outside.NIP05_SECONDS
+    assert given["max_bytes"] == 64 * 1024
+
+    # too slow: "could not be checked", and the profile's name is simply not confirmed
+    def slow(*a, **k):
+        raise TimeoutError("too slow")
+
+    monkeypatch.setattr(linkpreview, "_get", slow)
+    with pytest.raises(outside.ApiError) as exc:
+        outside.lookup(o.svc, "carol@slow.example.org")
+    assert (exc.value.status, exc.value.error) == (503, "unreachable")
+    # an answer bigger than a name's answer is not read
+    monkeypatch.setattr(
+        linkpreview,
+        "_get",
+        lambda *a, **k: (
+            200,
+            {},
+            b'{"names": {"carol": "' + carol.encode() + b'"}}' + b" " * 70000,
+        ),
+    )
+    with pytest.raises(outside.ApiError) as exc:
+        outside.lookup(o.svc, "carol@big.example.org")
+    assert exc.value.error == "unknown"
+
+
+def test_an_outside_persons_relays_are_never_the_belfrys_own(o, monkeypatch):
+    s = o.svc.settings
+    monkeypatch.setattr(s, "also_domains", "old-belfry.example", raising=False)
+    monkeypatch.setattr(s, "redirect_domains", "belfry-too.example", raising=False)
+
+    def dns(host):
+        if host == "sneaky.example.org":
+            return ["93.184.216.40"]  # somebody else's name, the belfry's address
+        if host == "both.example.org":
+            return ["93.184.216.34", "93.184.216.40"]
+        if host == "inside.example.org":
+            return ["10.0.0.7"]
+        return public(host)
+
+    monkeypatch.setattr(linkpreview, "resolve", dns)
+    raw = [
+        "wss://relay.belfry.test",
+        "wss://belfry.test",
+        "wss://chat.belfry.test/x",
+        "wss://relay.old-belfry.example",
+        "wss://belfry-too.example",
+        "wss://sneaky.example.org",
+        "wss://both.example.org",
+        "wss://inside.example.org",
+        HERS,
+        7,
+    ]
+    assert outside._clean_relays(o.svc, raw) == [HERS]
+    # so an answer for somebody whose 10050 names only such relays goes to ours
+    o.net.events.append(
+        sign_event(
+            CAROL.secret,
+            {
+                "kind": 10050,
+                "created_at": 5,
+                "tags": [
+                    ["relay", "wss://sneaky.example.org"],
+                    ["relay", "wss://relay.belfry.test"],
+                ],
+                "content": "",
+            },
+        )
+    )
+    send(o, answer(o, o.bob, pk(CAROL)))
+    assert {u for u, _ in o.net.of_kind(1059)} == {R1, R2, R3}
+
+
 def test_lookup_never_asks_a_private_address(o, monkeypatch):
-    monkeypatch.setattr(linkpreview, "_get", lambda *a: pytest.fail("must not be asked"))
+    monkeypatch.setattr(linkpreview, "_get", lambda *a, **k: pytest.fail("must not be asked"))
     for addresses in (["10.0.0.5"], ["127.0.0.1"], ["93.184.216.34", "192.168.1.1"], ["::1"]):
         monkeypatch.setattr(linkpreview, "resolve", lambda host, a=addresses: a)
         with pytest.raises(outside.ApiError) as exc:
@@ -938,7 +1380,7 @@ def test_the_switch_and_the_lookups_over_http(o, monkeypatch):
     monkeypatch.setattr(
         linkpreview,
         "_get",
-        lambda *a: (200, {}, json.dumps({"names": {"carol": carol}}).encode()),
+        lambda *a, **k: (200, {}, json.dumps({"names": {"carol": carol}}).encode()),
     )
     o.net.events.append(carols_profile())
     with TestClient(create_app(o.svc)) as c:
@@ -989,6 +1431,8 @@ def test_the_status_row(o):
     assert outside.status_rows(o.svc) == [
         {"name": "Outside messages", "up": None, "ms": 0, "detail": "off"}
     ]
+    o.svc.settings.outside_messages = False
+    assert outside.status_rows(o.svc) == []  # a belfry that never turned it on: no row
 
 
 # ── no clear text kept, none logged ─────────────────────────────────────────────────────────

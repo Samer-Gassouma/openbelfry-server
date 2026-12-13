@@ -1213,14 +1213,29 @@ def suggest(svc: Services, name: str, d: str = "") -> str:
 
 # ── rate limits (per IP and per event, in memory) ───────────────────────────────────────────
 class Limiter:
+    TIDY_OVER = 512  # keys kept before idle ones are looked for
+
     def __init__(self, events: int, seconds: float):
         self.events, self.seconds = events, seconds
         self._seen: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+        self._tidied: float | None = None
+
+    def _tidy(self, now: float) -> None:
+        """Forget the keys with nothing left in the window (a key nobody used for SECONDS is
+        the same as one never seen), so that the table cannot grow without bound."""
+        if len(self._seen) <= self.TIDY_OVER:
+            return
+        if self._tidied is not None and 0 <= now - self._tidied < min(self.seconds, 60.0):
+            return
+        self._tidied = now
+        for key in [k for k, q in self._seen.items() if not q or now - q[-1] > self.seconds]:
+            del self._seen[key]
 
     def allow(self, key: str, now: float | None = None) -> bool:
         now = time.monotonic() if now is None else now
         with self._lock:
+            self._tidy(now)
             q = self._seen[key]
             while q and now - q[0] > self.seconds:
                 q.popleft()
@@ -1228,6 +1243,13 @@ class Limiter:
                 return False
             q.append(now)
             return True
+
+    def full(self, key: str, now: float | None = None) -> bool:
+        """Whether ``allow(key)`` would say no, without counting anything."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            q = self._seen.get(key) or ()
+            return sum(1 for t in q if now - t <= self.seconds) >= self.events
 
 
 PER_IP = Limiter(20, 60)

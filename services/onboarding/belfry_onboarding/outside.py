@@ -71,11 +71,25 @@ MAX_WRAP = 200_000  # characters of an incoming event's content
 IN_PER_SENDER = Limiter(30, 3600)  # per outside key and member
 IN_PER_MEMBER = Limiter(200, 3600)  # delivered to one member
 OPENS_PER_MEMBER = Limiter(600, 3600)  # events opened with one member's key, junk included
+OPENS_PER_HOUR = 6000  # events opened for the whole belfry, then opening pauses
+OPENS_ALL = Limiter(OPENS_PER_HOUR, 3600)
+PAUSE_SECONDS = 300.0
 OUT_PER_MEMBER = Limiter(60, 3600)
 CALLS = Limiter(30, 60)  # lookups and profiles per caller
 WINDOW = 2 * 86400  # gift wraps are back-dated up to two days (NIP-59)
 NIP04_WINDOW = 600
 HOLD_FOR = 7 * 86400
+HELD_RAW = 64 * 1024  # bytes of one held event; a bigger one is not kept
+HELD_PER_MEMBER = (200, 2 * 1024 * 1024)  # rows, bytes
+HELD_TOTAL = (5000, 50 * 1024 * 1024)
+HELD_PASS = 500  # held events opened again in one pass, the longest waiting first
+HELD_QUICK = 3  # tries before a held event is tried less often
+HELD_SLOWEST = 1800
+SEEN_DAYS = 30  # a delivered message is remembered this long
+JUNK_DAYS = 3  # what was dropped for good: as long as a relay could show it again
+OUT_DAYS = 30
+NIP05_SECONDS = 5.0  # the whole lookup of a name at its domain
+NIP05_BYTES = 64 * 1024
 OUT_GIVE_UP = 20 * 3600  # an answer no relay could be reached for is reported failed after this
 CHUNK = 200  # keys per filter
 REFRESH_SECONDS = 60.0
@@ -101,6 +115,9 @@ _tokens: dict[tuple[int, int], tuple[str, str, float]] = {}
 _their: OrderedDict[tuple[str, int], tuple[float, list[str]]] = OrderedDict()
 _profiles: OrderedDict[str, tuple[float, dict[str, Any] | None]] = OrderedDict()
 _flight: set[str] = set()
+_rumors: set[str] = set()  # messages being delivered now (by the id of the rumor)
+_sending: set[str] = set()  # answers being sent outside now (by the id of the member's rumor)
+_paused: list[float] = [0.0]  # opening is paused until this (time.monotonic)
 _counts: dict[str, int] = {}
 _hub: Hub | None = None
 
@@ -122,8 +139,18 @@ def forget() -> None:
         _their.clear()
         _profiles.clear()
         _flight.clear()
+        _rumors.clear()
+        _sending.clear()
+        _paused[0] = 0.0
         _counts.clear()
-    for limiter in (IN_PER_SENDER, IN_PER_MEMBER, OPENS_PER_MEMBER, OUT_PER_MEMBER, CALLS):
+    for limiter in (
+        IN_PER_SENDER,
+        IN_PER_MEMBER,
+        OPENS_PER_MEMBER,
+        OPENS_ALL,
+        OUT_PER_MEMBER,
+        CALLS,
+    ):
         limiter._seen.clear()
 
 
@@ -159,6 +186,11 @@ def relays(settings: Any) -> list[str]:
     return out[:MAX_RELAYS]
 
 
+def turned_on(settings: Any) -> bool:
+    """OUTSIDE_MESSAGES alone: while it is off nothing of this file does anything."""
+    return bool(getattr(settings, "outside_messages", False))
+
+
 def configured(settings: Any) -> bool:
     """What the settings alone say: on, with relays, format 3 and a belfry key."""
     from .homepage import belfry_pubkey
@@ -192,7 +224,9 @@ class Store:
     messages inside them). ``held``: encrypted events not delivered yet, as they came.
     ``lists``: what was signed for a member (their kind 0, 10050, 10002: public events) and
     ``sent``: which relay has which. ``pairs``: that a NIP-04 conversation exists (a hash).
-    ``marks``: the time each relay was last heard. No clear text of any message, ever."""
+    ``marks``: the time each relay was last heard. ``out``: each answer sent outside, by the id
+    of the member's rumor, written before anything leaves (the encrypted event as it was sent,
+    until it is done). No clear text of any message, ever."""
 
     def __init__(self, path: str):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -204,7 +238,15 @@ class Store:
                 CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS held (
                     id TEXT PRIMARY KEY, member TEXT NOT NULL, raw TEXT NOT NULL,
-                    at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
+                    at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
+                    size INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0,
+                    who TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS out (
+                    rid TEXT PRIMARY KEY, state TEXT NOT NULL, code TEXT NOT NULL DEFAULT '',
+                    mode TEXT NOT NULL DEFAULT '', accepted INTEGER NOT NULL DEFAULT 0,
+                    event TEXT NOT NULL DEFAULT '', relays TEXT NOT NULL DEFAULT '',
+                    at INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS lists (
                     pubkey TEXT NOT NULL, kind INTEGER NOT NULL, hash TEXT NOT NULL,
@@ -220,6 +262,15 @@ class Store:
                 CREATE TABLE IF NOT EXISTS marks (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 """
             )
+            have = {r[1] for r in self._db.execute("PRAGMA table_info(held)")}
+            for name, kind in (("size", "INTEGER"), ("due", "INTEGER"), ("who", "TEXT")):
+                if name not in have:  # a store from before the limits
+                    default = "''" if kind == "TEXT" else "0"
+                    self._db.execute(
+                        f"ALTER TABLE held ADD COLUMN {name} {kind} NOT NULL DEFAULT {default}"
+                    )
+            self._db.execute("UPDATE held SET size = length(raw) WHERE size = 0")
+            self._db.execute("CREATE INDEX IF NOT EXISTS held_member ON held (member)")
 
     def _all(self, sql: str, args: tuple = ()) -> list[tuple]:
         with self._lock:
@@ -232,26 +283,105 @@ class Store:
     def is_seen(self, key: str) -> bool:
         return bool(self._all("SELECT 1 FROM seen WHERE id = ?", (key,)))
 
-    def mark_seen(self, key: str, now: int) -> bool:
-        """True when KEY was not seen before."""
-        return bool(self._run("INSERT OR IGNORE INTO seen (id, at) VALUES (?, ?)", (key, now)))
+    def mark_seen(self, key: str, now: int, days: int = SEEN_DAYS) -> bool:
+        """True when KEY was not seen before. Remembered for DAYS (``trim``)."""
+        at = now - (SEEN_DAYS - min(days, SEEN_DAYS)) * 86400
+        return bool(self._run("INSERT OR IGNORE INTO seen (id, at) VALUES (?, ?)", (key, at)))
 
     def trim(self, now: int) -> None:
-        self._run("DELETE FROM seen WHERE at < ?", (now - 30 * 86400,))
+        self._run("DELETE FROM seen WHERE at < ?", (now - SEEN_DAYS * 86400,))
         self._run("DELETE FROM pairs WHERE at < ?", (now - 365 * 86400,))
+        self._run("DELETE FROM out WHERE at < ?", (now - OUT_DAYS * 86400,))
 
-    def hold(self, key: str, member: str, raw: str, now: int) -> None:
-        self._run(
-            "INSERT INTO held (id, member, raw, at, tries) VALUES (?, ?, ?, ?, 0) "
-            "ON CONFLICT(id) DO UPDATE SET tries = tries + 1",
-            (key, member, raw, now),
-        )
+    def hold(self, key: str, member: str, raw: str, now: int, who: str = "") -> str:
+        """Keep an event that could not be delivered now: ``held``; or not, when it is bigger
+        than HELD_RAW (``too_big``) or there is no room left for this member or at all
+        (``full``). One that is held already counts a try, and waits longer after HELD_QUICK."""
+        size = len(raw.encode())
+        with self._lock:
+            row = self._db.execute("SELECT tries FROM held WHERE id = ?", (key,)).fetchone()
+            if row is not None:
+                tries = int(row[0]) + 1
+                wait = min(HELD_SLOWEST, max(0, tries - HELD_QUICK + 1) * int(HELD_SECONDS))
+                self._db.execute(
+                    "UPDATE held SET tries = ?, due = ?, who = CASE WHEN ? = '' THEN who ELSE ? "
+                    "END WHERE id = ?",
+                    (tries, now + wait, who, who, key),
+                )
+                return "held"
+            if size > HELD_RAW:
+                return "too_big"
+            n, total = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM held WHERE member = ?", (member,)
+            ).fetchone()
+            if n >= HELD_PER_MEMBER[0] or total + size > HELD_PER_MEMBER[1]:
+                return "full"
+            n, total = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM held"
+            ).fetchone()
+            if n >= HELD_TOTAL[0] or total + size > HELD_TOTAL[1]:
+                return "full"
+            self._db.execute(
+                "INSERT INTO held (id, member, raw, at, tries, size, due, who) "
+                "VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+                (key, member, raw, now, size, now, who),
+            )
+            return "held"
 
     def unhold(self, key: str) -> None:
         self._run("DELETE FROM held WHERE id = ?", (key,))
 
     def held(self) -> list[tuple[str, str, str, int]]:
-        return self._all("SELECT id, member, raw, at FROM held ORDER BY at LIMIT 500")  # type: ignore[return-value]
+        return self._all("SELECT id, member, raw, at FROM held ORDER BY at")  # type: ignore[return-value]
+
+    def held_due(self, now: int, limit: int = HELD_PASS) -> list[tuple[str, str, str, int, str]]:
+        """The held events whose turn it is, the one that waited longest for a try first (each
+        try moves ``due`` on, so every one gets its turn, not always the oldest)."""
+        return self._all(  # type: ignore[return-value]
+            "SELECT id, member, raw, at, who FROM held WHERE due <= ? ORDER BY due, at LIMIT ?",
+            (now, int(limit)),
+        )
+
+    def held_expired(self, before: int) -> int:
+        return self._run("DELETE FROM held WHERE at < ?", (before,))
+
+    # answers sent outside
+    def out_get(self, rid: str) -> dict[str, Any] | None:
+        rows = self._all(
+            "SELECT state, code, mode, accepted, event, relays FROM out WHERE rid = ?", (rid,)
+        )
+        if not rows:
+            return None
+        state, code, mode, accepted, event, urls = rows[0]
+        return {
+            "state": state,
+            "code": code,
+            "mode": mode,
+            "accepted": int(accepted),
+            "event": json.loads(event) if event else None,
+            "relays": json.loads(urls) if urls else [],
+        }
+
+    def out_begin(
+        self, rid: str, mode: str, event: dict[str, Any], urls: list[str], now: int
+    ) -> None:
+        """Written before anything is published: from here on the answer is never built again."""
+        self._run(
+            "INSERT OR REPLACE INTO out (rid, state, code, mode, accepted, event, relays, at) "
+            "VALUES (?, 'sending', '', ?, 0, ?, ?, ?)",
+            (rid, mode, json.dumps(event, separators=(",", ":")), json.dumps(urls), now),
+        )
+
+    def out_state(self, rid: str, state: str) -> None:
+        self._run("UPDATE out SET state = ? WHERE rid = ?", (state, rid))
+
+    def out_done(self, rid: str, state: str, code: str, mode: str, accepted: int, now: int) -> None:
+        self._run(
+            "INSERT INTO out (rid, state, code, mode, accepted, at) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(rid) DO UPDATE SET state = excluded.state, code = excluded.code, "
+            "mode = excluded.mode, accepted = excluded.accepted, event = '', relays = ''",
+            (rid, state, code, mode, int(accepted), now),
+        )
 
     def list_of(self, pubkey: str, kind: int) -> tuple[str, dict[str, Any], int] | None:
         rows = self._all(
@@ -313,6 +443,11 @@ def store(svc: Any) -> Store:
 
 def _pair(member: str, other: str) -> str:
     return hashlib.sha256(f"belfry:outside:nip04:{member}:{other}".encode()).hexdigest()
+
+
+def _from(member: str, sender: str) -> str:
+    """Who wrote to whom, as the counts and the held rows keep it: a hash, never the two keys."""
+    return hashlib.sha256(f"belfry:outside:from:{member}:{sender}".encode()).hexdigest()
 
 
 # ── who is reachable ────────────────────────────────────────────────────────────────────────
@@ -505,10 +640,15 @@ def delivered_rumor(
     }
 
 
-def take_in(svc: Any, event: Any, again: bool = False) -> str:
+def take_in(svc: Any, event: Any, again: bool = False, who: str = "") -> str:
     """One kind 1059 or kind 4 from an outside relay. What became of it: ``delivered``,
-    ``held``, ``seen``, ``ignored`` (not for a reachable member), or ``dropped:<why>``."""
+    ``held`` (kept encrypted: something did not answer), ``waiting`` (kept encrypted: a limit;
+    opened at a later pass), ``seen``, ``ignored`` (not for a reachable member), or
+    ``dropped:<why>``. AGAIN: a held event at its next try (WHO: its sender's count, when a
+    try before learned it)."""
     if not valid_event(event) or event["kind"] not in (WRAP, NIP04):
+        return "ignored"
+    if not turned_on(svc.settings):
         return "ignored"
     eid = event["id"]
     with _lock:
@@ -516,7 +656,7 @@ def take_in(svc: Any, event: Any, again: bool = False) -> str:
             return "seen"
         _flight.add(eid)
     try:
-        state = _take_in(svc, event, again)
+        state = _take_in(svc, event, again, who)
     finally:
         with _lock:
             _flight.discard(eid)
@@ -524,7 +664,28 @@ def take_in(svc: Any, event: Any, again: bool = False) -> str:
     return state
 
 
-def _take_in(svc: Any, event: dict[str, Any], again: bool) -> str:
+def _opening_paused() -> bool:
+    """The whole belfry's ceiling of opens an hour: once it is reached nothing is opened for
+    PAUSE_SECONDS (said once, with the count). Counts this open when it may go on."""
+    now = time.monotonic()
+    with _lock:
+        if now < _paused[0]:
+            return True
+    if OPENS_ALL.allow("all"):
+        return False
+    with _lock:
+        if now < _paused[0]:
+            return True
+        _paused[0] = now + PAUSE_SECONDS
+    log.warning(
+        "outside: %d events opened within the hour: opening paused for %d minutes",
+        OPENS_PER_HOUR,
+        int(PAUSE_SECONDS // 60),
+    )
+    return True
+
+
+def _take_in(svc: Any, event: dict[str, Any], again: bool, who: str = "") -> str:
     st, eid, now = store(svc), event["id"], int(time.time())
     if not again and st.is_seen(eid):
         return "seen"
@@ -537,20 +698,40 @@ def _take_in(svc: Any, event: dict[str, Any], again: bool) -> str:
     member, partner = ps[0], people[ps[0]]
 
     def dropped(why: str) -> str:
-        st.mark_seen(eid, now)
+        """For good. Remembered only as long as a relay could show it again (JUNK_DAYS): what
+        was delivered is remembered by its message (``r:``) for SEEN_DAYS."""
+        st.mark_seen(eid, now, JUNK_DAYS)
         st.unhold(eid)
         return "dropped:" + why
 
+    def kept(sender_count: str = "") -> str:
+        return st.hold(eid, member, json.dumps(event, separators=(",", ":")), now, sender_count)
+
     def held(exc: Exception) -> str:
+        got = kept()
+        if got != "held":
+            # no room, or too big to keep: not remembered either, so a relay that shows it
+            # again (at the next connection) gets it another chance
+            st.unhold(eid)
+            return "dropped:held_" + got
         st.mark_seen(eid, now)
-        st.hold(eid, member, json.dumps(event, separators=(",", ":")), now)
         log.info("outside: a message for %s… held (%s)", member[:8], exc)
         return "held"
 
+    def waiting(sender_count: str = "") -> str:
+        """A limit was reached: never marked seen, kept (while there is room) for a later
+        pass. No room: dropped and counted; a relay may show it again."""
+        if kept(sender_count) != "held":
+            return "dropped:rate"
+        return "waiting"
+
     if not isinstance(event["content"], str) or len(event["content"]) > MAX_WRAP:
         return dropped("too_big")
-    if not again and not OPENS_PER_MEMBER.allow(member):
-        return dropped("rate")
+    if who and IN_PER_SENDER.full(who):
+        return waiting()  # its sender is still over their count: not opened for nothing
+    if OPENS_PER_MEMBER.full(member) or _opening_paused():
+        return waiting()
+    OPENS_PER_MEMBER.allow(member)
     try:
         sender, mode, inner = _open(svc, member, partner, event)
     except Drop as exc:
@@ -559,31 +740,59 @@ def _take_in(svc: Any, event: dict[str, Any], again: bool) -> str:
         return held(exc)
     if sender == member:
         return dropped("own")
-    if not is_key(inner["id"]) or st.is_seen("r:" + inner["id"]):
-        return dropped("twice")  # the same message in another wrap, or from another relay
-    secret = enc.belfry_secret(svc)
-    if secret is None:
-        return held(Hold("no belfry key"))
-    rumor = delivered_rumor(enc.pubkey_of(secret), member, sender, mode, inner, now)
-    inner_id = inner["id"]
-    del inner
-    if len(enc.rumor_json(enc.with_id(rumor)).encode()) > enc.MAX_RUMOR:
-        return dropped("too_big")
-    if not again and not (IN_PER_SENDER.allow(sender + member) and IN_PER_MEMBER.allow(member)):
-        return dropped("rate")
     try:
-        sent = enc.send_people(svc, secret, rumor, [member])
-    except enc.Held as exc:
-        return held(exc)
-    except Exception as exc:  # noqa: BLE001 — the community relay: again later
+        from . import whois
+
+        known = sender in whois.kinds(svc) or sender in enc.service_keys(svc)
+    except Exception as exc:  # noqa: BLE001 — the register: again later
         return held(Hold(type(exc).__name__))
+    if known:
+        # an account of this belfry (a member, a guest, an agent) writing through a public
+        # relay: people here are written to the usual way, and guests have no direct messages
+        return dropped("inside")
+    rumor_id = inner["id"]
+    if not is_key(rumor_id):
+        return dropped("twice")
+    with _lock:
+        busy = rumor_id in _rumors
+        if not busy:
+            _rumors.add(rumor_id)
+    if busy:
+        # the same message in another wrap, being delivered this moment: this copy waits and
+        # finds it delivered (dropped as "twice") or delivers it at its own turn
+        del inner
+        return held(Hold("the same message is being delivered"))
+    try:
+        if st.is_seen("r:" + rumor_id):
+            return dropped("twice")  # the same message in another wrap, or from another relay
+        secret = enc.belfry_secret(svc)
+        if secret is None:
+            return held(Hold("no belfry key"))
+        rumor = delivered_rumor(enc.pubkey_of(secret), member, sender, mode, inner, now)
+        del inner
+        if len(enc.rumor_json(enc.with_id(rumor)).encode()) > enc.MAX_RUMOR:
+            return dropped("too_big")
+        count = _from(member, sender)
+        if IN_PER_SENDER.full(count) or IN_PER_MEMBER.full(member):
+            return waiting(count)
+        try:
+            sent = enc.send_people(svc, secret, rumor, [member])
+        except enc.Held as exc:
+            return held(exc)
+        except Exception as exc:  # noqa: BLE001 — the community relay: again later
+            return held(Hold(type(exc).__name__))
+        finally:
+            del rumor
+        IN_PER_SENDER.allow(count)
+        IN_PER_MEMBER.allow(member)
+        st.mark_seen(eid, now)
+        st.mark_seen("r:" + rumor_id, now)
+        if mode == NIP04_MODE:
+            st.pair(_pair(member, sender), now)
+        st.unhold(eid)
     finally:
-        del rumor
-    st.mark_seen(eid, now)
-    st.mark_seen("r:" + inner_id, now)
-    if mode == NIP04_MODE:
-        st.pair(_pair(member, sender), now)
-    st.unhold(eid)
+        with _lock:
+            _rumors.discard(rumor_id)
     from . import push
 
     for m in sent.messages:
@@ -593,18 +802,20 @@ def _take_in(svc: Any, event: dict[str, Any], again: bool) -> str:
 
 
 def retry_held(svc: Any) -> dict[str, int]:
-    """Every held event opened again; one held longer than HOLD_FOR is given up (counted)."""
+    """The held events whose turn it is, opened again (HELD_PASS a pass, the one that waited
+    longest for a try first); one held longer than HOLD_FOR is given up (counted)."""
     st, now, out = store(svc), int(time.time()), {"delivered": 0, "held": 0, "gone": 0}
-    for eid, _member, raw, at in st.held():
-        if now - at > HOLD_FOR:
-            st.unhold(eid)
-            out["gone"] += 1
-            continue
+    out["gone"] = st.held_expired(now - HOLD_FOR)
+    for eid, _member, raw, _at, who in st.held_due(now):
         try:
-            state = take_in(svc, json.loads(raw), again=True)
+            state = take_in(svc, json.loads(raw), again=True, who=who)
         except Exception as exc:  # noqa: BLE001 — the next one still counts
             log.warning("outside: a held message failed: %s", type(exc).__name__)
+            with contextlib.suppress(Exception):
+                st.hold(eid, _member, raw, now)  # its turn comes again later
             continue
+        if state == "waiting":
+            state = "held"
         if state in out:
             out[state] += 1
     if out["gone"]:
@@ -727,21 +938,42 @@ def publish_round(svc: Any, net: Any = None) -> dict[str, int]:
 
 
 # ── the other person's relays and profile ───────────────────────────────────────────────────
+def _points_here(svc: Any, host: str) -> bool:
+    """HOST is a name of somebody else's that answers at one of the belfry's own public
+    addresses (or at none that is public): never a relay of an outside person."""
+    from . import linkpreview
+
+    try:
+        found = linkpreview.resolve(host)
+    except OSError:
+        return False  # no such name: the connection (which checks again) simply fails
+    mine = linkpreview.own_ips(svc)
+    return any(a in mine or not linkpreview._public_ip(a) for a in found)
+
+
 def _clean_relays(svc: Any, raw: list[str]) -> list[str]:
+    """Another person's relays as the belfry uses them: public ``wss://`` names, none of the
+    belfry's own hosts under any of its domains, none that answers at the belfry's own
+    addresses; at most MAX_THEIR_RELAYS."""
     from .remoteapps import UriError, _relay, own_hosts
 
     own = own_hosts(svc.settings)
+    mine = own.api | own.relays | own.blossom
     out: list[str] = []
-    for r in raw:
+    for r in raw[:20]:
+        if len(out) >= MAX_THEIR_RELAYS:
+            break
+        if not isinstance(r, str):
+            continue
         try:
             url = _relay(r)
         except UriError:
             continue
         host = urllib.parse.urlsplit(url).hostname or ""
-        if own.under(host) or host in own.relays or url in out:
+        if own.under(host) or host in mine or url in out or _points_here(svc, host):
             continue
         out.append(url)
-    return out[:MAX_THEIR_RELAYS]
+    return out
 
 
 def _newest(events: list[dict[str, Any]], pubkey: str, kind: int) -> dict[str, Any] | None:
@@ -786,17 +1018,23 @@ def their_relays(svc: Any, pubkey: str, mode: str, net: Any) -> list[str]:
 def _nip05(svc: Any, name: str, domain: str) -> tuple[str, list[str]] | None:
     """(the key, its relays) that ``name@domain`` names, asked of that domain from here (the
     name looked up first, only a public address, no redirect followed: NIP-05); None when it
-    names nobody. Raises linkpreview.Refused for an address the belfry does not ask."""
+    names nobody. Raises linkpreview.Refused for an address the belfry does not ask, and
+    TimeoutError when the answer is not whole within NIP05_SECONDS."""
     from . import linkpreview
 
     url = f"https://{domain}/.well-known/nostr.json?name={urllib.parse.quote(name)}"
+    deadline = time.monotonic() + NIP05_SECONDS  # the whole exchange, however the bytes come
     url, host = linkpreview.check_url(svc, url)
     ip = linkpreview.address_of(svc, host)
-    status, _headers, body = linkpreview._get(url, host, ip, "application/json", 64 * 1024)
+    status, _headers, body = linkpreview._get(
+        url, host, ip, "application/json", NIP05_BYTES, deadline=deadline
+    )
     if status != 200:
         return None
+    if len(body) > NIP05_BYTES:
+        return None  # more than a name's answer is: not read
     try:
-        doc = json.loads(body[: 64 * 1024])
+        doc = json.loads(body)
         names = {str(k).lower(): v for k, v in (doc.get("names") or {}).items()}
         pubkey = names.get(name.lower())
         listed = (doc.get("relays") or {}).get(pubkey) or []
@@ -1015,10 +1253,33 @@ def handle_out(svc: Any, rumor: dict[str, Any], net: Any = None) -> str:
     """A member's kind 14 for somebody outside, opened and accepted by mail.handle_encrypted
     (its seal signed by a device on the author's list). Sent as NIP-17, or NIP-04 when asked and
     that conversation exists; the fixed code that was reported, or "" when nothing was (seen
-    before, too old). Raises mail.Later when something did not answer: tried again."""
+    before, too old, the feature off here). Raises mail.Later when something did not answer:
+    tried again.
+
+    Never sent twice: the event that leaves is written in the store (``out``) before it is
+    published, and a later try publishes that same event again (a relay that has it says so),
+    never a new one. A record still ``sending`` when a new try begins means the service
+    stopped in the middle: whether it left is not known, so the member is told ``timeout`` and
+    nothing is sent again."""
+    from . import mail
+
+    if not turned_on(svc.settings):
+        return ""  # nothing of this exists here: no report either
+    rid = rumor["id"]
+    with _lock:
+        if rid in _sending:
+            raise mail.Later("this answer is being sent")
+        _sending.add(rid)
+    try:
+        return _handle_out(svc, rumor, net or NET)
+    finally:
+        with _lock:
+            _sending.discard(rid)
+
+
+def _handle_out(svc: Any, rumor: dict[str, Any], net: Any) -> str:
     from . import mail, whois
 
-    net = net or NET
     member, rid = rumor["pubkey"], rumor["id"]
     now = int(time.time())
     if rumor.get("created_at", 0) < now - 3 * 86400:
@@ -1030,95 +1291,124 @@ def handle_out(svc: Any, rumor: dict[str, Any], net: Any = None) -> str:
         raise mail.Later(f"reports not read: {type(exc).__name__}") from exc
     mode = (_tags(rumor, "outside") or [NIP17])[0]
     to = (_tags(rumor, "outside-to") or [""])[0]
+    shown = mode if mode in (NIP17, NIP04_MODE) else NIP17
 
     def refuse(code: str) -> str:
-        _out_report(svc, member, rid, mode if mode in (NIP17, NIP04_MODE) else NIP17, code, 0)
+        _out_report(svc, member, rid, shown, code, 0)
         return code
 
     if not enabled(svc):
         return refuse("off")
+    st = store(svc)
+    before = st.out_get(rid)
+    if before is not None and before["state"] in ("sent", "failed"):
+        # done before, the report did not get out: the same report again, nothing sent
+        _out_report(svc, member, rid, before["mode"] or shown, before["code"], before["accepted"])
+        return before["code"]
+    if before is not None and before["state"] == "sending":
+        # the service stopped between the record and the relays' answers
+        st.out_done(rid, "failed", "timeout", shown, 0, now)
+        log.warning("outside: an answer of %s… was cut short: reported, not sent again", member[:8])
+        return refuse("timeout")
     try:
         everyone = whois.kinds(svc)
         people = members(svc)
     except Exception as exc:  # noqa: BLE001
         raise mail.Later(f"the register did not answer: {type(exc).__name__}") from exc
-    if member not in people:
-        return refuse("not_member")
-    partner = people[member]
-    if not is_on(svc, partner):
-        return refuse("off")
-    if mode not in (NIP17, NIP04_MODE) or not is_key(to) or to == member:
-        return refuse("invalid")
-    if to in everyone or to in enc.service_keys(svc):
-        return refuse("inside")  # people of this belfry are written to the usual way
-    if len(rumor.get("content", "").encode()) > enc.MAX_RUMOR:
-        return refuse("too_big")
-    if mode == NIP04_MODE and not store(svc).has_pair(_pair(member, to)):
-        return refuse("nip04")  # NIP-04 is answered, never started
     old = now - int(rumor["created_at"]) > OUT_GIVE_UP
 
-    def later(why: str) -> str:
+    def finish(code: str, accepted: int = 0) -> str:
+        """After the record: the outcome is written first, then told."""
+        st.out_done(rid, "sent" if code == "sent" else "failed", code, shown, accepted, now)
+        _out_report(svc, member, rid, shown, code, accepted)
+        return code
+
+    def later(why: str, recorded: bool = False) -> str:
         """Something did not answer: again later (mail.take_wrap's retries), until the message
         is too old to still be wanted; then the member is told."""
         if old:
-            return refuse("timeout")
+            return finish("timeout") if recorded else refuse("timeout")
+        if recorded:
+            st.out_state(rid, "again")  # the same event, at the next try
         raise mail.Later(why)
 
-    if net is None:
-        return later("not listening on the outside relays yet")
-    if not OUT_PER_MEMBER.allow(member):
-        return refuse("rate")
-    tags = [["p", to], *_carried(rumor["tags"])]
-    at = min(int(rumor["created_at"]), now)
-    try:
-        if mode == NIP17:
-            plain = enc.with_id(
-                {
-                    "kind": DM,
-                    "pubkey": member,
-                    "created_at": at,
-                    "tags": tags,
-                    "content": rumor["content"],
-                }
-            )
-            event = outside_wrap(svc, partner, member, to, plain)
-            del plain
-        else:
-            event = _signed_as(
-                svc,
-                partner,
-                member,
-                {
-                    "pubkey": member,
-                    "kind": NIP04,
-                    "created_at": at,
-                    "tags": tags,
-                    "content": _signer(svc, partner, member, "nip04_encrypt", to, rumor["content"]),
-                },
-            )
-        targets = their_relays(svc, to, mode, net)
-    except Drop:
-        return refuse("not_member")  # a key the signer does not hold
-    except RuntimeError as exc:  # the signer refused: nothing a retry changes
-        log.warning("outside: the signer refused an outgoing message: %s", type(exc).__name__)
-        return refuse("refused")
-    except Hold as exc:
-        return later(str(exc))
-    except Exception as exc:  # noqa: BLE001 — the outside relays did not answer
-        return later(f"relays not read: {type(exc).__name__}")
-    if not targets:
-        return refuse("no_relays")
+    if before is not None and before["state"] == "again" and before["event"]:
+        event, targets = before["event"], before["relays"]
+        if net is None:
+            return later("not listening on the outside relays yet", recorded=True)
+        st.out_state(rid, "sending")
+    else:
+        if member not in people:
+            return refuse("not_member")
+        partner = people[member]
+        if not is_on(svc, partner):
+            return refuse("off")
+        if mode not in (NIP17, NIP04_MODE) or not is_key(to) or to == member:
+            return refuse("invalid")
+        if to in everyone or to in enc.service_keys(svc):
+            return refuse("inside")  # people of this belfry are written to the usual way
+        if len(rumor.get("content", "").encode()) > enc.MAX_RUMOR:
+            return refuse("too_big")
+        if mode == NIP04_MODE and not st.has_pair(_pair(member, to)):
+            return refuse("nip04")  # NIP-04 is answered, never started
+        if net is None:
+            return later("not listening on the outside relays yet")
+        if not OUT_PER_MEMBER.allow(member):
+            return refuse("rate")
+        tags = [["p", to], *_carried(rumor["tags"])]
+        at = min(int(rumor["created_at"]), now)
+        try:
+            if mode == NIP17:
+                plain = enc.with_id(
+                    {
+                        "kind": DM,
+                        "pubkey": member,
+                        "created_at": at,
+                        "tags": tags,
+                        "content": rumor["content"],
+                    }
+                )
+                event = outside_wrap(svc, partner, member, to, plain)
+                del plain
+            else:
+                event = _signed_as(
+                    svc,
+                    partner,
+                    member,
+                    {
+                        "pubkey": member,
+                        "kind": NIP04,
+                        "created_at": at,
+                        "tags": tags,
+                        "content": _signer(
+                            svc, partner, member, "nip04_encrypt", to, rumor["content"]
+                        ),
+                    },
+                )
+            targets = their_relays(svc, to, mode, net)
+        except Drop:
+            return refuse("not_member")  # a key the signer does not hold
+        except RuntimeError as exc:  # the signer refused: nothing a retry changes
+            log.warning("outside: the signer refused an outgoing message: %s", type(exc).__name__)
+            return refuse("refused")
+        except Hold as exc:
+            return later(str(exc))
+        except Exception as exc:  # noqa: BLE001 — the outside relays did not answer
+            return later(f"relays not read: {type(exc).__name__}")
+        if not targets:
+            return refuse("no_relays")
+        # from here on this answer exists once: what leaves is this event, now or at a later try
+        st.out_begin(rid, mode, event, targets, now)
     try:
         took = net.publish(targets, event, PUBLISH_SECONDS)
     except Exception as exc:  # noqa: BLE001
-        return later(f"not published: {type(exc).__name__}")
+        return later(f"not published: {type(exc).__name__}", recorded=True)
     accepted = sum(1 for v in took.values() if v is True)
     if accepted:
-        _out_report(svc, member, rid, mode, "sent", accepted)
-        return "sent"
+        return finish("sent", accepted)
     if any(v is False for v in took.values()):
-        return refuse("refused")  # a relay answered and said no
-    return later("no outside relay could be reached")
+        return finish("refused")  # a relay answered and said no
+    return later("no outside relay could be reached", recorded=True)
 
 
 # ── the outside relays: one connection each ─────────────────────────────────────────────────
@@ -1462,7 +1752,10 @@ class Bridge:
 
 
 def status_rows(svc: Any) -> list[dict[str, Any]]:
-    """The console's status page: "Outside messages", listening on N relays, or off."""
+    """The console's status page: "Outside messages", listening on N relays, or off. No row
+    on a belfry that has not turned the feature on."""
+    if not turned_on(svc.settings):
+        return []
     try:
         on = enabled(svc)
     except Exception:  # noqa: BLE001
@@ -1488,7 +1781,12 @@ async def running(app: FastAPI):
     hub: Hub | None = None
     tasks: list[asyncio.Task[None]] = []
     # only next to a real community relay (RELAY_URL): nothing is dialled where none runs
-    if getattr(svc.settings, "relay_url", "") and enabled(svc):
+    try:
+        wanted = bool(getattr(svc.settings, "relay_url", "")) and enabled(svc)
+    except Exception as exc:  # noqa: BLE001 — never a reason for the service not to start
+        log.warning("outside: not started: %s", type(exc).__name__)
+        wanted = False
+    if wanted:
         try:
             hub = Hub(svc)
             tasks = [asyncio.create_task(job) for job in hub.tasks()]
@@ -1525,6 +1823,11 @@ def switch(svc: Any, caller: str, body: Any) -> dict[str, Any]:
     partner = _member(svc, caller)
     if not isinstance(body, dict) or ("on" in body and not isinstance(body["on"], bool)):
         raise ApiError(422, "invalid", 'Send {} or {"on": true | false}.')
+    if not turned_on(svc.settings):
+        # the belfry has it off: nothing is stored, nothing is read
+        if "on" in body:
+            raise ApiError(409, "off", "Outside messages are off here.")
+        return {"on": False, "available": False, "relays": [], "address": ""}
     if not _own_register(svc):
         raise ApiError(409, "unsupported", "Outside messages need the belfry's own register.")
     if "on" in body:

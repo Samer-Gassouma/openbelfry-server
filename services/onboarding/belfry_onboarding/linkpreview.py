@@ -190,24 +190,46 @@ def address_of(svc: Services, host: str) -> str:
 
 
 # ── fetching ────────────────────────────────────────────────────────────────────────────────
-def _get(url: str, host: str, ip: str, accept: str, max_bytes: int) -> tuple[int, dict, bytes]:
+def _read(
+    chunks: Any, max_bytes: int, deadline: float | None, clock: Any = time.monotonic
+) -> bytes:
+    """The body from CHUNKS: no more than a chunk past MAX_BYTES, and TimeoutError once DEADLINE
+    (a time of CLOCK) has passed, however regularly the bytes keep coming."""
+    body = b""
+    for chunk in chunks:
+        body += chunk
+        if len(body) > max_bytes:
+            break
+        if deadline is not None and clock() > deadline:
+            raise TimeoutError("too slow")
+    return body
+
+
+def _get(
+    url: str, host: str, ip: str, accept: str, max_bytes: int, deadline: float | None = None
+) -> tuple[int, dict, bytes]:
     """One GET of URL, connected to IP (the name checked), the certificate checked for HOST:
-    (status, headers in lower case, at most MAX_BYTES of the body). Tests replace this."""
+    (status, headers in lower case, at most MAX_BYTES of the body). Tests replace this.
+    DEADLINE (time.monotonic): the whole exchange ends by then or raises TimeoutError; without
+    one each step has TIMEOUT, so a server that drips bytes could hold the caller for long."""
     u = urllib.parse.urlsplit(url)
     literal = f"[{ip}]" if ":" in ip else ip
     target = urllib.parse.urlunsplit(("https", literal, u.path or "/", u.query, ""))
     headers = {"Host": u.netloc, "User-Agent": AGENT, "Accept": accept, "Accept-Language": "en"}
-    with httpx.Client(timeout=TIMEOUT, follow_redirects=False, trust_env=False) as client:
+    step = TIMEOUT
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("too slow")
+        step = max(0.5, min(TIMEOUT, left) / 2)  # connecting and each read: a part of what is left
+    with httpx.Client(timeout=step, follow_redirects=False, trust_env=False) as client:
         req = client.build_request("GET", target, headers=headers)
         req.extensions["sni_hostname"] = host
         r = client.send(req, stream=True)
         try:
             body = b""
             if r.status_code == 200:
-                for chunk in r.iter_bytes():
-                    body += chunk
-                    if len(body) > max_bytes:
-                        break
+                body = _read(r.iter_bytes(), max_bytes, deadline)
             return r.status_code, {k.lower(): v for k, v in r.headers.items()}, body
         finally:
             r.close()

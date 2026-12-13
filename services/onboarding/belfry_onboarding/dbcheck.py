@@ -200,12 +200,10 @@ def open_early(svc: Any) -> None:
     """Open the stores now, before the background threads start (see the module's text)."""
     from . import devices, events, outside, sales
 
-    for name, opener in (
-        ("events", events.store),
-        ("sales", sales.store),
-        ("devices", devices.store),
-        ("outside", outside.store),
-    ):
+    stores = [("events", events.store), ("sales", sales.store), ("devices", devices.store)]
+    if outside.turned_on(svc.settings):  # off: outside.sqlite is not even made
+        stores.append(("outside", outside.store))
+    for name, opener in stores:
         try:
             opener(svc)
         except Exception as exc:  # noqa: BLE001 — the check says what is wrong

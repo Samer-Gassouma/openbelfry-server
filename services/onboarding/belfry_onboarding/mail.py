@@ -1524,8 +1524,9 @@ def handle_encrypted(svc: Services, event: dict[str, Any]) -> None:
         raise Later(str(exc)) from exc
     from . import outside
 
-    if outside.is_out(rumor):
-        # a direct message for somebody outside the belfry (docs/outside-messages.md §4)
+    if outside.turned_on(svc.settings) and outside.is_out(rumor):
+        # a direct message for somebody outside the belfry (docs/outside-messages.md §4); on a
+        # belfry that has not turned the feature on, such a message is nothing special
         outside.handle_out(svc, rumor)
         return
     if not svc.settings.mail_in:
