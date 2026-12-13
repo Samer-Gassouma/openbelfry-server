@@ -263,3 +263,12 @@ home.
   photos as before; a long address is cut with "…". Members-only channels are unchanged. The
   pull handle under a header is opaque (the page's background): nothing of the feed shows
   through it. Web: chat 1327039. iPhone and Android: not asked yet.
+
+- **CH-101** [all] (Lead, 2026-12-14, from UI-84.) Every note a person writes carries pictures,
+  files and mentions the way a channel message (kind 9) does, whatever its kind: a comment on a
+  to-do (2103), a thread reply (1111), a reply on a request. Files: the address in the text plus
+  one `imeta` tag per file (NIP-92), as on a kind 9. People: `nostr:npub…` in the text plus one
+  `p` tag per person (NIP-27), as on a kind 9. Channels: the reference in the text, as on a
+  kind 9. Nothing new is invented; an app that does not know the tags on such a kind still shows
+  the text. A to-do comment keeps its 2000-character limit. Mentions on these notes notify like
+  mentions in a message.
