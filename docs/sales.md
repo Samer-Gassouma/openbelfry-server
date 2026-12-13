@@ -1219,7 +1219,7 @@ EV-71.
 
 ### Buying
 
-`POST /api/v1/checkout` (NIP-98, as in §10) takes, next to `ticket` (the buyer's own, required):
+`POST /api/v1/checkout` (NIP-98, as in §10) takes, next to `ticket` (the buyer's own):
 
 ```json
 {"ticket": "<30402 d>", "name": "…", "email": "…",
@@ -1234,6 +1234,8 @@ EV-71.
   Anything else: 422 `invalid`. `items` with a `product` instead of a `ticket`: 422 `invalid`.
 - Never with a discount: `items` with `code` or `offer`, or when the buyer's own approved
   request would cover the ticket (§13), is 422 `items_with_code`.
+- The tickets named in `items` are of one event: 422 `items_event` otherwise (`"day"` passes
+  go with any).
 - An extra pass is checked as on sale (409 `not_on_sale`, `unknown_ticket`…) but takes **no
   place**: places are taken when a link is used. The buyer's own ticket takes its place as
   before.
@@ -1246,6 +1248,33 @@ EV-71.
   `items: [{ticket, count, unit, vat, total}]` (the extra lines, in euros).
 - `POST /checkout` takes `client_id` (docs/retries.md): a repeat gets the first answer (an
   answer that carries a session runs again and finds its own order).
+
+### Passes to give away only (2026-12-13)
+
+`items` **without** `ticket` buys only passes for other people: for a buyer who has their
+ticket already (with `ticket` they would get 409 `already`), whose own approved request covers
+it (422 `items_with_code` with `ticket`: send the passes apart, without it), or who doesn't
+come.
+
+```json
+{"name": "…", "email": "…", "items": [{"ticket": "day", "count": 3}]}
+```
+
+- The order has only the extra lines. It is known by its first ticket named (else the day
+  ticket an "any day" pass is sold at): its event, the switch (409 `tickets_off`),
+  `not_on_sale`, test or live, the console's `checkout_url` and Odoo's ticket product are
+  that ticket's, as for any ticket order. Its name: "3 passes to give away · <event>".
+- Nothing is for the buyer: no `already`, members-only or `requires` check on them, no
+  approved request of theirs looked up (never a discount on passes to give away), no place
+  taken, nobody admitted when it is paid, no account made for a browser key. The key that
+  signed owns the order and its codes, as with a ticket. The order is stored with
+  `own: false`; the answer has `"own": false` and no `ticket`.
+- It is not the buyer's ticket either: it never makes a later order of theirs `already`, never
+  counts them among the event's people.
+- `code` / `offer` with `items`: 422 `items_with_code`, as always. A `product` with `items`:
+  422 `invalid`.
+- The same key, address and items again while the order is open: that order (200), as for any.
+- The receipt says "Your passes to give away … are ready" and lists the links.
 
 ### The links
 

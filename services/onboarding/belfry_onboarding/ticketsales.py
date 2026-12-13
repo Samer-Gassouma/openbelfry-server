@@ -233,7 +233,7 @@ def held(svc: Services) -> Counter:
     return Counter(
         o["ticket"]
         for o in sales.store(svc).orders(HOLDING)
-        if o.get("ticket") and sales.env_of(o) == "live"
+        if o.get("ticket") and sales.env_of(o) == "live" and not sales.gifts_only(o)
     )
 
 
@@ -494,14 +494,18 @@ def check(
     tester: int | None,
     owner: dict[str, Any] | None,
     switch: bool = True,
+    own: bool = True,
 ) -> None:
     """Whether this buyer may order the ticket: the switch (a tester's test order passes while
     it is off; SWITCH false: an approved offer at 100%, where nothing is sold), members-only
-    tickets, one ticket of an event per person."""
+    tickets, one ticket of an event per person. OWN false: passes to give away only
+    (gifts.py): nothing is for the buyer, so only the switch counts."""
     from .holder_invites import ApiError
 
     if switch and env == "live" and not on(svc):
         raise ApiError(409, "tickets_off", "Tickets of events are not sold here yet.")
+    if not own:
+        return
     if _members_only(w.ev, w.t) and tester is None:
         if not (key in w.ev.hosts or events.is_member(svc, key)):
             raise ApiError(403, "members_only", "This ticket is for members.")
@@ -511,7 +515,12 @@ def check(
     if who and who in events.people(svc, w.ev).holders:
         raise ApiError(409, "already", "You have a ticket for this event already.")
     for o in sales.store(svc).orders(("paid", "active"), key=key):
-        if o.get("event") == w.ev.d and o.get("ticket") != w.t.d and sales.env_of(o) == env:
+        if (
+            o.get("event") == w.ev.d
+            and o.get("ticket") != w.t.d
+            and sales.env_of(o) == env
+            and not sales.gifts_only(o)  # passes given away are not the buyer's ticket
+        ):
             # one key is one person: a second ticket of the same event would admit nobody
             raise ApiError(409, "already", "You have a ticket for this event already.")
 
@@ -595,6 +604,9 @@ def activate(svc: Services, o: dict[str, Any]) -> None:
 
     st = sales.store(svc)
     oid = o["id"]
+    if sales.gifts_only(o):
+        _activate_gifts_only(svc, o)
+        return
     # a tester's own test order. A pass given away from one (gifts.py) is a test admission too
     # (["test", "1"], no place: _admit), for whoever took it, made like any buyer's account
     test = sales.env_of(o) == "test" and not o.get("gift_of")
@@ -661,6 +673,20 @@ def activate(svc: Services, o: dict[str, Any]) -> None:
     log.info("sales: order %s active (a ticket of event %s)", oid, o["event"])
 
 
+def _activate_gifts_only(svc: Services, o: dict[str, Any]) -> None:
+    """An order of passes to give away only is paid: nobody is admitted, no account is made for
+    the buyer (their key owns the order and its codes); the codes, the receipt."""
+    from . import gifts, salesmail
+
+    st = sales.store(svc)
+    o = st.update(o["id"], state="active", activated=sales.iso(sales.now()), error=None)
+    o = st.update(o["id"], step=sales.next_after_pass(o))
+    gifts.ensure(svc, o)
+    if o["step"] != "invoice":  # else the receipt waits for the invoice (with its PDF)
+        salesmail.queue(svc, "receipt", o["id"], o["email"])
+    log.info("sales: order %s active (passes to give away, event %s)", o["id"], o["event"])
+
+
 def moved(svc: Services, o: dict[str, Any], temp: int, other: int) -> None:
     """The buyer's address was proven and belongs to another account already (sales.confirm):
     the ticket goes to that account's own key. The caller closes the temporary guest pass, which
@@ -690,9 +716,8 @@ def moved(svc: Services, o: dict[str, Any], temp: int, other: int) -> None:
 def refunded(svc: Services, o: dict[str, Any]) -> None:
     """The order's invoice was credited in full after its buyer was admitted: nobody is taken
     out of the event by itself; the order is flagged for the admins."""
-    sales.store(svc).update(
-        o["id"], closed=sales.iso(sales.now()), flags=sales._flag(o, "refunded_admitted")
-    )
+    flag = "refunded" if sales.gifts_only(o) else "refunded_admitted"  # nobody admitted
+    sales.store(svc).update(o["id"], closed=sales.iso(sales.now()), flags=sales._flag(o, flag))
     log.warning("sales: order %s: refunded after its buyer was admitted to the event", o["id"])
 
 

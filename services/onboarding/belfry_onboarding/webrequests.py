@@ -1028,6 +1028,7 @@ def _ticket_rows(svc: Services, ev: events.Event, family: list[events.Event]) ->
         o
         for o in sales.store(svc).orders(("paid", "active"))
         if o.get("ticket")
+        and not sales.gifts_only(o)  # passes to give away: the buyer is no villager by them
         and o.get("event") in ds
         and sales.env_of(o) == "live"  # a tester's test order never shows
         and "refunded_admitted" not in (o.get("flags") or [])

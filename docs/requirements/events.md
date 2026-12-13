@@ -151,4 +151,6 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   becomes a single-use invitation link once the order is paid; whoever uses it gives a name
   and an address and gets the pass with nothing to pay. Extra passes take a place only when
   used; an unused one is a donation, never refunded. Whoever uses a link sees only the buyer's
-  first name. (docs/sales.md §16)
+  first name. A buyer may also buy only passes to give away, with no ticket of their own
+  (they have one already, or their approved request covers it): nothing is admitted or held
+  for them, never with a discount. (docs/sales.md §16)

@@ -1782,7 +1782,9 @@ def answer(
         # money; the buying page shows a banner
         "test": env_of(o) == "test",
     }
-    if o.get("ticket"):  # an event ticket's order (docs/sales.md §10)
+    if gifts_only(o):
+        out["own"] = False  # passes to give away only: no ticket of the buyer's own
+    elif o.get("ticket"):  # an event ticket's order (docs/sales.md §10)
         out["ticket"] = o["ticket"]
     if o.get("extras"):  # passes to give away (gifts.py, docs/sales.md §16)
         from . import gifts
@@ -1995,6 +1997,9 @@ def _checkout(
 
         return gifts.redeem(svc, key, data, ip)
     wanted = None  # an event ticket instead of a product (ticketsales.py)
+    # passes to give away only: ``items`` without a ``ticket`` of the buyer's own (gifts.py,
+    # docs/sales.md §16). The order is known by its first ticket, admits nobody for the buyer
+    gift_only = False
     if data.get("ticket") is not None:
         from . import ticketsales
 
@@ -2004,7 +2009,10 @@ def _checkout(
         p = ticketsales.as_product(wanted)
         pid = p["id"]
     elif data.get("items"):
-        raise ApiError(422, "invalid", 'Passes to give away ("items") go with a "ticket".')
+        if data.get("product") is not None:
+            raise ApiError(422, "invalid", 'Passes to give away ("items") are event tickets.')
+        gift_only = True
+        p = pid = None  # from the items, below
     else:
         pid = str(data.get("product") or "")
         p = product(svc, pid)
@@ -2034,6 +2042,16 @@ def _checkout(
                 422, "items_with_code", "Passes to give away can't go with a code or a request."
             )
         gifts_wanted = gifts.parse(svc, data, wanted)
+        if gift_only:
+            from . import ticketsales
+
+            wanted = gifts.anchor(gifts_wanted)
+            p = {
+                **ticketsales.as_product(wanted),
+                "name": gifts.only_name(gifts_wanted, wanted),
+                "quantity": None,  # holds no place: places are taken when links are used
+            }
+            pid = p["id"]
     items_key = [[g["ticket"], g["count"]] for g in gifts_wanted]
     if by_offer:
         if code:
@@ -2051,6 +2069,7 @@ def _checkout(
             and o["email"].lower() == email.lower()
             and (o["state"] != "active" or o["created"] >= recent)
             and (o.get("items") or []) == items_key
+            and gifts_only(o) == gift_only
         ):
             if (
                 o["state"] in ("pending", "invoiced")
@@ -2087,9 +2106,10 @@ def _checkout(
     sells = can_sell
     proven = acct["email"] if acct and acct["verified"] else ""
     auto = False
-    if not code:
+    if not code and not gift_only:
         # no code typed, no offer named: the best unused grant of the buyer's own approved
         # offers (docs/stays.md §2). Only the author's: their key or their proven address.
+        # Never for passes to give away only: no discount on them, nothing of the buyer's own.
         from . import stays
 
         code = stays.own_grant(svc, key, pid, proven)
@@ -2111,7 +2131,7 @@ def _checkout(
             and int(c["percent"]) == 100
             and _usable(c, pid, key, proven, by_offer) in (None, "code_used")
         )
-        ticketsales.check(svc, wanted, key, env, tester, owner, switch=not given)
+        ticketsales.check(svc, wanted, key, env, tester, owner, switch=not given, own=not gift_only)
         # with Odoo connected and no product picked for tickets, Belfry finds or makes one now
         # (outside the lock: Odoo can be slow)
         ticketsales.prepare(svc, env)
@@ -2163,7 +2183,8 @@ def _checkout(
             # the ticket's price now, as this buyer is invoiced (a person: the amount with its
             # VAT; an organisation: before VAT), and the places left, counted under the lock
             pr = {"until": None, "amount": ticketsales.unit(wanted, billing["kind"])}
-            lft = ticketsales.left_now(svc, wanted)
+            # passes to give away take their places when their links are used
+            lft = None if gift_only else ticketsales.left_now(svc, wanted)
         else:
             pr, _ = price_now(p)
             if pr is None:
@@ -2206,7 +2227,9 @@ def _checkout(
         if gifts_wanted:
             from . import gifts
 
-            order_lines = gifts.lines(wanted, pr["amount"], gifts_wanted, billing["kind"])
+            order_lines = gifts.lines(
+                None if gift_only else wanted, pr["amount"], gifts_wanted, billing["kind"]
+            )
             total = gifts.total_of(order_lines)
         if total["gross"] > 0 and env == "test" and not sells(svc, "test"):
             # never a fall back to production
@@ -2308,6 +2331,8 @@ def _checkout(
                 items=items_key,
                 extras=sum(x["count"] for x in order_lines if not x["own"]),
             )
+            if gift_only:
+                o["own"] = False  # nothing for the buyer: never admitted, takes no place
         st.put_order(o)
     log.info(
         "sales: %sorder %s for %s (%s), %s",
@@ -2447,6 +2472,12 @@ def _flag(o: dict[str, Any], *names: str) -> list[str]:
         if n not in flags:
             flags.append(n)
     return flags
+
+
+def gifts_only(o: dict[str, Any]) -> bool:
+    """An order of passes to give away only (gifts.py, docs/sales.md §16): no line of the
+    buyer's own; activating it admits nobody and it holds no place."""
+    return o.get("own") is False
 
 
 def lines_of(o: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2605,7 +2636,7 @@ def _reopen(svc: Services, o: dict[str, Any]) -> dict[str, Any]:
     p = product(svc, o["product"])
     if p is not None and (lft := left(svc, p)) is not None and lft <= 0:
         flags.append("oversold")
-    if o.get("ticket"):
+    if o.get("ticket") and not gifts_only(o):  # passes to give away hold no place
         from . import ticketsales
 
         if ticketsales.full(svc, o):

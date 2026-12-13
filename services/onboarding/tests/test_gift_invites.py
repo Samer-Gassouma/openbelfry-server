@@ -448,3 +448,143 @@ def test_the_console_shows_lines_and_codes(given, keycast):
     w = ticketsales.find(rsvc, FULL)
     got = ticketsales.checkout_url(rsvc, w.ev, w.t, url)
     assert "invite" not in got and got.endswith("&ticket=" + FULL.replace(":", "%3A"))
+
+
+# ── passes to give away only: items without a ticket of the buyer's own ───────────────────
+def buy_gifts_only(c, key, items=ITEMS, email="gus@example.org", **more):
+    body = {"name": "Gus Guest", "email": email, "items": items, **more}
+    return call(c, key, "/checkout", body)
+
+
+def test_passes_to_give_away_only_admit_nobody_and_take_no_place(fair, keycast):
+    rsvc, w, ada, live_odoo, _t, made = fair
+    setup(rsvc, w, ada, quantity="1")
+    me = PrivateKey()
+    mailer.SENT.clear()
+    with TestClient(create_app(rsvc)) as c:
+        r = buy_gifts_only(c, me)
+        assert r.status_code == 201, r.text
+        got = r.json()
+        oid = got["order"]
+        # 2 × 60.50 + 363.00: no line of the buyer's own
+        assert got["total"]["gross"] == 484.0
+        assert got["own"] is False and "ticket" not in got
+        o = sales.store(rsvc).order(oid)
+        assert o["own"] is False and o["extras"] == 3 and len(o["lines"]) == 2
+        assert not any(x["own"] for x in o["lines"])
+        assert o["ticket"] == FULL and o["event"] == D  # known by its first ticket named
+        assert "to give away" in o["product_name"]
+        # no place held while it waits: the only two-week place is still free
+        ev = events.load(rsvc, D)
+        from belfry_onboarding import ticketsales
+
+        assert ticketsales.left_now(rsvc, ticketsales.find(rsvc, FULL)) == 1
+        f = made[-1]["form"]
+        assert [f[f"line_items[{i}][price_data][unit_amount]"] for i in range(2)] == [
+            "12100",
+            "36300",
+        ]
+        assert "line_items[2][price_data][unit_amount]" not in f
+        # the same key, address and items again: the same order
+        again = buy_gifts_only(c, me)
+        assert again.status_code == 200 and again.json()["order"] == oid
+        assert pay_card(c, got, 48400, "evt_go1").json()["result"] == "paid"
+        o = sales.store(rsvc).order(oid)
+        assert o["state"] == "active" and not o.get("ticket_pubkey") and not o.get("bunker_url")
+        assert not o.get("partner_id")  # no account made for the buyer's browser key
+        assert admissions(w, FULL) == [] and admissions(w, "day") == []
+        assert events.people(rsvc, ev).taken(FULL) == 0
+        move = live_odoo.records["account.move"][o["invoice"]["move_id"]]
+        assert [x[2]["quantity"] for x in move["invoice_line_ids"]] == [2, 1]
+        assert move["amount_total"] == 484.0
+        rows = codes(rsvc, oid)
+        assert [r["ticket"] for r in rows] == ["day", "day", FULL]
+        inv = call(c, me, f"/checkout/{oid}", method="GET").json()["invites"]
+        assert len(inv) == 3
+        # the buyer is not a ticket holder: they may still buy their own ticket after
+        r = order(c, me, ticket=FULL)
+        assert r.status_code == 201, r.text
+        # the place is still the one left: a gift used now finds none (the buyer's order holds it)
+        r = redeem(c, PrivateKey(), rows[2]["code"], FULL)
+        assert r.status_code == 409 and r.json()["error"] == "sold_out"
+    text = "".join(m.get_body(("plain",)).get_content() for m in mailer.SENT)
+    assert "Your passes to give away" in text and "your ticket" not in text
+    assert all(i["url"] in text for i in inv)
+
+
+def test_passes_to_give_away_only_for_someone_who_has_their_ticket(fair, keycast):
+    rsvc, w, ada, _l, _t, _made = fair
+    setup(rsvc, w, ada)
+    me = PrivateKey()
+    with TestClient(create_app(rsvc)) as c:
+        r = order(c, me, ticket=FULL)
+        assert r.status_code == 201, r.text
+        assert pay_card(c, r.json(), 36300, "evt_h1").json()["result"] == "paid"
+        assert len(admissions(w, FULL)) == 1
+        # another ticket of the event with passes: already (one key, one ticket of an event)
+        r = order(c, me, ticket=DAY1, items=[{"ticket": "day", "count": 1}])
+        assert r.status_code == 409 and r.json()["error"] == "already"
+        # without it: only the passes
+        r = buy_gifts_only(c, me)
+        assert r.status_code == 201, r.text
+        assert pay_card(c, r.json(), 48400, "evt_h2").json()["result"] == "paid"
+        assert len(admissions(w, FULL)) == 1  # nobody more admitted
+        assert len(codes(rsvc, r.json()["order"])) == 3
+
+
+def test_passes_to_give_away_only_never_look_up_a_grant(fair, keycast, monkeypatch):
+    rsvc, w, ada, _l, _t, _made = fair
+    setup(rsvc, w, ada)
+    from belfry_onboarding import stays
+
+    asked = []
+
+    def grant(svc, key, pid, email=""):
+        asked.append(pid)
+        return "GRANTCODE"
+
+    monkeypatch.setattr(stays, "own_grant", grant)
+    me = PrivateKey()
+    with TestClient(create_app(rsvc)) as c:
+        # their own approved request covers their ticket: not together with extras
+        r = buy_with_gifts(c, me)
+        assert r.status_code == 422 and r.json()["error"] == "items_with_code"
+        assert asked
+        asked.clear()
+        # resent without the ticket: bought at full price, no grant looked up
+        r = buy_gifts_only(c, me)
+        assert r.status_code == 201, r.text
+        assert r.json()["total"]["gross"] == 484.0 and asked == []
+        assert sales.store(rsvc).order(r.json()["order"])["code"] is None
+
+
+def test_what_passes_to_give_away_only_refuse(fair, keycast, monkeypatch):
+    rsvc, w, ada, _l, _t, _made = fair
+    setup(rsvc, w, ada)
+    me = PrivateKey()
+    with TestClient(create_app(rsvc)) as c:
+        r = buy_gifts_only(c, me, code="ABCD-EFGH")
+        assert r.status_code == 422 and r.json()["error"] == "items_with_code"
+        r = buy_gifts_only(c, me, offer="f_123")
+        assert r.status_code == 422 and r.json()["error"] == "items_with_code"
+        r = buy_gifts_only(c, me, items="day")
+        assert r.status_code == 422 and r.json()["error"] == "invalid"
+        sales.save_settings(rsvc, {"tickets": False})
+        r = buy_gifts_only(c, me)
+        assert r.status_code == 409 and r.json()["error"] == "tickets_off"
+    # tickets of two events in one order
+    from types import SimpleNamespace
+
+    from belfry_onboarding import ticketsales
+
+    def find(svc, d):
+        return SimpleNamespace(ev=SimpleNamespace(d=d.split(":")[0], title=""), t=None)
+
+    monkeypatch.setattr(ticketsales, "find", find)
+    monkeypatch.setattr(ticketsales, "name", lambda w: "x")
+    items = [{"ticket": "e1:a", "count": 1}, {"ticket": "e2:b", "count": 1}]
+    with pytest.raises(ApiError) as e:
+        gifts.parse(rsvc, {"items": items}, None)
+    assert e.value.status == 422 and e.value.error == "items_event"
+    one = [{"ticket": "e1:a", "count": 1}, {"ticket": "e1:b", "count": 2}]
+    assert len(gifts.parse(rsvc, {"items": one}, None)) == 2

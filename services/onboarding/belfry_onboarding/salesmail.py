@@ -192,6 +192,8 @@ def _receipt(svc: Services, oid: str, address: str) -> Mail | None:
         return None
     name = _mailer(svc).name
     lines = [f"Hello {_first(o['name'])},", f"Your {o['product_name']} for {name} is ready."]
+    if sales.gifts_only(o):  # passes to give away only (gifts.py): nothing for the buyer
+        lines[1] = f"Your passes to give away for {name} are ready."
     if o["total"]["gross"]:
         inv = (o.get("invoice") or {}).get("number")
         lines.append(
@@ -232,7 +234,7 @@ def _receipt(svc: Services, oid: str, address: str) -> Mail | None:
                 (url, "Confirm your e-mail"),
                 files,
             )
-    if o.get("ticket"):  # an event ticket: no pass, the event itself
+    if o.get("ticket") and not sales.gifts_only(o):  # an event ticket: no pass, the event
         lines.append("Sign in with your address to see the event and your ticket.")
         return f"Your {o['product_name']}" + (": receipt" if own else ""), lines, None, files
     lines.append("Sign in with your address to see your pass in the apps.")

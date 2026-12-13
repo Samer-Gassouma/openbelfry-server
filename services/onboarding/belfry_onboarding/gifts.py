@@ -103,8 +103,6 @@ def parse(
     raw = data.get("items")
     if raw is None or raw == []:
         return []
-    if own is None:
-        raise ApiError(422, "invalid", 'Passes to give away ("items") go with a "ticket".')
     if not isinstance(raw, list):
         raise ApiError(422, "invalid", 'items: a list of {"ticket", "count"}.')
     counts: dict[str, int] = {}
@@ -129,28 +127,52 @@ def parse(
             w = ticketsales.find(svc, d)
             name = ticketsales.name(w)
         out.append({"ticket": d, "count": n, "wanted": w, "name": name})
+    # the tickets named are of one event ("day" passes go with any: their links take the
+    # order's event, docs/sales.md §16)
+    if len({it["wanted"].ev.d for it in out if it["ticket"] != DAY}) > 1:
+        raise ApiError(422, "items_event", "Passes to give away are of one event at a time.")
     return out
 
 
-def lines(
-    own: ticketsales.Wanted, own_unit: int, items: list[dict[str, Any]], kind: str
-) -> list[dict[str, Any]]:
-    """The order's lines: the buyer's own ticket, then one per item. ``unit`` in cents as the
-    line is invoiced (a person: with VAT; an organisation: before), ``total`` the line's split."""
+def anchor(items: list[dict[str, Any]]) -> ticketsales.Wanted:
+    """The ticket an order of passes to give away only (no ``ticket`` of the buyer's own) is
+    known by: its event, the switch, the books' product. The first ticket named, else the day
+    ticket an "any day" pass is sold at."""
+    named = [it for it in items if it["ticket"] != DAY]
+    return (named or items)[0]["wanted"]
+
+
+def only_name(items: list[dict[str, Any]], w: ticketsales.Wanted) -> str:
+    """The name of an order of passes to give away only: "3 passes to give away · <event>"."""
+    n = sum(it["count"] for it in items)
+    what = f"{n} {'pass' if n == 1 else 'passes'} to give away"
+    return (f"{what} · {w.ev.title}" if w.ev.title else what)[:200]
+
+
+def _own_line(own: ticketsales.Wanted, own_unit: int, kind: str) -> dict[str, Any]:
     _n, _g, rate = ticketsales.amounts(own.t)
-    out = [
-        {
-            "ticket": own.t.d,
-            "d": own.t.d,
-            "name": ticketsales.name(own),
-            "count": 1,
-            "unit": own_unit,
-            "vat_rate": float(rate),
-            "percent_off": 0,
-            "own": True,
-            "total": sales.split(own_unit, rate, 0, kind),
-        }
-    ]
+    return {
+        "ticket": own.t.d,
+        "d": own.t.d,
+        "name": ticketsales.name(own),
+        "count": 1,
+        "unit": own_unit,
+        "vat_rate": float(rate),
+        "percent_off": 0,
+        "own": True,
+        "total": sales.split(own_unit, rate, 0, kind),
+    }
+
+
+def lines(
+    own: ticketsales.Wanted | None, own_unit: int, items: list[dict[str, Any]], kind: str
+) -> list[dict[str, Any]]:
+    """The order's lines: the buyer's own ticket (none when OWN is None: passes to give away
+    only), then one per item. ``unit`` in cents as the line is invoiced (a person: with VAT; an
+    organisation: before), ``total`` the line's split."""
+    out: list[dict[str, Any]] = []
+    if own is not None:
+        out.append(_own_line(own, own_unit, kind))
     for it in items:
         w = it["wanted"]
         unit = ticketsales.unit(w, kind)
