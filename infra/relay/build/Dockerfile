@@ -2,7 +2,7 @@
 # Belfry's patches (patches/*.patch, applied in order) and a committed Cargo.lock.
 #
 #   docker build -t belfry-relay:private-<short commit>-1 infra/relay/build
-#   docker build --target test infra/relay/build      # the private-kinds unit tests
+#   docker build --target test infra/relay/build      # the private-kinds and auth tests
 #
 # The final image keeps the official image's layout: user rnostr, /rnostr/config,
 # /rnostr/data, ENTRYPOINT rnostr, CMD relay --watch -c ./config/rnostr.toml.

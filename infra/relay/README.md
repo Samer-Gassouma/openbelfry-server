@@ -22,6 +22,10 @@ rnostr runs with `--watch` and only reacts to data-modification events on the co
 
 An empty whitelist closes the relay to everyone, which is the intended default before the first pass is active.
 
+The same rendering fills two more lines of the template: `readers = []  # belfry:readers` (the
+belfry's own key, see "private kinds" below) and `hosts = []  # belfry:relay-hosts` (the relay's
+own hosts, see "An AUTH must name this relay" below).
+
 ## Checks
 
 ```
@@ -33,7 +37,7 @@ docker compose -f infra/docker-compose.yml exec relay rnostr export /rnostr/data
 
 `infra/scripts/smoke.sh` checks that the pubkey of the freshly activated pass is in the rendered config and that the participant's kind-0 profile was stored.
 
-## Belfry's own image: private kinds (`build/`)
+## Belfry's own image: private kinds, and AUTH for this relay only (`build/`)
 
 The encrypted conversations (`docs/encrypted.md`, kinds 8571 keys, 8572 messages, 8573 key packs)
 need a relay rule the official image does not have (§18.1): such an event reaches only a connection
@@ -51,6 +55,9 @@ authenticated as one of its `p` pubkeys. `build/` makes that image:
   binary so it builds without them.
 - `patches/0003-private-kinds-readers.patch`: the `readers` setting of `[private_kinds]`, with
   its tests (since `belfry-relay:private-2f21979-2`).
+- `patches/0004-auth-relay-hosts.patch`: the `[auth_hosts]` section, read by the `Auth`
+  extension, with its tests (since `belfry-relay:private-2f21979-3`). See "An AUTH must name
+  this relay" below.
 
 The rule, on when the `[private_kinds]` section is present (`kinds`, default 8571–8573; `max_skew`,
 default 300 s; `readers`, default none):
@@ -76,11 +83,93 @@ Build (on a box with disk; never on a small dev machine), tests first:
 
 ```
 docker build --target test infra/relay/build                       # unit + websocket tests
-docker build -t belfry-relay:private-2f21979-2 infra/relay/build
+docker build -t belfry-relay:private-2f21979-3 infra/relay/build
 ```
 
 To move to a newer rnostr: change `RNOSTR_COMMIT`, check the patches still apply, regenerate
 `Cargo.lock` (`cargo generate-lockfile` in the patched tree) and bump the tag's last number.
+
+### An AUTH must name this relay (`[auth_hosts]`, patch 0004, image `-3`)
+
+Upstream's NIP-42 check (`extensions/src/auth.rs` at the pinned commit, lines 318–346) verifies
+the AUTH event's id and signature, its kind (22242) and that a `challenge` tag equals the
+connection's challenge. It never reads the `relay` tag, and it sets no limit on `created_at`.
+So an AUTH event signed "for `wss://some.other.relay`" that carries this relay's challenge
+signs the connection in. A challenge is not secret (the relay gives one to anyone who
+connects), so whoever can get a member's key to sign an AUTH for *any* relay, an outside app
+connected through the belfry's remote signer for instance (`docs/remote-apps.md`), could enter
+the members-only relay as that member.
+
+The rule, on when `[auth_hosts]` has a non-empty `hosts`:
+
+- An AUTH is accepted only when it carries at least one `relay` tag and **every** `relay` tag
+  names one of `hosts`. Only the host is compared: the scheme (`ws`, `wss`, `http`, `https`; one
+  of them must be there), the port, the path, letter case and one final dot do not count.
+  `wss://relay.example.org`, `WS://Relay.Example.org.:8080/x` and `https://relay.example.org/`
+  are the same relay; `relay.example.org` without a scheme, `wss://user@relay.example.org`, an
+  IPv6 literal, or anything else that is not a plain host name (letters, digits, `.`, `-`, `_`)
+  names no relay.
+- Otherwise the answer is `["OK", <id>, false, "restricted: this sign-in was made for another
+  relay"]`. The connection stays unauthenticated and its challenge stays open: a right AUTH on
+  the same connection still signs in; a REQ or EVENT before that gets `auth-required:` as
+  always. The refusal is logged (`AUTH refused: made for another relay`, with the first relay
+  tag's value cut at 120 characters; never the key) and counted
+  (`nostr_relay_auth_unauthorized`, command `AUTH`).
+- The other checks are unchanged and come first (signature, kind, challenge: `invalid:`); the
+  whitelist is applied after sign-in as before.
+- `hosts = []`, or no `[auth_hosts]` section: the tag is not looked at, as upstream and as
+  images `-1` and `-2`.
+- `report_only = true` (default false): a wrong tag is logged (`AUTH names another relay
+  (report only: accepted)`) and the AUTH accepted. For a first day on a box, to see what
+  clients really send before the rule bites. The template does not set it.
+- `hosts` entries are plain host names. Anything else (a scheme, a port, a path, an empty
+  string, an unknown field in the section) makes the configuration invalid: at start the relay
+  does not start, on a reload it keeps the previous configuration (and logs the error), like
+  for `readers`. The onboarding service only ever renders names that pass (it drops and logs
+  the rest), because a refused reload would also hold back whitelist changes.
+- A reload applies the new list to the next AUTH event. Connections already signed in stay.
+
+**Why a section of its own.** rnostr's config loader keeps every top-level table it does not
+know in a map (`Setting.extra`, `relay/src/setting.rs`) and an extension only parses the table
+it asks for; tables nobody asks for are ignored (newer builds log one warning,
+`configuration section has no registered extension`). Fields are another matter: `[auth]` and
+`[private_kinds]` are parsed with `deny_unknown_fields`. So the official image and images `-1`
+and `-2` read a file with `[auth_hosts]` exactly as before (checked on the Brussels box with
+`-2`: it starts, reloads, and accepts an AUTH for another relay), while a `hosts` field inside
+`[auth]` would have stopped them. **Image and template can therefore be rolled out in either
+order**: old image + new template = no check; new image + old template = no check; new image
++ new template = the check.
+
+**The hosts** are rendered by the onboarding service (`relay_whitelist.relay_hosts`) on the
+line `hosts = []  # belfry:relay-hosts`:
+
+| Host | From | Who names it |
+| --- | --- | --- |
+| `relay` | `RELAY_URL` (`ws://relay:8080`) | the onboarding service (publishing, reads, the mail, push and action watchers, the monitor stream) and the vote service: they put the address they connect to in the tag |
+| `relay.<domain>` | `COMMUNITY_RELAY_URL` (`wss://relay.<domain>`; handed to apps in `/.well-known/belfry.json`) | the web chat, the phone apps, agents, the OSV apps |
+| `relay.<old domain>` | each name of `ALSO_DOMAINS` (`docs/domains.md`) | devices that signed in under a name the belfry had before it moved |
+| `localhost` | `COMMUNITY_RELAY_URL`'s default on a development machine (`ws://localhost:3090`) | `make up`, `smoke.sh` |
+
+Domains that only redirect (`REDIRECT_DOMAINS`) serve no relay and are not listed. Every listed
+host is one the two signers refuse an AUTH for to an outside app (`remoteapps.own_hosts`,
+`SIGNER_OWN_RELAY_HOSTS`; a test holds the two lists together): a host listed here that an
+outside app could get an AUTH for would reopen the door.
+
+**Rolling it out on a box** (nothing here needs the relay's data touched; the database format
+is the one of `-1` and `-2`):
+
+1. Bring the image to the box (`docker save belfry-relay:private-2f21979-3 | ssh … docker load`;
+   it is built on one box only).
+2. Update the code (`git reset` to the commit with the new template) and apply as usual. The
+   relay still runs `-2` and ignores the new section; the rendered config now has the hosts.
+   Check them: `docker compose … exec relay grep -A1 auth_hosts /rnostr/config/rnostr.toml`.
+3. Set `RELAY_IMAGE=belfry-relay:private-2f21979-3` in `infra/.env` and apply: only the relay is
+   recreated (seconds). From its first connection it checks.
+4. Check: the onboarding log has no `AUTH rejected`; `docker compose … logs relay | grep "AUTH
+   refused"` shows only what should be refused; a member's app still reads.
+
+The way back at any step: put `RELAY_IMAGE` back to `…-2` and apply. No config change is needed
+for it, and none for going forward again.
 
 ### Moving a belfry from `rnostr/rnostr:latest` (v0.4.9) to this image
 

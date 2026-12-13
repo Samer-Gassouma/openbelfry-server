@@ -71,6 +71,19 @@ max_skew = 300
 # the unknown field.
 readers = []  # belfry:readers
 
+# The relay's own hosts (Belfry patch 0004 in infra/relay/build, since
+# belfry-relay:private-2f21979-3). A NIP-42 AUTH event names the relay it was made for in its
+# "relay" tag; with a list here an AUTH is accepted only when every relay tag it carries (at
+# least one) names one of these hosts, else it is answered OK false "restricted: this sign-in was
+# made for another relay" and the connection stays unauthenticated. Only the host counts: scheme,
+# port, path, letter case and a final dot do not. The onboarding service renders the list
+# (relay_whitelist.relay_hosts: RELAY_URL's host, COMMUNITY_RELAY_URL's host, relay.<each
+# ALSO_DOMAINS name>). Empty list or no section: the tag is not looked at. Its own section on
+# purpose: older images refuse unknown fields of sections they know ([auth], [private_kinds]) and
+# ignore sections they do not, so they read this file as before.
+[auth_hosts]
+hosts = []  # belfry:relay-hosts
+
 [rate_limiter]
 enabled = true
 

@@ -1,0 +1,556 @@
+From 382e1b8abef1e32f044d941a0b716da37c74c32f Mon Sep 17 00:00:00 2001
+From: belfry <belfry@localhost>
+Date: Sun, 13 Dec 2026 21:31:09 +0100
+Subject: [PATCH] Auth: an AUTH event must name one of the relay's own hosts
+ (Belfry)
+
+---
+ extensions/src/auth.rs | 466 ++++++++++++++++++++++++++++++++++++++++-
+ src/relay.rs           |   5 +
+ 2 files changed, 470 insertions(+), 1 deletion(-)
+
+diff --git a/extensions/src/auth.rs b/extensions/src/auth.rs
+index 548beab..8540e6c 100644
+--- a/extensions/src/auth.rs
++++ b/extensions/src/auth.rs
+@@ -8,8 +8,106 @@ use nostr_relay::{
+ };
+ use serde::Deserialize;
+ use std::collections::HashSet;
++use tracing::warn;
+ use uuid::Uuid;
+ 
++/// Belfry: the configuration section with the relay's own hosts (see [`AuthHostsSetting`]).
++pub const HOSTS_SECTION: &str = "auth_hosts";
++
++/// Belfry: the answer to an AUTH event whose `relay` tag does not name this relay.
++pub const WRONG_RELAY: &str = "restricted: this sign-in was made for another relay";
++
++/// Belfry: the hosts this relay answers on. NIP-42 says an AUTH event names the relay it was
++/// made for in its `relay` tag; with a non-empty `hosts` an AUTH is accepted only when every
++/// `relay` tag it carries (at least one) names one of them. Only the host is compared: the
++/// scheme (ws, wss, http, https), port, path, letter case and a final dot do not matter.
++/// Empty or absent: the tag is not looked at (upstream's behaviour).
++///
++/// ```toml
++/// [auth_hosts]
++/// hosts = ["relay.example.org", "relay"]
++/// report_only = false   # true: a wrong relay tag is logged and the AUTH still accepted
++/// ```
++///
++/// Its own section, not a field of `[auth]`: images without this patch refuse unknown fields
++/// of sections they know and ignore sections they do not.
++#[derive(Deserialize, Default, Debug, Clone, PartialEq, Eq)]
++#[serde(default, deny_unknown_fields)]
++pub struct AuthHostsSetting {
++    pub hosts: Vec<String>,
++    #[serde(deserialize_with = "nostr_relay::setting::deserialize_scalar")]
++    pub report_only: bool,
++}
++
++/// A host name as compared: lower case, without one final dot; `None` when it is not a plain
++/// host name (letters, digits, `.`, `-`, `_`; no scheme, port, path, blanks or brackets).
++fn clean_host(host: &str) -> Option<String> {
++    let host = host.strip_suffix('.').unwrap_or(host);
++    if host.is_empty()
++        || host.len() > 253
++        || host.starts_with('.')
++        || !host
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
++    {
++        return None;
++    }
++    Some(host.to_ascii_lowercase())
++}
++
++/// The host of a relay URL as an AUTH event's `relay` tag gives it; `None` when the value is
++/// not a ws / wss / http / https URL with a plain host name (user info and IPv6 literals are
++/// refused, not guessed at).
++fn relay_host(url: &str) -> Option<String> {
++    let (scheme, rest) = url.trim().split_once("://")?;
++    if !["ws", "wss", "http", "https"]
++        .iter()
++        .any(|s| scheme.eq_ignore_ascii_case(s))
++    {
++        return None;
++    }
++    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
++    let authority = &rest[..end];
++    let host = match authority.rsplit_once(':') {
++        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
++        Some(_) => return None,
++        None => authority,
++    };
++    clean_host(host)
++}
++
++impl AuthHostsSetting {
++    /// Lowercases the hosts and refuses anything that is not a plain host name.
++    fn normalize(&mut self) -> Result<()> {
++        for host in self.hosts.iter_mut() {
++            *host = clean_host(host).ok_or_else(|| {
++                nostr_relay::Error::Message(format!(
++                    "invalid [{HOSTS_SECTION}] configuration: each host must be a plain host \
++                     name (no scheme, port or path): {host:?}"
++                ))
++            })?;
++        }
++        Ok(())
++    }
++
++    /// Whether an AUTH event with these tags was made for this relay.
++    fn names_this_relay(&self, tags: &[Vec<String>]) -> bool {
++        if self.hosts.is_empty() {
++            return true;
++        }
++        let mut named = tags
++            .iter()
++            .filter(|tag| tag.first().is_some_and(|name| name == "relay"))
++            .peekable();
++        named.peek().is_some()
++            && named.all(|tag| {
++                tag.get(1)
++                    .and_then(|url| relay_host(url))
++                    .is_some_and(|host| self.hosts.contains(&host))
++            })
++    }
++}
++
+ #[derive(Deserialize, Default, Debug)]
+ #[serde(default, deny_unknown_fields)]
+ pub struct Permission {
+@@ -50,6 +148,8 @@ pub struct AuthSetting {
+ #[derive(Default, Debug)]
+ pub struct Auth {
+     setting: AuthSetting,
++    /// Belfry: the relay's own hosts, from `[auth_hosts]`.
++    hosts: AuthHostsSetting,
+ }
+ 
+ // Suppress queued replies for closed subscriptions until a new REQ reuses their IDs.
+@@ -109,6 +209,7 @@ impl Auth {
+         );
+         Self {
+             setting: AuthSetting::default(),
++            hosts: AuthHostsSetting::default(),
+         }
+     }
+ 
+@@ -231,7 +332,14 @@ impl Extension for Auth {
+                 .as_ref()
+                 .is_some_and(Permission::restricts_writes);
+         setting.set_restricted_writes(self.name(), restricted_writes);
+-        Ok(Box::new(move || self.setting = parsed))
++        // Belfry: an invalid [auth_hosts] is an error like any other, so a reload keeps the
++        // previous configuration; a new list applies to the next AUTH event.
++        let mut hosts: AuthHostsSetting = setting.parse_extension(HOSTS_SECTION)?;
++        hosts.normalize()?;
++        Ok(Box::new(move || {
++            self.setting = parsed;
++            self.hosts = hosts;
++        }))
+     }
+ 
+     fn outgoing(
+@@ -341,6 +449,25 @@ impl Extension for Auth {
+                         if let Some(reason) = invalid {
+                             return OutgoingMessage::ok(&event.id_str(), false, reason).into();
+                         }
++                        // Belfry: an AUTH made for another relay is not a sign-in here. The
++                        // challenge stays open and the connection unauthenticated.
++                        if !self.hosts.names_this_relay(event.tags()) {
++                            let named: String = event
++                                .tags()
++                                .iter()
++                                .find(|tag| tag.first().is_some_and(|name| name == "relay"))
++                                .and_then(|tag| tag.get(1))
++                                .map(|url| url.chars().take(120).collect())
++                                .unwrap_or_default();
++                            if self.hosts.report_only {
++                                warn!(relay = %named, "AUTH names another relay (report only: accepted)");
++                            } else {
++                                warn!(relay = %named, "AUTH refused: made for another relay");
++                                counter!("nostr_relay_auth_unauthorized", "command" => "AUTH", "reason" => "another relay").increment(1);
++                                return OutgoingMessage::ok(&event.id_str(), false, WRONG_RELAY)
++                                    .into();
++                            }
++                        }
+                         session.set(AuthState::Pubkey(event.pubkey_str()));
+                         return OutgoingMessage::ok(&event.id_str(), true, "").into();
+                     }
+@@ -644,6 +771,7 @@ mod tests {
+                         enabled: true,
+                         ..Default::default()
+                     },
++                    ..Default::default()
+                 };
+                 let mut process = |incoming, session: &mut Session| {
+                     auth.message(ClientMessage::new(0, String::new(), incoming), session, ctx)
+@@ -680,6 +808,7 @@ mod tests {
+                             req: Some(serde_json::from_value(permission).unwrap()),
+                             ..Default::default()
+                         },
++                        ..Default::default()
+                     };
+                     for command in ["REQ", "COUNT"] {
+                         let incoming =
+@@ -1126,4 +1255,339 @@ mod tests {
+ 
+         Ok(())
+     }
++
++    // ---- Belfry: [auth_hosts], an AUTH event must name this relay ----
++
++    #[test]
++    fn relay_hosts_of_urls() {
++        for (url, host) in [
++            ("wss://relay.example.org", Some("relay.example.org")),
++            ("wss://relay.example.org/", Some("relay.example.org")),
++            ("ws://relay.example.org:8080", Some("relay.example.org")),
++            ("WSS://Relay.Example.ORG:443/some/path?x=1#y", Some("relay.example.org")),
++            ("https://relay.example.org.", Some("relay.example.org")),
++            ("http://relay.example.org.:80/", Some("relay.example.org")),
++            ("  wss://relay.example.org  ", Some("relay.example.org")),
++            ("ws://relay:8080", Some("relay")),
++            ("ws://localhost:3090/", Some("localhost")),
++            ("ws://10.0.0.7:8080", Some("10.0.0.7")),
++            ("wss://relay.example.org:", Some("relay.example.org")),
++            // not a relay URL with a plain host: never guessed at
++            ("", None),
++            ("relay.example.org", None),
++            ("//relay.example.org", None),
++            ("ftp://relay.example.org", None),
++            ("wss:/relay.example.org", None),
++            ("wss://", None),
++            ("wss://:8080", None),
++            ("wss://.", None),
++            ("wss://relay.example.org:80a", None),
++            ("wss://relay.example.org@relay.other.net", None),
++            ("wss://relay.other.net@relay.example.org", None),
++            ("wss://user:pw@relay.example.org", None),
++            ("wss://relay.example.org\\@relay.other.net", None),
++            ("wss://relay.example.org%2f.other.net", None),
++            ("wss://relay example.org", None),
++            ("wss://[::1]:8080", None),
++            ("wss://rélay.example.org", None),
++            ("wss://.relay.example.org", None),
++        ] {
++            assert_eq!(relay_host(url).as_deref(), host, "{url:?}");
++        }
++    }
++
++    #[test]
++    fn relay_hosts_rule() {
++        let tag = |url: &str| vec!["relay".to_owned(), url.to_owned()];
++        let challenge = vec!["challenge".to_owned(), "c".to_owned()];
++        let off = AuthHostsSetting::default();
++        assert!(off.names_this_relay(&[]), "no list: no check");
++        assert!(off.names_this_relay(&[tag("wss://relay.other.net")]));
++
++        let mut on = AuthHostsSetting {
++            hosts: vec!["Relay.Example.org.".to_owned(), "relay".to_owned()],
++            report_only: false,
++        };
++        on.normalize().unwrap();
++        assert_eq!(on.hosts, vec!["relay.example.org".to_owned(), "relay".to_owned()]);
++        assert!(on.names_this_relay(&[tag("wss://relay.example.org"), challenge.clone()]));
++        assert!(on.names_this_relay(&[challenge.clone(), tag("ws://RELAY:8080/")]));
++        assert!(on.names_this_relay(&[tag("wss://relay.example.org"), tag("ws://relay:8080")]));
++        assert!(!on.names_this_relay(&[challenge.clone()]), "no relay tag");
++        assert!(!on.names_this_relay(&[]));
++        assert!(!on.names_this_relay(&[vec!["relay".to_owned()]]), "relay tag without a value");
++        assert!(!on.names_this_relay(&[tag("wss://relay.other.net")]));
++        assert!(!on.names_this_relay(&[tag("wss://relay.example.org.other.net")]));
++        assert!(!on.names_this_relay(&[tag("wss://sub.relay.example.org")]));
++        assert!(!on.names_this_relay(&[tag("wss://xrelay.example.org")]));
++        assert!(!on.names_this_relay(&[tag("relay.example.org")]), "not a URL");
++        // every relay tag must name this relay, wherever the other one stands
++        assert!(!on.names_this_relay(&[tag("wss://relay.example.org"), tag("wss://relay.other.net")]));
++        assert!(!on.names_this_relay(&[tag("wss://relay.other.net"), tag("wss://relay.example.org")]));
++        // other tags are not relay tags
++        assert!(on.names_this_relay(&[
++            vec!["r".to_owned(), "wss://relay.other.net".to_owned()],
++            tag("wss://relay.example.org")
++        ]));
++    }
++
++    #[test]
++    fn relay_hosts_setting() -> Result<()> {
++        let mut ext = Auth::new();
++        let mut setting = nostr_relay::Setting::default();
++        ext.setting(&mut setting)?();
++        assert_eq!(ext.hosts, AuthHostsSetting::default(), "absent section: no check");
++        setting.extra.insert(HOSTS_SECTION.into(), json!({}));
++        ext.setting(&mut setting)?();
++        assert!(ext.hosts.hosts.is_empty() && !ext.hosts.report_only);
++        setting.extra.insert(HOSTS_SECTION.into(), json!({"hosts": []}));
++        ext.setting(&mut setting)?();
++        assert!(ext.hosts.hosts.is_empty());
++        setting.extra.insert(
++            HOSTS_SECTION.into(),
++            json!({"hosts": ["Relay.Example.org", "relay"], "report_only": true}),
++        );
++        ext.setting(&mut setting)?();
++        assert_eq!(ext.hosts.hosts, vec!["relay.example.org".to_owned(), "relay".to_owned()]);
++        assert!(ext.hosts.report_only);
++        for bad in [
++            json!({"hosts": ["wss://relay.example.org"]}),
++            json!({"hosts": ["relay.example.org:8080"]}),
++            json!({"hosts": ["relay.example.org/"]}),
++            json!({"hosts": [""]}),
++            json!({"hosts": ["relay example.org"]}),
++            json!({"hosts": "relay.example.org"}),
++            json!({"hosts": [1]}),
++            json!({"hosts": ["relay"], "host": ["typo"]}),
++            json!({"report_only": "yes"}),
++            json!([]),
++        ] {
++            setting.extra.insert(HOSTS_SECTION.into(), bad.clone());
++            let err = ext.setting(&mut setting).err().unwrap_or_else(|| panic!("accepted {bad}"));
++            assert!(err.to_string().contains(HOSTS_SECTION), "{err}");
++        }
++        assert_eq!(
++            ext.hosts.hosts,
++            vec!["relay.example.org".to_owned(), "relay".to_owned()],
++            "kept on error"
++        );
++        Ok(())
++    }
++
++    fn hosts_app(name: &str, members: &[String], hosts: Option<Value>) -> Result<web::Data<nostr_relay::App>> {
++        let app = create_test_app(name)?;
++        {
++            let mut w = app.setting.write();
++            w.extra = serde_json::from_value(json!({
++                "auth": {
++                    "enabled": true,
++                    "req": {"pubkey_whitelist": members},
++                    "event": {"pubkey_whitelist": members}
++                }
++            }))?;
++            if let Some(hosts) = hosts {
++                w.extra.insert(HOSTS_SECTION.to_owned(), hosts);
++            }
++        }
++        Ok(web::Data::new(app.add_extension(Auth::new())?))
++    }
++
++    fn reload_hosts(app: &nostr_relay::App, hosts: Option<Value>) -> nostr_relay::Result<()> {
++        let mut candidate = app.setting.read().clone();
++        match hosts {
++            Some(hosts) => candidate.extra.insert(HOSTS_SECTION.to_owned(), hosts),
++            None => candidate.extra.remove(HOSTS_SECTION),
++        };
++        app.extensions.write().call_setting(&app.setting, candidate)
++    }
++
++    /// Reads the challenge, answers it with an AUTH event carrying `relays` as relay tags and
++    /// returns the relay's OK (accepted, message).
++    async fn sign_in<S, E>(framed: &mut S, key: &Keypair, relays: &[&str]) -> Result<(bool, String)>
++    where
++        S: futures_util::Stream<Item = std::result::Result<ws::Frame, E>>
++            + futures_util::Sink<ws::Message>
++            + Unpin,
++        E: std::error::Error + Send + Sync + 'static,
++        <S as futures_util::Sink<ws::Message>>::Error: std::error::Error + Send + Sync + 'static,
++    {
++        let challenge: (String, String) = parse_text(&framed.next().await.unwrap()?)?;
++        assert_eq!(challenge.0, "AUTH");
++        sign_in_again(framed, key, &challenge.1, relays).await
++    }
++
++    async fn sign_in_again<S, E>(
++        framed: &mut S,
++        key: &Keypair,
++        challenge: &str,
++        relays: &[&str],
++    ) -> Result<(bool, String)>
++    where
++        S: futures_util::Stream<Item = std::result::Result<ws::Frame, E>>
++            + futures_util::Sink<ws::Message>
++            + Unpin,
++        E: std::error::Error + Send + Sync + 'static,
++        <S as futures_util::Sink<ws::Message>>::Error: std::error::Error + Send + Sync + 'static,
++    {
++        let mut tags = vec![vec!["challenge".to_owned(), challenge.to_owned()]];
++        tags.extend(relays.iter().map(|r| vec!["relay".to_owned(), (*r).to_owned()]));
++        let event = Event::create(key, now(), 22242, tags, "".to_owned())?;
++        framed
++            .send(ws::Message::Text(format!(r#"["AUTH", {}]"#, event.to_string()).into()))
++            .await?;
++        let ok: (String, String, bool, String) = parse_text(&framed.next().await.unwrap()?)?;
++        assert_eq!((ok.0.as_str(), ok.1.as_str()), ("OK", event.id_str().as_str()));
++        Ok((ok.2, ok.3))
++    }
++
++    /// A REQ's first answer: "EOSE", or the CLOSED message.
++    async fn read_all<S, E>(framed: &mut S) -> Result<String>
++    where
++        S: futures_util::Stream<Item = std::result::Result<ws::Frame, E>>
++            + futures_util::Sink<ws::Message>
++            + Unpin,
++        E: std::error::Error + Send + Sync + 'static,
++        <S as futures_util::Sink<ws::Message>>::Error: std::error::Error + Send + Sync + 'static,
++    {
++        framed
++            .send(ws::Message::Text(r#"["REQ", "q", {"kinds": [40000], "limit": 1}]"#.into()))
++            .await?;
++        loop {
++            let answer: Vec<Value> = parse_text(&framed.next().await.unwrap()?)?;
++            match answer[0].as_str() {
++                Some("EOSE") => return Ok("EOSE".to_owned()),
++                Some("CLOSED") => return Ok(answer[2].as_str().unwrap_or_default().to_owned()),
++                _ => {}
++            }
++        }
++    }
++
++    #[actix_rt::test]
++    async fn relay_hosts_end_to_end() -> Result<()> {
++        let mut rng = thread_rng();
++        let key = Keypair::new_global(&mut rng);
++        let member = XOnlyPublicKey::from_keypair(&key).0.to_string();
++        let app = hosts_app(
++            "auth-hosts",
++            &[member],
++            Some(json!({"hosts": ["relay.example.org", "relay"]})),
++        )?;
++        let app2 = app.clone();
++        let mut srv = actix_test::start(move || create_web_app(app2.clone()));
++
++        // made for this relay, whatever the scheme, port, path, case or final dot
++        for url in [
++            "wss://relay.example.org",
++            "wss://relay.example.org/",
++            "ws://Relay.Example.ORG:8443/path",
++            "https://relay.example.org.",
++            "ws://relay:8080",
++        ] {
++            let mut conn = srv.ws_at("/").await.unwrap();
++            assert_eq!(sign_in(&mut conn, &key, &[url]).await?, (true, String::new()), "{url}");
++            assert_eq!(read_all(&mut conn).await?, "EOSE");
++            let note = Event::create(&key, now(), 1, vec![], url.to_owned())?;
++            conn.send(ws::Message::Text(format!(r#"["EVENT", {}]"#, note.to_string()).into()))
++                .await?;
++            let ok: (String, String, bool, String) = parse_text(&conn.next().await.unwrap()?)?;
++            assert!(ok.2, "{ok:?}");
++        }
++
++        // made for another relay, for none, or for two: refused, and the connection is not
++        // signed in
++        for relays in [
++            vec!["wss://relay.primal.net"],
++            vec![],
++            vec!["relay.example.org"],
++            vec!["wss://relay.example.org", "wss://relay.primal.net"],
++            vec!["wss://relay.example.org@relay.primal.net"],
++        ] {
++            let mut conn = srv.ws_at("/").await.unwrap();
++            let challenge: (String, String) = parse_text(&conn.next().await.unwrap()?)?;
++            assert_eq!(
++                sign_in_again(&mut conn, &key, &challenge.1, &relays).await?,
++                (false, WRONG_RELAY.to_owned()),
++                "{relays:?}"
++            );
++            assert!(read_all(&mut conn).await?.starts_with("auth-required:"), "{relays:?}");
++            let note = Event::create(&key, now(), 1, vec![], "refused".to_owned())?;
++            conn.send(ws::Message::Text(format!(r#"["EVENT", {}]"#, note.to_string()).into()))
++                .await?;
++            let ok: (String, String, bool, String) = parse_text(&conn.next().await.unwrap()?)?;
++            assert!(!ok.2 && ok.3.starts_with("auth-required:"), "{ok:?}");
++            // the challenge is still open: the right AUTH on the same connection signs in
++            assert_eq!(
++                sign_in_again(&mut conn, &key, &challenge.1, &["wss://relay.example.org"]).await?,
++                (true, String::new())
++            );
++            assert_eq!(read_all(&mut conn).await?, "EOSE");
++        }
++        assert!(WRONG_RELAY.starts_with("restricted: "));
++
++        // a connection signed in before a reload stays signed in; new sign-ins follow the new list
++        let mut before = srv.ws_at("/").await.unwrap();
++        assert!(sign_in(&mut before, &key, &["ws://relay:8080"]).await?.0);
++        reload_hosts(&app, Some(json!({"hosts": ["relay.moved.example"]}))).unwrap();
++        assert_eq!(read_all(&mut before).await?, "EOSE");
++        let mut conn = srv.ws_at("/").await.unwrap();
++        assert_eq!(
++            sign_in(&mut conn, &key, &["ws://relay:8080"]).await?,
++            (false, WRONG_RELAY.to_owned())
++        );
++        let mut conn = srv.ws_at("/").await.unwrap();
++        assert!(sign_in(&mut conn, &key, &["wss://relay.moved.example"]).await?.0);
++
++        // an invalid list is refused and the previous one stays
++        assert!(reload_hosts(&app, Some(json!({"hosts": ["wss://relay.example.org"]}))).is_err());
++        assert!(reload_hosts(&app, Some(json!({"hosts": ["relay"], "typo": 1}))).is_err());
++        let mut conn = srv.ws_at("/").await.unwrap();
++        assert!(!sign_in(&mut conn, &key, &["wss://relay.example.org"]).await?.0);
++        let mut conn = srv.ws_at("/").await.unwrap();
++        assert!(sign_in(&mut conn, &key, &["wss://relay.moved.example"]).await?.0);
++
++        // report only: a wrong tag is logged and accepted
++        reload_hosts(&app, Some(json!({"hosts": ["relay.moved.example"], "report_only": true}))).unwrap();
++        let mut conn = srv.ws_at("/").await.unwrap();
++        assert!(sign_in(&mut conn, &key, &["wss://relay.primal.net"]).await?.0);
++
++        // an empty list and no section: the tag is not looked at, as before the patch
++        for off in [Some(json!({"hosts": []})), Some(json!({})), None] {
++            reload_hosts(&app, off.clone()).unwrap();
++            for relays in [vec!["wss://relay.primal.net"], vec![], vec!["nonsense"]] {
++                let mut conn = srv.ws_at("/").await.unwrap();
++                assert_eq!(
++                    sign_in(&mut conn, &key, &relays).await?,
++                    (true, String::new()),
++                    "{off:?} {relays:?}"
++                );
++                assert_eq!(read_all(&mut conn).await?, "EOSE");
++            }
++        }
++        Ok(())
++    }
++
++    #[actix_rt::test]
++    async fn relay_hosts_keep_the_other_auth_checks() -> Result<()> {
++        let mut rng = thread_rng();
++        let (key, stranger) = (Keypair::new_global(&mut rng), Keypair::new_global(&mut rng));
++        let member = XOnlyPublicKey::from_keypair(&key).0.to_string();
++        let app = hosts_app("auth-hosts-other", &[member], Some(json!({"hosts": ["relay"]})))?;
++        let mut srv = actix_test::start(move || create_web_app(app.clone()));
++
++        // the right relay with the wrong challenge is still invalid
++        let mut conn = srv.ws_at("/").await.unwrap();
++        let _challenge: (String, String) = parse_text(&conn.next().await.unwrap()?)?;
++        let (ok, why) = sign_in_again(&mut conn, &key, "not-the-challenge", &["ws://relay:8080"]).await?;
++        assert!(!ok && why.starts_with("invalid:"), "{why}");
++
++        // a key that is not on the whitelist signs in and is then restricted, as before
++        let mut conn = srv.ws_at("/").await.unwrap();
++        assert!(sign_in(&mut conn, &stranger, &["ws://relay:8080"]).await?.0);
++        conn.send(ws::Message::Text(r#"["REQ", "q", {"kinds": [40000], "limit": 1}]"#.into()))
++            .await?;
++        let answer: (String, String, String) = parse_text(&conn.next().await.unwrap()?)?;
++        assert_eq!(answer.0, "CLOSED");
++        assert!(answer.2.starts_with("restricted:"), "{}", answer.2);
++        Ok(())
++    }
+ }
+diff --git a/src/relay.rs b/src/relay.rs
+index 221213a..899cf8f 100644
+--- a/src/relay.rs
++++ b/src/relay.rs
+@@ -59,6 +59,11 @@ fn register_extensions(app_data: App) -> nostr_relay::Result<App> {
+     let app_data = app_data.add_extension(nostr_extensions::Negentropies::new(db))?;
+     #[cfg(not(feature = "negentropy"))]
+     drop(db);
++    // Belfry: [auth_hosts] is read by Auth (no warning about a section without an extension).
++    app_data
++        .extensions
++        .write()
++        .claim_section(nostr_extensions::auth::HOSTS_SECTION);
+     Ok(app_data)
+ }
+ 
+-- 
+2.53.0
+
