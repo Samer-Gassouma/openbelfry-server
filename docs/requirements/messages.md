@@ -228,7 +228,7 @@ Encryption rules are in encryption.md.
   (Boards first; the server does not sort them.)
 - **MSG-100** [all] NIP-04 is answered, never started: a conversation the outside person began
   with NIP-04 is answered with NIP-04; every conversation a member starts is NIP-17.
-- **MSG-101** [all] Each member has a switch in Me › Privacy, "Messages from other Nostr apps",
+- **MSG-101** [all] Each member has a switch in Me › Privacy, "People outside <community> can message me",
   on by default. Off: the belfry stops listening for them and publishes empty relay lists.
   Guests, agents and accounts that hold their own key are never reachable this way.
 - **MSG-102** [all] Not sent outside in the first version: read receipts, typing, reactions,
