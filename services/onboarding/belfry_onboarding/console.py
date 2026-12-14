@@ -120,6 +120,10 @@ def viewer(svc: Services, sess: dict[str, Any] | None) -> dict[str, Any] | None:
     admin = bool(email) and email in admin_emails(svc)
     if not member and not (admin and apps_steward(svc, email, pid)):
         return None
+    if admin:
+        from . import features
+
+        features.enabled(svc)  # the menu reads what this finds
     return {
         "partner": pid,
         "name": partner.get("name") or "",
@@ -763,9 +767,16 @@ def icon(name: str, size: int = 20) -> str:
 def menu_items(who: dict[str, Any]) -> list[tuple[str, list[tuple[str, str, str]]]]:
     """The sections and pages this person may open: admins everything, members Home, Members,
     Status and Monitor (the pages they could open before, behind the Manage row)."""
+    from . import features
+
+    on = features.cached()
     out = []
     for section, items in SECTIONS:
-        mine = [(h, t, i) for h, t, i, need in items if need == "member" or who.get("admin")]
+        mine = [
+            (h, t, i)
+            for h, t, i, need in items
+            if (need == "member" or who.get("admin")) and (i not in features.FEATURES or i in on)
+        ]
         if mine:
             out.append((section, mine))
     return out
@@ -965,7 +976,12 @@ def frame(
     inner = body if current == "/" or panels else f'<div class="panel">{_scroll_tables(body)}</div>'
     t = theme.current()
     links = "".join(f'<a href="{E(h)}">{E(text)}</a>' for h, text in t.links)
-    foot = f"<footer>{theme.footer_html(t.footer)}<nav>{links}</nav></footer>"
+    # the console has no footer on a belfry of its own; a community's theme folder may bring one
+    foot = (
+        f"<footer>{theme.footer_html(t.footer)}<nav>{links}</nav></footer>"
+        if t.custom
+        else ""
+    )
     if who is None:
         page_ = f'<div class="shell anon"><div class="content"><div class="page">{topbar(None)}{inner}</div>{foot}</div></div>'
         return theme.frame(title, STYLE + HOME_STYLE + SHELL_STYLE + page_, TEST_NOTICE, bare=True)
@@ -1003,10 +1019,12 @@ def app_tiles(svc: Services) -> str:
             f"<span><b>{E(a['title'])}</b><small>{E(a['about'])}</small></span></a>"
         )
     pass_url = svc.settings.public_url.rstrip("/")
-    tiles += (
-        f'<a class="app" href="{E(pass_url)}/me"><span class="ic"><b>✓</b></span>'
-        "<span><b>Your pass</b><small>Your membership, invites and devices</small></span></a>"
-    )
+    # the pass page belongs to the first deployment's set-up; a belfry on its own signer has none
+    if not stewards.own_mode(svc.settings):
+        tiles += (
+            f'<a class="app" href="{E(pass_url)}/me"><span class="ic"><b>✓</b></span>'
+            "<span><b>Your pass</b><small>Your membership, invites and devices</small></span></a>"
+        )
     return f'<section class="apps" aria-label="Apps">{tiles}</section>'
 
 
@@ -1050,13 +1068,14 @@ let it in: give it <a href="/agents.md">{E(console_url(s))}/agents.md</a>.</p></
         chips = "".join(
             f'<span class="chip">{E(a["title"])}</span>' for a in appshome.installed(s.apps_dir)
         )
+        pass_chip = "" if stewards.own_mode(s) else '<span class="chip">Your pass</span>'
         body = f"""<section class="hero"><p class="eyebrow">A community on its own server</p>
 <h1>{E(name)}</h1>
 <div class="row"><a class="btn" href="/login">Sign in with your e-mail</a></div>
 <p class="muted" style="margin:0;font-size:.9rem">No password: we send you a 6-digit code.</p></section>
 <div class="cols"><div class="panel"><h2 style="margin:0 0 8px;font-size:1rem">Inside, for members</h2>
 <p class="muted" style="margin:0 0 12px">Everything is kept on {E(name)}'s own server, and your account is yours to take with you.</p>
-<div class="row">{chips or '<span class="chip">Chat</span>'}<span class="chip">Your pass</span></div></div>
+<div class="row">{chips or '<span class="chip">Chat</span>'}{pass_chip}</div></div>
 <div class="panel"><h2 style="margin:0 0 8px;font-size:1rem">How to join</h2>
 <p class="muted" style="margin:0">Members invite new members: ask someone you know in {E(name)} for an invite link.</p></div></div>
 {foot}"""
@@ -1119,9 +1138,15 @@ let it in: give it <a href="/agents.md">{E(console_url(s))}/agents.md</a>.</p></
     me = next((m for m in mem or [] if m["partner"] == who["partner"]), None)
     since = f"Member since {me['since']}" if me and me.get("since") else "Member"
     num = f" · number {me['number']}" if me and me.get("number") else ""
+    pass_links = (
+        ""
+        if stewards.own_mode(s)
+        else f'<div class="row" style="gap:16px"><a href="{E(s.public_url)}/me">Invite someone</a>'
+        f'<a href="{E(s.public_url)}/me">Your pass and devices</a></div>'
+    )
     you = f"""<div class="panel"><h2 style="margin:0 0 8px;font-size:1rem">You</h2>
 <p class="muted" style="margin:0 0 10px;font-size:.92rem">{E(since + num)} · {E(who["email"])}</p>
-<div class="row" style="gap:16px"><a href="{E(s.public_url)}/me">Invite someone</a><a href="{E(s.public_url)}/me">Your pass and devices</a></div></div>"""
+{pass_links}</div>"""
     others = ""
     if mem is not None and len(mem) > 1:
         names = ", ".join(E(m["name"]) for m in mem[:12]) + ("…" if len(mem) > 12 else "")

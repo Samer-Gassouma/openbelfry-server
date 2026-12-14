@@ -582,8 +582,41 @@ def apps_html(svc: Services, who: dict[str, Any] | None) -> str:
 <p class="muted">Apps members can open sessions in with their own {E(svc.settings.nip05_domain)} account
 ("Sign in with {E(svc.settings.nip05_domain)}"). Only admins approve an app. Requests and decisions are signed Nostr events on the community relay, kinds 8550–8552: see them
 live on <a href="{E(svc.settings.public_url.rstrip("/"))}/monitor">the monitor</a>.</p>
-<h2>Waiting · {len(waiting)}</h2>{rows_wait}
+{parts_html(svc, who)}<h2>Waiting · {len(waiting)}</h2>{rows_wait}
 <h2>Approved · {len(approved)}</h2><table>{rows_ok}</table>""",
+    )
+
+
+def parts_html(svc: Services, who: dict[str, Any]) -> str:
+    """Parts of this console a belfry adds when it wants them (features.py); admins only."""
+    import html
+
+    from . import features
+
+    if not who.get("admin"):
+        return ""
+    E = html.escape
+    on = features.enabled(svc, fresh=True)
+    rows = ""
+    for key, f in features.FEATURES.items():
+        added = key in on
+        label = f"Remove {f['title']}" if added else f"Add {f['title']}"
+        state = (
+            f'<a href="{E(f["path"])}">Open</a> · in the menu' if added else "Not added"
+        )
+        rows += (
+            f'<div class="tile" style="margin:0 0 10px"><strong>{E(f["title"])}</strong>'
+            f'<div class="meta">{E(f["about"])}</div><div class="meta">{state}</div>'
+            '<form method="post" action="/apps/part" class="row" style="gap:8px;margin:8px 0 0">'
+            f'<input type="hidden" name="csrf" value="{E(who["csrf"])}">'
+            f'<input type="hidden" name="part" value="{E(key)}">'
+            f'<input type="hidden" name="on" value="{"0" if added else "1"}">'
+            f'<button type="submit" class="{"" if added else "btn"}">{E(label)}</button></form></div>'
+        )
+    return (
+        "<h2>For this belfry</h2>"
+        '<p class="muted">Parts you add to this console when your community needs them. Removing '
+        "one takes it out of the menu; nothing is deleted.</p>" + rows
     )
 
 
@@ -745,6 +778,28 @@ def register(app: Any) -> None:
             "takes a few minutes. It then shows under Your apps on "
             f'<a href="{_e(apps_url)}/">the apps page</a>.</p>',
         )
+
+    @app.post("/console/apps/part")
+    async def part(
+        request: Request, csrf: str = Form(""), part: str = Form(""), on: str = Form("")
+    ):
+        from . import features
+
+        services = svc(request)
+        who = await viewer(request)
+        origin = request.headers.get("origin")
+        f = features.FEATURES.get(part)
+        if (
+            who is None
+            or not who["admin"]
+            or f is None
+            or not secrets.compare_digest(csrf or "", who["csrf"] or "x")
+            or (origin and origin != mypass._origin(console.console_url(services.settings)))
+        ):
+            return flash.redirect(services, "/apps", err="Only admins add or remove these.")
+        await run_in_threadpool(features.set_enabled, services, part, on == "1")
+        done = "added: it is in the menu" if on == "1" else "removed from the menu"
+        return flash.redirect(services, "/apps", msg=f"{f['title']} {done}.")
 
     @app.post("/console/apps/approve")
     async def approve(

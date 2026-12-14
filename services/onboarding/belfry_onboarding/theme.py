@@ -61,6 +61,8 @@ class Theme:
     links: list[tuple[str, str]] = field(default_factory=list)
     scheme: str = "light dark"
     logo_in_footer: bool = False
+    # a community's own theme folder is in use (its footer and links are its choice)
+    custom: bool = False
 
 
 def custom_dir(settings: Any) -> Path | None:
@@ -106,6 +108,7 @@ def load(settings: Any) -> Theme:
     folder = custom_dir(settings)
     if folder is None:
         return theme
+    theme.custom = True
     css = folder / "custom.css"
     if css.is_file():
         theme.css.append(f"/theme/custom/custom.css?v={_version(css)}")

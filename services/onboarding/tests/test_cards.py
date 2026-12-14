@@ -23,6 +23,7 @@ from belfry_onboarding import (
     cardspdf,
     checkin,
     events,
+    features,
     followers,
     guests,
     mail,
@@ -790,6 +791,9 @@ def test_the_console_page_is_for_admins(land):
         assert post(c, "/cards/make", **ok).status_code == 303
         assert rsvc.odoo.card_list() == []
         signed_in(c, rsvc, land.ada_id)
+        # a new belfry's menu has no Printed cards until an admin adds it (features.py)
+        assert 'href="/cards"' not in c.get("/cards", headers=H).text
+        features.set_enabled(rsvc, "cards", True)
         t = c.get("/cards", headers=H).text
         assert "Printed cards" in t and "No cards yet." in t and 'href="/cards"' in t
         # the board's form: two tiles, cards per page, pages with the total, the batch's name
