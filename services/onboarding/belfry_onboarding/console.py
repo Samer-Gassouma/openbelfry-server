@@ -472,6 +472,17 @@ def invite_link(svc: Services, partner: int, kind: str, days: int) -> str:
     return url
 
 
+def partner_pubkey(svc: Services, partner: int) -> str:
+    """The key on PARTNER's active pass ("" when there is none): who they act as."""
+    rows = svc.odoo.search_read(
+        "belfry.pass",
+        [["state", "=", "active"], ["partner_id", "=", partner]],
+        ["keycast_pubkey"],
+        limit=1,
+    )
+    return str((rows[0].get("keycast_pubkey") or "") if rows else "")
+
+
 def _invite_link(svc: Services, partner: int, kind: str, days: int) -> str:
     """A link that brings one person into the belfry, made by PARTNER (an admin) as the chat's
     invite sheet makes it (guests.make_channel_invite, #general): an admin or a member (the
@@ -480,13 +491,7 @@ def _invite_link(svc: Services, partner: int, kind: str, days: int) -> str:
     from . import guests, roles
     from .holder_invites import holder
 
-    rows = svc.odoo.search_read(
-        "belfry.pass",
-        [["state", "=", "active"], ["partner_id", "=", partner]],
-        ["keycast_pubkey"],
-        limit=1,
-    )
-    pubkey = (rows[0].get("keycast_pubkey") or "") if rows else ""
+    pubkey = partner_pubkey(svc, partner)
     if not pubkey:
         raise ValueError("Your pass has no key yet: sign in to the chat once, then try again.")
     data: dict[str, Any] = {"channel": "general", "people": 1, "link_days": 7}
@@ -1451,18 +1456,28 @@ c.textContent='Copied';setTimeout(function(){c.textContent='Copy'},1500)})});
 })();</script>"""
 
 
+def agent_prompt(settings: Any) -> str:
+    """What a member gives their agent so it asks to join as theirs: fixed words, the belfry's
+    own addresses."""
+    from . import agentrequests
+
+    domain = httpx.URL(settings.site_url).host if settings.site_url else "this domain"
+    console = console_url(settings) or settings.public_url
+    agents_md = agentrequests.instructions_url(settings) or f"{console}/agents.md"
+    return f"Join the belfry at {domain} as my agent: follow {agents_md}"
+
+
 def webmaster_prompt(settings: Any) -> str:
     """What a member gives their agent so it becomes the website's webmaster: fixed words, the
     belfry's own addresses."""
-    from . import agentrequests, pages
+    from . import pages
 
     name = settings.community_name or "this community"
     domain = httpx.URL(settings.site_url).host if settings.site_url else "this domain"
     console = console_url(settings) or settings.public_url
-    agents_md = agentrequests.instructions_url(settings) or f"{console}/agents.md"
     skills = (pages.skills_base(settings) or console) + "/skills"
     return (
-        f"Join the belfry at {domain} as my agent: follow {agents_md} . Then become the "
+        f"{agent_prompt(settings)} . Then become the "
         f"webmaster of {name}: read {skills}/homepage.md and propose a website for "
         f"https://{domain} in the #website channel, with screenshots, for me to approve."
     )

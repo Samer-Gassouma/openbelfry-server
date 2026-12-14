@@ -17,6 +17,23 @@ theme folder if one is set). Fixed text and the settings only, no script. Two st
 
 `https://belfry.<domain>/` shows the same choice to visitors while there is no admin.
 
+## The welcome page
+
+The wizard's last step ("Your belfry is ready", after the mail key is set and the first admin's
+code is right) opens `belfry.<domain>/welcome` (`welcomepage.py`). The first admin is signed in to
+the console from the account step on, so the page opens at once. It shows the logo (the default
+mark until one is set), the community's name and its description (the default line, said to be a
+placeholder, until one is written), and offers:
+
+- **Make it yours**: the description (at most 500 characters) and the logo (a PNG, JPEG or WebP
+  picture by its first bytes, at most 2 MB; put on the belfry's Blossom by the belfry's own key).
+  Saving is `branding.save` as the signed-in admin: the kind 0 of the belfry's key is republished.
+- **Invite**: your agent (the prompt to copy), a steward, a member (a link for one person from
+  `POST /members/link`, the route of the Add people modal).
+
+Admins only (signed out: the sign-in; a member: 403). It stays reachable at that address; it is
+not in the menu. Messages are fixed words in the flash cookie.
+
 ## Open setup
 
 While the belfry has **no admin at all** (no `infra/data/setup/first-admin.json` and nobody in the

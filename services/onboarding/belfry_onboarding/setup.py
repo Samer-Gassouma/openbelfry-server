@@ -1142,7 +1142,7 @@ Your belfry sends from belfry@{E(domain)}; you can change that later.</p>
 <div class="done-mark" aria-hidden="true">✓</div>
 <h1>Your belfry is ready</h1>
 <p class="muted"><strong class="who"></strong> is its first admin. Members and apps can now sign in.</p>
-<div class="actions"><a class="btn" href="/">Open your belfry</a><a class="quiet" href="/setup">More settings</a></div>
+<div class="actions"><a class="btn" href="/welcome">Open your belfry</a><a class="quiet" href="/setup">More settings</a></div>
 </section>
 </div>
 {WIZARD_JS}"""

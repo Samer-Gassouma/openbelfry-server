@@ -117,6 +117,7 @@ from . import (
     website,
     webthreads,
     welcome,
+    welcomepage,
     whois,
 )
 from .clients.authentik import AuthentikClient
@@ -397,6 +398,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     appsignin.register(app)  # apps.<domain>/api/oauth/*: Keycast's sign-in, without Keycast
     appshome.register(app)  # apps.<domain>/: the installed apps (appshome.py)
     community.register(app)  # /monitor, /changelog (community.py)
+    welcomepage.register(app)  # belfry.<domain>/welcome: an admin's first page (welcomepage.py)
     console.register(app)  # belfry.<domain>: overview, status, members, website (console.py)
     pages.register(app)  # /privacy, /terms, /refunds, /rules, /help (pages.py, texts in content/)
     reports.register(app)  # /admin/reports, /admin/moderation/hidden (reports.py)
