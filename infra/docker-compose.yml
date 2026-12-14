@@ -300,7 +300,10 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 1024
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER]
+    # FSETID: without it the kernel drops the setgid bit of `chmod 2770 /w/setup` whenever
+    # HOST_GID is not a group of this process, and on a server where the user belfry is not
+    # uid 1000 `belfry setup-apply` can then not read what the setup page saved
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, FSETID]
     network_mode: none
     volumes:
       - mint-data:/v/mint
