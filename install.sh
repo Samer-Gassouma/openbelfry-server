@@ -46,7 +46,7 @@ main() {
   local REF=${BELFRY_REF:-main}
   local DIR=${BELFRY_DIR:-/opt/belfry}
   local LOG=/var/log/belfry-install.log
-  local ASSUME_YES=0 DRY_RUN=0 FORCE=0 HOST_ONLY=0 RUN_SMOKE=0 NGINX=${BELFRY_NGINX:-0} CUSTODY_ON_DISK=${BELFRY_CUSTODY_ON_DISK:-0}
+  local ASSUME_YES=0 DRY_RUN=0 FORCE=0 HOST_ONLY=0 RUN_SMOKE=0 NGINX=${BELFRY_NGINX:-0} NGINX_OTHER=${BELFRY_NGINX_OTHER:-} CUSTODY_ON_DISK=${BELFRY_CUSTODY_ON_DISK:-0}
   local CONFIG=''
 
   local bold='' dim='' green='' yellow='' red='' reset=''
@@ -84,6 +84,9 @@ Usage: install.sh [options]          (as root; curl … | sudo bash -s -- [optio
   --own-signer             (the default for a new belfry since 2026-11-23; kept for old commands)
   --nginx                  put nginx on 80/443 in front of Belfry's proxy, for a server that
                            also hosts other sites (default: Belfry's proxy, Caddy, on 80/443)
+  --nginx-other ADDR       with --nginx, where nginx sends every HTTPS name that is not this
+                           belfry's: the address the server's other sites listen on, such as
+                           127.0.0.1:8444 (infra/nginx/belfry-stream.conf says how to move them)
   --host-only              prepare the server (packages, ufw, nginx, user, code) without the stack
   --smoke                  run the end-to-end test at the end
   --ref REF                branch or tag of open-belfry/server (default main)
@@ -132,6 +135,7 @@ EOF
       --host-only) HOST_ONLY=1 ;;
       --smoke) RUN_SMOKE=1 ;;
       --nginx) NGINX=1 ;;
+      --nginx-other) NGINX=1; NGINX_OTHER=$val; i=$((i+1)) ;;
       --odoo) export BELFRY_REGISTER=odoo ;;
       --own-signer) export BELFRY_SIGNER=belfry ;;
       --keycast) export BELFRY_SIGNER=keycast ;;
@@ -219,6 +223,16 @@ EOF
   done
   if [[ -z "$busy" ]]; then ok "ports 80 and 443 free (or already Belfry's)"
   else bad "port(s)$busy taken by another program; Belfry needs them (or --nginx, to share them through nginx)"; problems=$((problems+1)); fi
+  # With --nginx, nginx passes port 443 through by name (stream). A site of this server that still
+  # listens on 443 itself would stop nginx from starting: it moves to a loopback port first.
+  if [[ $NGINX -eq 1 ]]; then
+    local own443=''
+    own443=$(grep -rlE '^[[:space:]]*listen[[:space:]]+(\[::\]:|[0-9.]+:)?443([[:space:];]|$)' /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | tr '\n' ' ' || true)
+    if [[ -n "$own443" ]]; then
+      bad "other sites of this server listen on 443 themselves ($own443): move them to a loopback port with proxy_protocol and pass it with --nginx-other (infra/nginx/belfry-stream.conf)"; problems=$((problems+1))
+    elif [[ -n "$NGINX_OTHER" ]]; then ok "nginx: every other HTTPS name goes to $NGINX_OTHER"
+    fi
+  fi
   local ip4 ip6
   ip4=$(curl -fsS4 --max-time 6 https://api.ipify.org 2>/dev/null || ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
   ip6=$(curl -fsS6 --max-time 6 https://api64.ipify.org 2>/dev/null || true)
@@ -460,8 +474,14 @@ EOF
   # ── 9. nginx ────────────────────────────────────────────────────────────────────────────────
   if [[ $NGINX -eq 1 ]]; then
   step "nginx"
+  # Never leave a server's other sites without nginx: keep what was there, test, and put it back
+  # when the new files do not load.
+  local nbak; nbak=$(mktemp -d /root/nginx-before-belfry.XXXXXX)
+  cp -a /etc/nginx/nginx.conf "$nbak/"
+  [[ -e /etc/nginx/stream.d/belfry.conf ]] && cp -a /etc/nginx/stream.d/belfry.conf "$nbak/belfry-stream.conf"
+  [[ -e /etc/nginx/sites-available/belfry ]] && cp -a /etc/nginx/sites-available/belfry "$nbak/belfry-http.conf"
   install -d /etc/nginx/stream.d
-  sed "s/@@DOMAIN@@/$BELFRY_DOMAIN/g" infra/nginx/belfry-stream.conf > /etc/nginx/stream.d/belfry.conf
+  sed -e "s/@@DOMAIN@@/$BELFRY_DOMAIN/g" -e "s/@@DEFAULT@@/${NGINX_OTHER:-127.0.0.1:8443}/g" infra/nginx/belfry-stream.conf > /etc/nginx/stream.d/belfry.conf
   sed "s/@@DOMAIN@@/$BELFRY_DOMAIN/g" infra/nginx/belfry-http.conf > /etc/nginx/sites-available/belfry
   ln -sf /etc/nginx/sites-available/belfry /etc/nginx/sites-enabled/belfry
   if ! grep -q 'stream.d/\*.conf' /etc/nginx/nginx.conf; then
@@ -471,9 +491,14 @@ EOF
   if [[ "$(readlink -f /etc/nginx/sites-enabled/default 2>/dev/null)" == /etc/nginx/sites-available/default ]]; then
     rm -f /etc/nginx/sites-enabled/default
   fi
-  nginx -t 2>&1 | tail -1
+  if ! nginx -t >>"$LOG" 2>&1; then
+    cp -a "$nbak/nginx.conf" /etc/nginx/nginx.conf
+    if [[ -e "$nbak/belfry-stream.conf" ]]; then cp -a "$nbak/belfry-stream.conf" /etc/nginx/stream.d/belfry.conf; else rm -f /etc/nginx/stream.d/belfry.conf; fi
+    if [[ -e "$nbak/belfry-http.conf" ]]; then cp -a "$nbak/belfry-http.conf" /etc/nginx/sites-available/belfry; else rm -f /etc/nginx/sites-available/belfry /etc/nginx/sites-enabled/belfry; fi
+    die "nginx does not accept Belfry's files (nginx -t, in $LOG); the files from before are back and nginx was not touched"
+  fi
   systemctl enable nginx >/dev/null 2>&1
-  systemctl reload nginx 2>/dev/null || systemctl restart nginx
+  if systemctl is-active -q nginx; then systemctl reload nginx; else systemctl start nginx; fi
   ok "80 → HTTPS (Let's Encrypt challenges to Belfry), 443 → Belfry's proxy, passed through with the visitor's address"
   fi
 
