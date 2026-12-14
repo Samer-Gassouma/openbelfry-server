@@ -214,3 +214,11 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   (2) apps, the server and agents take its address from `belfry.json`, never from
   "relay." + domain; (3) only then `relay.<domain>` is handed to the open relay. Stage 3 needs
   the owner's word per belfry.
+  Apps (stage 2; owner's go 2026-12-14): each app reads the members-only relay's address from
+  `belfry.json` `relays.community`, accepts it only as `wss://` on one of the belfry's own
+  hosts, starts using a changed address at once (not at a later launch), and falls back to
+  `wss://relay.members.<domain>` when the file cannot be read.
+  The guard (owner, 2026-12-14: "ok for the guard"): while a belfry is in transition, its open
+  relay refuses every event signed by a recognised key and every kind of the members' side, so
+  an app still on the old name is refused and nothing of the members' leaks. Members post
+  publicly there only once the transition is declared over for that belfry.
