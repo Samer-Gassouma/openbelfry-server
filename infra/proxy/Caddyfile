@@ -189,7 +189,10 @@
 # import onboarding_site <zone prefix>: the onboarding service as one site, on pass.<domain> and
 # (for the start page) on the apex; the same rules on both hosts.
 (onboarding_site) {
-	@internal path /admin/* /hooks/odoo/* /hooks/keycast/* /issuer-shim/* /internal/* /docs /openapi.json /redoc
+	# /blossom/auth is asked by the Blossom gate and /apps-home is where apps.<domain>/ is
+	# rewritten to: both reach the service on the internal address (infra/blossom/Caddyfile, the
+	# apps site below), never through this site
+	@internal path /admin/* /hooks/odoo/* /hooks/keycast/* /issuer-shim/* /internal/* /docs /openapi.json /redoc /blossom/auth /apps-home
 	error @internal 404
 	import admin_only /steward /steward/*
 	import limit {args[0]}-claim 120 1m /claim/* /tokens/* /wallet/*
