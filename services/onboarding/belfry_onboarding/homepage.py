@@ -376,6 +376,10 @@ class Homepage:
                 from .console import placeholder_html
 
                 svc = getattr(request.app.state, "services", None)
+                asked = request.url.path if path is None else path
+                if asked not in ("", "/", "/index.html"):
+                    # no site yet: only its front page exists
+                    return Response("Not found.", status_code=404, media_type="text/plain")
                 return Response(
                     await run_in_threadpool(placeholder_html, self.settings, svc),
                     media_type="text/html",

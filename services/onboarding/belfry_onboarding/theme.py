@@ -108,7 +108,8 @@ def load(settings: Any) -> Theme:
     folder = custom_dir(settings)
     if folder is None:
         return theme
-    theme.custom = True
+    # an empty folder (the mount of a belfry that set no look) is no theme of its own
+    theme.custom = (folder / "theme.json").is_file()
     css = folder / "custom.css"
     if css.is_file():
         theme.css.append(f"/theme/custom/custom.css?v={_version(css)}")
