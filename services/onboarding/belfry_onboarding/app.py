@@ -528,6 +528,10 @@ def create_app(services: Services | None = None) -> FastAPI:
             return await call_next(request)
         if (path == "/git" or path.startswith("/git/")) and request.app.state.gitview is not None:
             return await call_next(request)  # the website's /git is the community's code
+        # /privacy, /terms and the other text pages are the website's own: the webmaster
+        # publishes them with the site (skills/belfry-homepage); never sent to pass.<domain>
+        if path.strip("/") in pages.PAGES:
+            return await hp.serve(request)
         from starlette.routing import Match
 
         # FastAPI's API explorer (/docs, /redoc, /openapi.json) is internal (the proxy hides it):

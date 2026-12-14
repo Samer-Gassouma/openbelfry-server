@@ -236,11 +236,18 @@ The belfry's own pages take these paths on the apex:
 - `/chat`, `/groups`, `/calendar`, `/programme`, `/vote`, `/people`, `/market`, `/photos`,
   `/wallet`, `/apps`, `/shop` (the short names)
 - the onboarding pages: `/me`, `/apply`, `/claim/…`, `/check/…`, `/door`, `/feedback`,
-  `/help`, `/privacy`, `/terms`, `/refunds`, `/rules`, `/brand/…`, `/signin/…`, `/welcome/…`,
+  `/brand/…`, `/signin/…`, `/welcome/…`,
   `/proposals`, `/changelog`, `/monitor`, `/drop/…`, `/invite/…`, `/api/…` and every other path
   the onboarding service answers
 
-These redirect to `pass.<domain>`. Four stay on the apex: `/follow` (the e-mail form's target),
+`/privacy`, `/terms`, `/help`, `/refunds` and `/rules` are **the website's own**: the belfry
+serves whatever the site publishes there (`privacy.html` or `privacy/index.html`, and so on) and
+nothing when the site has none. A community that keeps people's data should say how: when you
+build or update the website, offer to write a privacy notice at `/privacy` and, if the community
+has them, its terms at `/terms`, and link both from the footer. Write only what the community
+tells you is true; leave out what you don't know rather than inventing it.
+
+The other paths above redirect to `pass.<domain>`. Four stay on the apex: `/follow` (the e-mail form's target),
 `/events` and `/events/…` (the community's events: their public pages, `events.py`), `/theme/…`
 and, when a repository is set, `/git`. A website with its own `/events` page loses it to the
 belfry's: link to `https://<domain>/events` instead. Every app installed with `belfry app install`

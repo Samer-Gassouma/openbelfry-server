@@ -295,3 +295,13 @@ def test_blossom_gate_lets_the_belfry_key_upload(client, services, monkeypatch):
     assert (
         r.status_code == 200 and r.headers["x-belfry-pubkey"] == key.public_key_xonly.format().hex()
     )
+
+
+def test_privacy_and_terms_on_the_apex_are_the_websites_own(apex, client, router):
+    use(client, apex, "https://site.example")
+    router.get("https://site.example/privacy").respond(200, html="<h1>Our privacy notice</h1>")
+    r = client.get("/privacy", headers=APEX, follow_redirects=False)
+    assert r.status_code == 200 and "Our privacy notice" in r.text
+    router.get("https://site.example/terms").respond(404, html="nothing here")
+    r = client.get("/terms", headers=APEX, follow_redirects=False)
+    assert r.status_code == 404 and "location" not in r.headers
