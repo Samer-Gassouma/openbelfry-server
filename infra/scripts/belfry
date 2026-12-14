@@ -411,6 +411,7 @@ bootstrap_env() {
 }
 
 free_gb() { df -Pk "$ROOT" | awk 'NR==2 {printf "%d", $4/1048576}'; }
+free_mb() { df -Pk "$ROOT" | awk 'NR==2 {printf "%d", $4/1024}'; }
 
 # Little disk (under 25 GB free): build one image at a time and empty the build cache after each,
 # so the peak is one build instead of all of them (a 20 GB server fits). An image is rebuilt only
@@ -429,6 +430,24 @@ lean_build() {
       docker tag "$repo:tree-$tree" "$image"
       say "  $svc: up to date"
       continue
+    fi
+    # An image made from its Dockerfile alone (the proxy: its Caddyfile is mounted, not copied)
+    # says so with a file .image-from-dockerfile next to it. When the folder changed but the
+    # Dockerfile is older than the image this server runs, that image is still the right one:
+    # no rebuild for a changed configuration file.
+    if [[ "${BELFRY_REBUILD:-}" != 1 && "$tree" != unknown && -f "$ROOT/$src/.image-from-dockerfile" ]]; then
+      local made changed
+      made=$(docker image inspect -f '{{.Created}}' "$image" 2>/dev/null || true)
+      changed=$(git -c safe.directory="$ROOT" -C "$ROOT" log -1 --format=%cI -- "$src/Dockerfile" 2>/dev/null || true)
+      if [[ -n "$made" && -n "$changed" ]] && [[ "$(date -d "$made" +%s)" -gt "$(date -d "$changed" +%s)" ]]; then
+        docker tag "$image" "$repo:tree-$tree"
+        say "  $svc: up to date (its Dockerfile did not change)"
+        continue
+      fi
+    fi
+    # never start a build that cannot finish: a full disk stops every service's writes
+    if [[ "${BELFRY_BUILD_ANYWAY:-}" != 1 && "$(free_mb)" -lt 2500 ]]; then
+      die "Only $(free_mb) MB of disk are free: not building $svc (it needs about 2500 MB). The services keep running as they are. Free some disk (old images: docker image ls), then run belfry apply again."
     fi
     say "  $svc: building $image"
     compose --profile app build "$svc"
