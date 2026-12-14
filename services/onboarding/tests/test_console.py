@@ -9,7 +9,7 @@ import pytest
 from coincurve import PrivateKey
 from fastapi.testclient import TestClient
 
-from belfry_onboarding import console, homepage, mypass, setup, theme
+from belfry_onboarding import console, homepage, mypass, setup, stewards, theme
 from belfry_onboarding.app import create_app
 from belfry_onboarding.nip46check import sign_event
 
@@ -104,7 +104,9 @@ def test_home_for_a_member_and_for_an_admin(web, belfry, odoo, authentik):
     member(odoo, "Bob")
     sign_in(web, belfry, alice)
     r = web.get("/", headers=CONSOLE)
-    assert "Welcome, Alice" in r.text and "Your pass" in r.text and "Bob" in r.text
+    assert "Welcome, Alice" in r.text and "Bob" in r.text
+    # the pass page belongs to the first set-up: no tile for it on a belfry with its own signer
+    assert ("Your pass" in r.text) == (not stewards.own_mode(belfry.settings))
     assert "Your belfry" not in r.text
     side = menu_of(r.text)
     assert 'href="/members"' in side and 'href="/monitor"' in side

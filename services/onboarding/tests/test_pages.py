@@ -37,6 +37,13 @@ def test_community_apps_list_keeps_only_web_urls():
     assert pages.community_apps("") == []
 
 
+
+@pytest.fixture(autouse=True)
+def _first_set_up(services):
+    """These texts are the first deployment's: they stand only where that set-up runs
+    (pages.available); a belfry with its own signer has none (test_default_install.py)."""
+    services.settings.signer = "keycast"
+
 @pytest.mark.parametrize("name", list(pages.PAGES))
 def test_every_page_renders_with_its_title(name, services, client, monkeypatch):
     monkeypatch.setenv(
