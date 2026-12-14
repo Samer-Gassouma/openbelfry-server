@@ -693,6 +693,24 @@ pass.{$BELFRY_DOMAIN} {
 	import onboarding_site pass
 }
 
+# Drop boxes (services/onboarding/belfry_onboarding/drops.py, docs/dropbox.md):
+# dropbox.<domain>/<token> is a drop box's page, with its own sign-in (/me/login) and its own
+# session. The onboarding service answers nothing else on this host (drops.map_host). One upload
+# is at most 10 files of 25 MB (drops.py MAX_FILES, MAX_BYTES): 250 MB, and the form's own lines.
+dropbox.{$BELFRY_DOMAIN} {
+	import security
+	request_body {
+		max_size 260MB
+	}
+	# pages, their stylesheets and uploads together (a page is about six requests)
+	import limit dropbox 300 1m /*
+	# the steps that mail a sign-in code or check one: the same tight limit as on the other hosts
+	import limit dropbox-signin 30 1m /me/login/*
+	# as the onboarding pages: their own small inline scripts, the QR code as a data: image
+	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'"
+	reverse_proxy onboarding:8100
+}
+
 # The belfry's other domains (docs/domains.md): site blocks that redirect every page to this
 # domain, written by `belfry apply` from REDIRECT_DOMAINS (infra/data/apps/_domains/). No file
 # there (no other domain, or a belfry installed before this): the import matches nothing.

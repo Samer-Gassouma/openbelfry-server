@@ -3,8 +3,12 @@
 **The link.** A channel member makes one in the chat (the Files tab): a NIP-78 event, kind 30078,
 in the group (``h``), ``d`` = ``drop:<token>``, a NIP-40 ``expiration`` (a week by default) and
 ``["login"]`` when uploaders must be signed in. Deleting it (kind 5 by its author) ends the link.
-The link is ``https://<domain>/drop/<token>`` (the apex sends it to pass.<domain>, where the
-member session lives); the token is the only credential, so the event stays in the group.
+The link is ``https://dropbox.<domain>/<token>`` (DROPBOX_URL, docs/dropbox.md): a host of its
+own, with its own sign-in (``/me/login``) and its own session; the older forms
+``https://<domain>/drop/<token>`` and ``https://pass.<domain>/drop/<token>`` redirect there for
+good (links people kept, QR codes already printed). A belfry that signs in with Authentik, or with
+no DROPBOX_URL, keeps the pages on pass.<domain> under ``/drop/<token>``. The token is the only
+credential, so the event stays in the group.
 
 **An upload.** The files go to the community's Blossom server (as the belfry's key) and arrive in
 the channel as one kind-9 message with NIP-92 ``imeta`` tags: signed by the uploader when they are
@@ -34,7 +38,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import segno
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
@@ -52,6 +56,114 @@ TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 EVENT_ID = re.compile(r"^[0-9a-f]{64}$")
 MAX_FILES = 10
 MAX_BYTES = 25 * 1024 * 1024  # Blossom's limit per file
+# the proxy's limit on one request to dropbox.<domain> (infra/proxy/Caddyfile, `max_size 260MB`):
+# MAX_FILES files of MAX_BYTES each is 250 MB, plus the form's own lines
+MAX_REQUEST_MB = 260
+
+
+# ── the host (dropbox.<domain>) ─────────────────────────────────────────────────────────────
+HOST_CLAIM = "dropbox"  # a session made on this host says so, and is no session anywhere else
+ON_HOST = "belfry_dropbox"  # the request's scope: this request came in on the drop boxes' host
+_TAILS = r"(/qr\.svg|/signin|/name|/link)?"
+_HERE = re.compile(rf"^/([A-Za-z0-9_-]{{16,64}}){_TAILS}/?$")  # a path on the host
+_OLD = re.compile(rf"^/drop/([A-Za-z0-9_-]{{16,64}}){_TAILS}/?$")  # the same page's older path
+AFTER = re.compile(r"^/[A-Za-z0-9_-]{16,64}(/link\?[A-Za-z0-9=&%._-]*)?$")  # after a sign-in here
+_SIGN_IN = {  # the sign-in of this host (passlogin.py): its page and the steps the page posts
+    "/me/login",
+    "/me/login/send",
+    "/me/login/verify",
+    "/me/login/passkey/options",
+    "/me/login/passkey/verify",
+}
+
+
+def home(settings: Any) -> str:
+    """``https://dropbox.<domain>`` when the drop boxes live on their own host, else "": no
+    DROPBOX_URL, or a belfry that signs in with Authentik (its sign-in comes back to
+    pass.<domain>/me/callback, so its drop boxes stay there)."""
+    url = (getattr(settings, "dropbox_url", "") or "").strip().rstrip("/")
+    own = (getattr(settings, "pass_signin", "") or "belfry").strip().lower() != "authentik"
+    parts = urllib.parse.urlsplit(url)
+    if not own or parts.scheme not in ("https", "http") or not parts.netloc:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def on_host(request: Request) -> bool:
+    """This request came in on the drop boxes' host (map_host marked it)."""
+    return bool(request.scope.get(ON_HOST))
+
+
+def link_url(svc: Services, token: str) -> str:
+    """The link people share (and its QR code)."""
+    base = home(svc.settings)
+    return f"{base}/{token}" if base else f"{followers.base_url(svc)}/drop/{token}"
+
+
+def _without_cookie(scope: Any, name: str) -> None:
+    headers = []
+    for k, v in scope["headers"]:
+        if k == b"cookie":
+            kept = [c for c in v.decode("latin-1").split(";") if c.split("=", 1)[0].strip() != name]
+            if kept:
+                headers.append((k, ";".join(kept).encode("latin-1")))
+        else:
+            headers.append((k, v))
+    scope["headers"] = headers
+
+
+def map_host(request: Request) -> Response | None:
+    """dropbox.<domain> answers the drop boxes and their sign-in, nothing else: ``/<token>…`` is
+    the page ``/drop/<token>…``. On every other host a drop box's page moves here (GET; a form
+    of a page still open there keeps posting where it was). The session of this host is its
+    own: one made here says so (HOST_CLAIM) and is taken nowhere else, and this host takes no
+    other (the request goes on without the cookie)."""
+    from .mypass import SESSION_COOKIE, _verify
+
+    services = request.app.state.services
+    settings = services.settings
+    base = home(settings)
+    here = bool(base) and (
+        request.headers.get("host", "").lower() == urllib.parse.urlsplit(base).netloc.lower()
+    )
+    raw = request.cookies.get(SESSION_COOKIE)
+    if raw:
+        claims = _verify(services, raw, "session")
+        made_here = bool(claims) and claims.get("host") == HOST_CLAIM
+        if made_here != here:
+            _without_cookie(request.scope, SESSION_COOKIE)
+    if not base:
+        return None
+    path = request.scope["path"]
+    query = ("?" + request.url.query) if request.url.query else ""
+    page = request.method in ("GET", "HEAD")
+    if not here:
+        m = _OLD.match(path)
+        if m and page:
+            return RedirectResponse(f"{base}/{m.group(1)}{m.group(2) or ''}{query}", 302)
+        return None
+    request.scope[ON_HOST] = True
+    if path.startswith(("/theme/", "/static/", "/brand/")) or path in _SIGN_IN:
+        return None
+    m = _OLD.match(path)
+    if m:  # the older path on this host: one address per page; a form posted there is taken
+        if page:
+            return RedirectResponse(f"/{m.group(1)}{m.group(2) or ''}{query}", 302)
+        return None
+    m = _HERE.match(path)
+    if m:
+        request.scope["path"] = f"/drop/{m.group(1)}{m.group(2) or ''}"
+        request.scope["raw_path"] = request.scope["path"].encode()
+        return None
+    site = (settings.site_url or "").rstrip("/")
+    if path == "/" and page and site:
+        return RedirectResponse(site + "/", 302)
+    return PlainTextResponse("Not found", status_code=404)
+
+
+def _base(d: dict[str, Any]) -> str:
+    """Where this link's page is on the host the request came in on (the routes set it)."""
+    return d.get("base") or f"/drop/{d['token']}"
 
 
 # ── the link ────────────────────────────────────────────────────────────────────────────────
@@ -307,18 +419,19 @@ def member_name(svc: Services, partner: int) -> str:
 
 
 def signin_form(svc: Services, t: str, button: str, u: str = "", k: str = "") -> str:
-    """The e-mail address, right here; the code comes next on the sign-in page."""
+    """The e-mail address, right here; the code comes next on the sign-in page. T: the page's
+    path (``_base``), escaped."""
     from . import passlogin
 
     q = urllib.parse.urlencode({"u": u, "k": k}) if u else ""
     if not passlogin.own(svc):
-        return f'<p><a class="btn full" href="/drop/{t}/signin{"?" + E(q) if q else ""}">{E(button)}</a></p>'
+        return f'<p><a class="btn full" href="{t}/signin{"?" + E(q) if q else ""}">{E(button)}</a></p>'
     hidden = (
         f'<input type="hidden" name="u" value="{E(u)}"><input type="hidden" name="k" value="{E(k)}">'
         if u
         else ""
     )
-    return f"""<form method="post" action="/drop/{t}/signin">{hidden}
+    return f"""<form method="post" action="{t}/signin">{hidden}
 <label class="l" for="d-mail">E-mail</label>
 <input id="d-mail" type="email" name="email" required autocomplete="email" placeholder="you@example.org">
 <p style="margin:12px 0 0"><button class="btn full">{E(button)}</button></p>
@@ -334,7 +447,7 @@ def form_page(
 ) -> HTMLResponse:
     ch = channel(svc, d["channel"])
     where = E(followers.domain(svc))
-    t = E(d["token"])
+    t = E(_base(d))
     err = f'<p class="bad" role="alert">{E(error)}</p>' if error else ""
     until = f'<p class="muted" style="font-size:.85rem">This link works until {E(_when(svc, d["expires"]))}.</p>'
     if partner is None and (d["login"] or not guest):
@@ -347,7 +460,7 @@ def form_page(
 <p>Photos, videos or files go straight to {ch} on {where}. Sign in to post them as yourself.</p>{err}
 {signin_form(svc, t, "Sign in")}
 <div class="or">or</div>
-<a class="ghost full" href="/drop/{t}?as=guest">Upload as a guest</a>
+<a class="ghost full" href="{t}?as=guest">Upload as a guest</a>
 <p class="muted" style="font-size:.85rem">No account needed. You can add your name afterwards.</p>{until}"""
         return _shell(body)
     who = (
@@ -357,7 +470,7 @@ def form_page(
     )
     body = f"""<h1>Send files to {ch}</h1>
 <p>Photos, videos or files go straight to {ch} on {where}.</p>{err}
-<form method="post" action="/drop/{t}" enctype="multipart/form-data">
+<form method="post" action="{t}" enctype="multipart/form-data">
 <label class="zone"><input type="file" name="files" multiple required aria-label="Photos or files">
 <b>Choose photos or files</b><small>Up to {MAX_FILES} files of 25 MB each</small></label>
 <button class="btn full">Upload</button>
@@ -374,7 +487,7 @@ def done_page(
     name: str = "",
 ) -> HTMLResponse:
     ch = channel(svc, d["channel"])
-    t, eid, k = E(d["token"]), E(event["id"]), E(proof(svc, event["id"]))
+    t, eid, k = E(_base(d)), E(event["id"]), E(proof(svc, event["id"]))
     what = f"{count} file{'s' if count != 1 else ''}"
     head = f"""<p class="done">✓</p><h1>Done</h1><p>{what} sent to {ch}.</p>"""
     if partner is not None:
@@ -384,7 +497,7 @@ def done_page(
             f"<p>Thanks, {E(name)}: your name is on it.</p>"
             if name
             else f"""<p><strong>Want credit?</strong> Add your name (optional).</p>
-<form method="post" action="/drop/{t}/name" class="row"><input type="hidden" name="u" value="{eid}"><input type="hidden" name="k" value="{k}">
+<form method="post" action="{t}/name" class="row"><input type="hidden" name="u" value="{eid}"><input type="hidden" name="k" value="{k}">
 <input type="text" name="name" maxlength="80" placeholder="Your name" aria-label="Your name" autocomplete="name"><button class="ghost">Add my name</button></form>"""
         )
         body = (
@@ -397,7 +510,7 @@ def done_page(
     href = followers.chat_link(svc, d["channel"])
     label = E(followers.channel_label(svc, d["channel"]))
     end = f'<a class="btn full" href="{E(href)}">Open {label}</a>' if href else ""
-    again = f"/drop/{t}" + ("" if partner is not None else "?as=guest")
+    again = t + ("" if partner is not None else "?as=guest")
     body += f'<div class="step">{end}<p style="text-align:center"><a href="{again}">Send more</a></p></div>'
     return _shell(body)
 
@@ -414,12 +527,22 @@ def register(app: FastAPI) -> None:
     def same_origin(request: Request) -> bool:
         s = svc(request).settings
         origin = request.headers.get("origin")
-        allowed = {u.rstrip("/") for u in (s.public_url, s.site_url) if u}
+        if on_host(request):  # the drop boxes' own host: its forms only
+            allowed = {home(s)}
+        else:
+            allowed = {u.rstrip("/") for u in (s.public_url, s.site_url) if u}
         return not origin or origin.rstrip("/") in allowed
+
+    async def link(request: Request, token: str, fresh: bool = False) -> dict[str, Any] | None:
+        """The live link of TOKEN, with its page's path on this request's host (``base``)."""
+        d = await run_in_threadpool(find, svc(request), token, fresh)
+        if d is None:
+            return None
+        return {**d, "base": f"/{d['token']}" if on_host(request) else f"/drop/{d['token']}"}
 
     @app.get("/drop/{token}", response_class=HTMLResponse)
     async def drop_page(token: str, request: Request, as_: str = Query("", alias="as")):
-        d = await run_in_threadpool(find, svc(request), token)
+        d = await link(request, token)
         if d is None:
             return gone_page()
         return await run_in_threadpool(
@@ -434,10 +557,10 @@ def register(app: FastAPI) -> None:
     @app.get("/drop/{token}/qr.svg")
     async def drop_qr(token: str, request: Request):
         s = svc(request)
-        d = await run_in_threadpool(find, s, token)
+        d = await link(request, token)
         if d is None:
             return Response(status_code=404)
-        url = f"{followers.base_url(s)}/drop/{d['token']}"
+        url = link_url(s, d["token"])
         svg = segno.make(url, error="m").svg_inline(
             scale=8, border=2, dark="#09090b", light="#ffffff"
         )
@@ -448,12 +571,12 @@ def register(app: FastAPI) -> None:
     @app.post("/drop/{token}")
     async def drop_upload(token: str, request: Request):
         s = svc(request)
-        d = await run_in_threadpool(find, s, token, True)
+        d = await link(request, token, True)
         if d is None:
             return gone_page()
         partner = await run_in_threadpool(me, request)
         if (d["login"] and partner is None) or not same_origin(request):
-            return RedirectResponse(f"/drop/{d['token']}", status_code=303)
+            return RedirectResponse(d["base"], status_code=303)
         form = await request.form(max_files=MAX_FILES + 1)
         items = [f for f in form.getlist("files") if isinstance(f, UploadFile) and f.filename]
         if not items:
@@ -494,7 +617,7 @@ def register(app: FastAPI) -> None:
     @app.post("/drop/{token}/name")
     async def drop_name(token: str, request: Request):
         s = svc(request)
-        d = await run_in_threadpool(find, s, token)
+        d = await link(request, token)
         form = await request.form()
         u, k, name = (
             str(form.get("u") or ""),
@@ -505,7 +628,7 @@ def register(app: FastAPI) -> None:
             return (
                 gone_page()
                 if d is None
-                else RedirectResponse(f"/drop/{d['token']}", status_code=303)
+                else RedirectResponse(d["base"], status_code=303)
             )
         if not name:
             return await run_in_threadpool(done_page, s, d, {"id": u}, 1, None)
@@ -518,10 +641,10 @@ def register(app: FastAPI) -> None:
     async def drop_signin(token: str, request: Request, u: str = "", k: str = ""):
         """Sign in on the pass page, then come back: to the drop box, or to link an upload."""
         s = svc(request)
-        d = await run_in_threadpool(find, s, token)
+        d = await link(request, token)
         if d is None:
             return gone_page()
-        after = f"/drop/{d['token']}"
+        after = d["base"]
         if owns(s, u, k):
             after += "/link?" + urllib.parse.urlencode({"u": u, "k": k})
         response = RedirectResponse("/me/login", status_code=303)
@@ -536,13 +659,13 @@ def register(app: FastAPI) -> None:
         from . import passlogin
 
         s = svc(request)
-        d = await run_in_threadpool(find, s, token)
+        d = await link(request, token)
         if d is None:
             return gone_page()
         form = await request.form()
         u, k = str(form.get("u") or ""), str(form.get("k") or "")
         if not passlogin.own(s) or not same_origin(request):
-            return RedirectResponse(f"/drop/{d['token']}/signin", status_code=303)
+            return RedirectResponse(d["base"] + "/signin", status_code=303)
         try:
             f = await run_in_threadpool(
                 passlogin.start_with_email, s, str(form.get("email") or "")[:254]
@@ -551,7 +674,7 @@ def register(app: FastAPI) -> None:
             if owns(s, u, k):
                 return await run_in_threadpool(done_page, s, d, {"id": u}, 1, None)
             return await run_in_threadpool(form_page, s, d, None, exc.message)
-        after = f"/drop/{d['token']}"
+        after = d["base"]
         if owns(s, u, k):
             after += "/link?" + urllib.parse.urlencode({"u": u, "k": k})
         response = RedirectResponse("/me/login", status_code=303)
@@ -564,27 +687,27 @@ def register(app: FastAPI) -> None:
     @app.get("/drop/{token}/link", response_class=HTMLResponse)
     async def drop_link_page(token: str, request: Request, u: str = "", k: str = ""):
         s = svc(request)
-        d = await run_in_threadpool(find, s, token)
+        d = await link(request, token)
         partner = await run_in_threadpool(me, request)
         if d is None or not owns(s, u, k):
             return gone_page()
         if partner is None:
             return RedirectResponse(
-                f"/drop/{d['token']}/signin?" + urllib.parse.urlencode({"u": u, "k": k}),
+                d["base"] + "/signin?" + urllib.parse.urlencode({"u": u, "k": k}),
                 status_code=303,
             )
         who = E(await run_in_threadpool(member_name, s, partner))
         return _shell(
             f"""<h1>Link your upload</h1>
 <p>Post your upload to {channel(s, d["channel"])} as {who}?</p>
-<form method="post" action="/drop/{E(d["token"])}/link"><input type="hidden" name="u" value="{E(u)}"><input type="hidden" name="k" value="{E(k)}">
+<form method="post" action="{E(d["base"])}/link"><input type="hidden" name="u" value="{E(u)}"><input type="hidden" name="k" value="{E(k)}">
 <button class="btn">Yes, post it as me</button></form>"""
         )
 
     @app.post("/drop/{token}/link")
     async def drop_link(token: str, request: Request):
         s = svc(request)
-        d = await run_in_threadpool(find, s, token)
+        d = await link(request, token)
         form = await request.form()
         u, k = str(form.get("u") or ""), str(form.get("k") or "")
         partner = await run_in_threadpool(me, request)
@@ -600,4 +723,14 @@ def new_token() -> str:
     return secrets.token_urlsafe(16)
 
 
-__all__ = ["register", "find", "ensure_profile", "proof", "new_token"]
+__all__ = [
+    "register",
+    "find",
+    "ensure_profile",
+    "proof",
+    "new_token",
+    "home",
+    "on_host",
+    "link_url",
+    "map_host",
+]

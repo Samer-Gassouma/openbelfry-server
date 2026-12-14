@@ -5,6 +5,10 @@ everywhere: the code comes from Odoo (``belfry.key.code``), bound to a throwaway
 sign-in. Once the code is right, the browser gets the pass page's session (mypass.SESSION_COOKIE)
 and goes on to where the sign-in started (``belfry_pass_next``: the pass, a drop box).
 
+The drop boxes' own host (dropbox.<domain>, drops.py) has this page too, at its ``/me/login``: a
+sign-in there makes a session of that host only (the claim ``host``), and goes back to the drop
+box it started from.
+
 The Open Source Village look keeps authentik's login (with the Village pass from an EUDI wallet):
 ``own()`` is false there.
 
@@ -47,7 +51,11 @@ def own(svc: Services) -> bool:
 
 
 def target(request: Request) -> str:
+    from . import drops
+
     after = request.cookies.get(NEXT) or ""
+    if drops.on_host(request):  # dropbox.<domain> has the drop boxes and nothing else
+        return after if drops.AFTER.match(after) else "/"
     return after if after.startswith(TARGETS) else "/me"
 
 
@@ -158,8 +166,12 @@ def register(app: FastAPI) -> None:
         return request.app.state.services
 
     async def body_of(request: Request) -> tuple[dict[str, Any], dict[str, Any]]:
+        from . import drops
+
         origin = request.headers.get("origin")
-        if origin and origin != mypass._origin(svc(request).settings.public_url):
+        settings = svc(request).settings
+        own = drops.home(settings) if drops.on_host(request) else settings.public_url
+        if origin and origin != mypass._origin(own):
             raise ConnectError(403, "Wrong origin.")
         try:
             body = await request.json()
@@ -228,11 +240,16 @@ def register(app: FastAPI) -> None:
     ) -> JSONResponse:
         with _lock:
             FLOWS.pop(f["id"], None)
+        from . import drops
+
         days = services.settings.pass_page_session_days
+        claims = {"kind": "session", "partner": member["partner"]}
+        if drops.on_host(request):  # a session of dropbox.<domain> is one there only
+            claims["host"] = drops.HOST_CLAIM
         response = JSONResponse({"next": "in", "to": target(request)})
         response.set_cookie(
             mypass.SESSION_COOKIE,
-            mypass._sign(services, {"kind": "session", "partner": member["partner"]}, days * 86400),
+            mypass._sign(services, claims, days * 86400),
             max_age=days * 86400,
             httponly=True,
             secure=mypass._secure(services),

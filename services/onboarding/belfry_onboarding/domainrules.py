@@ -104,6 +104,7 @@ PRIMARY_HOSTS = (
     "belfry",
     "chat",
     "pass",
+    "dropbox",
     "apps",
     "login",
     "preview",

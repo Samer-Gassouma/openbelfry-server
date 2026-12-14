@@ -126,6 +126,10 @@ services:
   onboarding:
     ports: !reset []
     restart: unless-stopped
+    environment:
+      # the drop boxes' host (docs/dropbox.md), from the domain: a box needs no line in its .env
+      # (DROPBOX_URL there, even empty, wins: empty turns the host off)
+      DROPBOX_URL: ${DROPBOX_URL-https://dropbox.${BELFRY_DOMAIN}}
   push-gateway:
     restart: unless-stopped
   mail-in:

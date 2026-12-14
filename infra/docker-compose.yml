@@ -750,6 +750,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-none}
       CONSOLE_URL: ${CONSOLE_URL:-}
+      # dropbox.<domain>: the drop boxes' own host (docs/dropbox.md); empty = off. A public
+      # deployment has it from its domain (docker-compose.prod.yml).
+      DROPBOX_URL: ${DROPBOX_URL:-}
       HOMEPAGE_RELAYS: ${HOMEPAGE_RELAYS:-}
       # /.well-known/belfry.json (discovery.py): the addresses an app needs to connect
       COMMUNITY_NAME: ${COMMUNITY_NAME:-Open Source Village}

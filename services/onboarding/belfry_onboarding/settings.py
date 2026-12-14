@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     homepage: str = Field(default="", alias="HOMEPAGE")
     # belfry.<domain> (console.py): the belfry's own page, status and members; empty: off
     console_url: str = Field(default="", alias="CONSOLE_URL")
+    # dropbox.<domain> (drops.py, docs/dropbox.md): the host of the drop boxes,
+    # https://dropbox.<domain>/<token>. Empty: off, the pages stay on PUBLIC_URL (/drop/<token>).
+    # Only used by a belfry with its own sign-in (PASS_SIGNIN=belfry).
+    dropbox_url: str = Field(default="", alias="DROPBOX_URL")
     # The look of the pages (theme.py): one base look, Belfry's (THEME is not read here; the
     # host's `belfry apply` derives OSV_APPS and PASS_SIGNIN from it once), and the community's
     # own files (custom.css, logo, theme.json) in THEME_DIR (infra/data/theme).

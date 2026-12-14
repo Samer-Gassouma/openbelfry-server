@@ -117,7 +117,7 @@ def test_the_hosts_of_an_older_name_and_of_the_primary():
     assert domainrules.also_hosts("old.test", push=True)[-1] == "push.old.test"
     # every site of the Caddyfile for the primary: the certificates a move asks for
     primary = domainrules.primary_hosts("new.test", "odoo")
-    assert len(primary) == 26 and len(set(primary)) == 26
+    assert len(primary) == 27 and len(set(primary)) == 27
     assert primary[0] == "new.test" and "odoo.new.test" in primary and "push.new.test" in primary
     caddyfile = (ROOT / "infra" / "proxy" / "Caddyfile").read_text()
     sites = set()
@@ -129,8 +129,8 @@ def test_the_hosts_of_an_older_name_and_of_the_primary():
     out = _script("hosts", "new.test", "old.test", "push", "")
     assert out.returncode == 0
     listed = out.stdout.split()
-    assert listed[:26] == domainrules.primary_hosts("new.test")
-    assert listed[26:] == domainrules.also_hosts("old.test", push=True)
+    assert listed[:27] == domainrules.primary_hosts("new.test")
+    assert listed[27:] == domainrules.also_hosts("old.test", push=True)
     assert _script("hosts", "not a name").returncode == 2
 
 
@@ -1096,7 +1096,7 @@ def test_the_move_and_the_way_back(box):
         "red.test  redirects to old.test",
     ]
     hosts = run("domains", "hosts", "new.test").stdout.split()
-    assert len(hosts) == 26 + 15 and hosts[0] == "new.test" and hosts[26] == "old.test"
+    assert len(hosts) == 27 + 15 and hosts[0] == "new.test" and hosts[27] == "old.test"
     assert hosts[-1] == "push.old.test"
 
     r = run("domains", "primary", "new.test", "--no-check", stdin="new.test\n")
@@ -1105,7 +1105,7 @@ def test_the_move_and_the_way_back(box):
     for text in (
         "Moving this belfry from old.test to new.test.",
         "name@new.test",
-        "26 hosts",
+        "27 hosts",
         "chat.old.test keeps working as it is; people there are not moved by themselves",
         "keep working on chat.old.test",
         "sent from belfry@new.test (was belfry@old.test)",

@@ -258,3 +258,265 @@ def test_server_profile_is_the_belfry_not_drop_box(relay, monkeypatch):
     assert len(relay.events) == n
     drops.ensure_profile(_svc(""))  # no community name: the domain
     assert json.loads(relay.events[-1]["content"])["name"] == "belfry.test"
+
+
+# ── dropbox.<domain>: the drop boxes' own host (docs/dropbox.md) ────────────────────────────
+BOX = "https://dropbox.belfry.test"
+PASS = "https://pass.belfry.test"
+APEX = "https://belfry.test"
+
+
+@pytest.fixture
+def hosts(services, monkeypatch):
+    """One belfry with the host on; ``hosts(origin)`` is a browser on that origin."""
+    from contextlib import ExitStack
+
+    from belfry_onboarding import theme
+
+    s = services.settings
+    s.theme, s.osv_apps, s.pass_signin = "belfry", False, "belfry"
+    s.community_name, s.nip05_domain = "", "belfry.test"
+    monkeypatch.setattr(theme, "CURRENT", theme.load(s))
+    s.site_url, s.public_url, s.console_url = APEX, PASS, "https://belfry.belfry.test"
+    s.dropbox_url = BOX
+    s.pass_page_secret = "p" * 32
+    app = create_app(services)
+    with ExitStack() as stack:
+
+        def at(origin):
+            return stack.enter_context(
+                TestClient(app, base_url=origin, follow_redirects=False, cookies={})
+            )
+
+        yield at
+
+
+def test_the_setting_comes_as_text_and_only_for_a_belfry_with_its_own_sign_in(monkeypatch):
+    from belfry_onboarding.settings import Settings
+
+    monkeypatch.setenv("DROPBOX_URL", "https://dropbox.belfry.test/")
+    monkeypatch.setenv("PASS_SIGNIN", "belfry")
+    monkeypatch.setenv("HOOK_TOKEN", "x")
+    s = Settings(_env_file=None)
+    assert s.dropbox_url == "https://dropbox.belfry.test/" and drops.home(s) == BOX
+    monkeypatch.setenv("PASS_SIGNIN", "authentik")  # Authentik's sign-in comes back to pass.
+    assert drops.home(Settings(_env_file=None)) == ""
+    monkeypatch.setenv("PASS_SIGNIN", "belfry")
+    for off in ("", "dropbox.belfry.test", "ftp://dropbox.belfry.test"):
+        monkeypatch.setenv("DROPBOX_URL", off)
+        assert drops.home(Settings(_env_file=None)) == ""
+    monkeypatch.delenv("DROPBOX_URL")
+    assert drops.home(Settings(_env_file=None)) == ""  # no setting: the pages stay where they were
+
+
+def test_a_drop_box_lives_on_its_own_host(hosts, relay):
+    link(relay)
+    box = hosts(BOX)
+    page = box.get(f"/{TOKEN}")
+    assert page.status_code == 200 and "Upload as a guest" in page.text
+    assert f'action="/{TOKEN}/signin"' in page.text and f'href="/{TOKEN}?as=guest"' in page.text
+    assert "/drop/" not in page.text
+    assert box.get(f"/{TOKEN}/").status_code == 200
+    page = box.get(f"/{TOKEN}", params={"as": "guest"}).text
+    assert f'<form method="post" action="/{TOKEN}" enctype' in page
+    assert box.get(f"/{TOKEN}/qr.svg").headers["content-type"].startswith("image/svg")
+    r = box.post(
+        f"/{TOKEN}", files=[("files", ("a.jpg", b"x", "image/jpeg"))], headers={"Origin": BOX}
+    )
+    assert "1 file sent to" in r.text and f'action="/{TOKEN}/name"' in r.text
+    assert f'href="/{TOKEN}?as=guest">Send more' in r.text
+    assert 'href="https://chat.belfry.test/#/c/garden"' in r.text  # Open <channel>: the chat
+    u, k = hidden(r.text, "u"), hidden(r.text, "k")
+    r = box.post(f"/{TOKEN}/name", data={"u": u, "k": k, "name": "Ana"}, headers={"Origin": BOX})
+    assert "Thanks, Ana" in r.text
+    # another site's form is not taken: back to the page, nothing posted
+    before = len(relay.events)
+    r = box.post(
+        f"/{TOKEN}", files=[("files", ("a.jpg", b"x", "image/jpeg"))], headers={"Origin": PASS}
+    )
+    assert r.status_code == 303 and r.headers["location"] == f"/{TOKEN}"
+    assert len(relay.events) == before
+    # the link people share, and its QR code
+    assert drops.link_url(box.app.state.services, TOKEN) == f"{BOX}/{TOKEN}"
+
+
+def test_the_older_links_redirect_there_for_good(hosts, relay):
+    link(relay)
+    for origin in (PASS, APEX):
+        old = hosts(origin)
+        r = old.get(f"/drop/{TOKEN}")
+        assert r.status_code == 302 and r.headers["location"] == f"{BOX}/{TOKEN}"
+        r = old.get(f"/drop/{TOKEN}", params={"as": "guest"})
+        assert r.headers["location"] == f"{BOX}/{TOKEN}?as=guest"
+        assert old.get(f"/drop/{TOKEN}/qr.svg").headers["location"] == f"{BOX}/{TOKEN}/qr.svg"
+        assert old.head(f"/drop/{TOKEN}").headers["location"] == f"{BOX}/{TOKEN}"
+        # an unknown link too: the host says it does not work
+        assert old.get("/drop/" + "x" * 22).headers["location"] == f"{BOX}/" + "x" * 22
+    # a page that was open on pass.<domain> when the belfry updated still posts there
+    r = hosts(PASS).post(
+        f"/drop/{TOKEN}", files=[("files", ("a.jpg", b"x", "image/jpeg"))], headers={"Origin": PASS}
+    )
+    assert r.status_code == 200 and "1 file sent to" in r.text
+    assert f'action="/drop/{TOKEN}/name"' in r.text
+    # on the host itself the older path is the same page, at its one address
+    box = hosts(BOX)
+    assert box.get(f"/drop/{TOKEN}").headers["location"] == f"/{TOKEN}"
+    assert box.get(f"/drop/{TOKEN}/link", params={"u": "1"}).headers["location"] == (
+        f"/{TOKEN}/link?u=1"
+    )
+
+
+def test_the_host_answers_nothing_else(hosts, relay):
+    link(relay)
+    box = hosts(BOX)
+    for path in (
+        "/me",
+        "/me/console",
+        "/me/console?to=/",
+        "/me/callback",
+        "/me/qr",
+        "/api/me",
+        "/api/v1/me",
+        "/.well-known/belfry.json",
+        "/console",
+        "/status/1",
+        "/apply",
+        "/health",
+        "/blossom/auth",
+        "/changelog",
+        "/steward",
+        "/drop",
+        "/" + "x" * 8,
+        f"/{TOKEN}/other",
+        f"/{TOKEN}/link/more",
+    ):
+        assert box.get(path).status_code == 404, path
+    assert box.post("/me/invites").status_code == 404
+    assert box.post("/api/session", json={}).status_code == 404
+    assert box.post("/hooks/stripe", content=b"{}").status_code == 404
+    r = box.get("/")
+    assert r.status_code == 302 and r.headers["location"] == APEX + "/"
+    assert box.get("/me/login").status_code == 200
+    assert box.get("/theme/belfry/theme.css").status_code == 200
+    assert box.get("/static/busy.js").status_code == 200
+
+
+def _code_sign_in(monkeypatch):
+    from belfry_onboarding import connect
+
+    def send(svc, f, email):
+        f["pending"] = {"email": email, "partner": 7, "pubkey": "b" * 64}
+        return {"to": email}
+
+    monkeypatch.setattr(connect, "send_code", send)
+    monkeypatch.setattr(
+        connect, "verify_code", lambda svc, f, code: f["pending"] if code == "123456" else None
+    )
+
+
+def test_signing_in_on_the_host_makes_a_session_of_that_host_only(
+    hosts, relay, services, monkeypatch
+):
+    from belfry_onboarding import mypass
+
+    link(relay)
+    _code_sign_in(monkeypatch)
+    seen = []
+    monkeypatch.setattr(drops, "member_name", lambda svc, p: "Ana")
+    monkeypatch.setattr(
+        community,
+        "member_partner",
+        lambda svc, cookie, guests=True: (seen.append(cookie), 7 if cookie else None)[1],
+    )
+    box = hosts(BOX)
+    r = box.post(f"/{TOKEN}/signin", data={"email": "ana@x.org"}, headers={"Origin": BOX})
+    assert r.status_code == 303 and r.headers["location"] == "/me/login"
+    page = box.get("/me/login").text
+    assert 'data-start="code"' in page and 'data-base="/me/login"' in page
+    fid = re.search(r'data-flow="([^"]+)"', page).group(1)
+    csrf = re.search(r'data-csrf="([^"]+)"', page).group(1)
+    body = {"flow": fid, "csrf": csrf, "code": "123456"}
+    # the sign-in's steps are this host's own: not another origin's
+    assert box.post("/me/login/verify", json=body, headers={"Origin": PASS}).status_code == 403
+    r = box.post("/me/login/verify", json=body, headers={"Origin": BOX})
+    assert r.json() == {"next": "in", "to": f"/{TOKEN}"}
+    cookie = r.cookies.get(mypass.SESSION_COOKIE)
+    claims = mypass._verify(services, cookie, "session")
+    assert claims["partner"] == 7 and claims["host"] == drops.HOST_CLAIM
+    assert "Signed in as Ana" in box.get(f"/{TOKEN}").text and seen[-1] == cookie
+    # …and it is no session anywhere else: pass.<domain> and the console's hand-over see none
+    other = hosts(PASS)
+    other.cookies.set(mypass.SESSION_COOKIE, cookie)
+    seen.clear()
+    r = other.post(f"/drop/{TOKEN}/link", data={"u": "1", "k": "2"}, headers={"Origin": PASS})
+    assert seen == [None]
+    r = other.get("/me/console", params={"to": "/"})
+    assert r.status_code == 303 and r.headers["location"] == "/me/login"
+    assert other.get("/me").headers["location"] == "/me/login"
+    # a session of pass.<domain> (no host in it, as all of them so far) stays one there, and is
+    # none on the drop boxes' host
+    older = mypass._sign(services, {"kind": "session", "partner": 7}, 3600)
+    assert mypass._verify(services, older, "session").get("host") is None
+    seen.clear()
+    other.cookies.set(mypass.SESSION_COOKIE, older)
+    other.post(f"/drop/{TOKEN}/link", data={"u": "1", "k": "2"}, headers={"Origin": PASS})
+    assert seen == [older]
+    r = other.get("/me/console", params={"to": "/"})
+    assert r.headers["location"].startswith("https://belfry.belfry.test/session?t=")
+    stranger = hosts(BOX)
+    stranger.cookies.set(mypass.SESSION_COOKIE, older)
+    stranger.cookies.set("other", "kept")
+    seen.clear()
+    assert "Upload as a guest" in stranger.get(f"/{TOKEN}").text and seen == [None]
+    # with nothing to go back to, a sign-in on the host ends on its front page
+    lone = hosts(BOX)
+    page = lone.get("/me/login").text
+    fid = re.search(r'data-flow="([^"]+)"', page).group(1)
+    csrf = re.search(r'data-csrf="([^"]+)"', page).group(1)
+    lone.post("/me/login/send", json={"flow": fid, "csrf": csrf, "email": "ana@x.org"})
+    lone.cookies.set("belfry_pass_next", "/me/console?to=/", path="/me")
+    r = lone.post("/me/login/verify", json={"flow": fid, "csrf": csrf, "code": "123456"})
+    assert r.json() == {"next": "in", "to": "/"}
+
+
+def test_linking_an_upload_after_signing_in_on_the_host(hosts, relay, services, monkeypatch):
+    link(relay)
+    _code_sign_in(monkeypatch)
+    box = hosts(BOX)
+    r = box.post(f"/{TOKEN}", files=[("files", ("a.jpg", b"x", "image/jpeg"))])
+    u, k = hidden(r.text, "u"), hidden(r.text, "k")
+    r = box.post(f"/{TOKEN}/signin", data={"email": "ana@x.org", "u": u, "k": k})
+    assert r.headers["location"] == "/me/login"
+    page = box.get("/me/login").text
+    fid = re.search(r'data-flow="([^"]+)"', page).group(1)
+    csrf = re.search(r'data-csrf="([^"]+)"', page).group(1)
+    r = box.post("/me/login/verify", json={"flow": fid, "csrf": csrf, "code": "123456"})
+    assert r.json()["to"] == f"/{TOKEN}/link?u={u}&k={k}"
+    monkeypatch.setattr(drops, "member_name", lambda svc, p: "Ana")
+    monkeypatch.setattr(community, "member_partner", lambda svc, cookie, guests=True: 7)
+    page = box.get(r.json()["to"]).text
+    assert "Yes, post it as me" in page and f'action="/{TOKEN}/link"' in page
+
+
+def test_a_belfry_on_authentik_keeps_its_drop_boxes_where_they_were(hosts, relay, services):
+    link(relay)
+    services.settings.pass_signin = "authentik"
+    old = hosts(PASS)
+    page = old.get(f"/drop/{TOKEN}")
+    assert page.status_code == 200 and f'href="/drop/{TOKEN}/signin"' in page.text
+    assert drops.link_url(services, TOKEN) == f"{APEX}/drop/{TOKEN}"
+    assert "dropbox" not in old.get("/.well-known/belfry.json").json()
+    # the host is no host of this belfry: its name gets what any other name gets
+    assert hosts(BOX).get("/.well-known/belfry.json").status_code == 200
+
+
+def test_the_host_is_announced_and_is_one_of_the_belfrys_own(hosts, services):
+    from belfry_onboarding import passkeys, remoteapps
+
+    doc = hosts(PASS).get("/.well-known/belfry.json").json()
+    assert doc["dropbox"] == BOX and doc["pass"] == PASS
+    assert BOX in passkeys.origins(services)
+    assert "dropbox.belfry.test" in remoteapps.own_hosts(services.settings).api
+    services.settings.dropbox_url = ""
+    assert "dropbox" not in hosts(PASS).get("/.well-known/belfry.json").json()
+    assert BOX not in passkeys.origins(services)

@@ -80,7 +80,15 @@ def rp_id(svc: Services) -> str:
 def origins(svc: Services) -> list[str]:
     """Where an assertion may come from: the belfry's own apps, never the apex (member websites)."""
     d = rp_id(svc)
-    return [f"https://chat.{d}", f"https://belfry.{d}", f"https://pass.{d}"]
+    from . import drops
+
+    own = [f"https://chat.{d}", f"https://belfry.{d}", f"https://pass.{d}"]
+    # the drop boxes' own host has the sign-in page too (drops.py): when it is on, and a host
+    # under this name
+    dropbox = drops.home(svc.settings)
+    if dropbox.startswith("https://") and dropbox.endswith("." + d) and dropbox not in own:
+        own.append(dropbox)
+    return own
 
 
 def b64url(b: bytes) -> str:

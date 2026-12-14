@@ -262,3 +262,11 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   list of sources (name, address, members or public): today one, the members-only relay; the
   public relay of SRV-78 gets its card, its column and its "unknown keys" note when it exists as
   a second source, not before.
+- **SRV-85** [server] Drop boxes live on their own host: a drop box's link is
+  `https://dropbox.<domain>/<token>` (docs/dropbox.md; belfry.json `dropbox`). That host answers
+  the drop boxes and their own sign-in and nothing else: no API, no pass, no way into the
+  console; a session made there is a session there only. The older links
+  (`https://<domain>/drop/<token>`, `https://pass.<domain>/drop/<token>`) redirect for good,
+  printed QR codes included. This is the first step of retiring pass.<domain>: its pages move to
+  hosts named for what they do, and pass.<domain> ends as redirects. Only on a belfry with its
+  own sign-in; one on Authentik keeps its drop boxes on pass.<domain>.

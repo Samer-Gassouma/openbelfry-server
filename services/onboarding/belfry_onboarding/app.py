@@ -349,7 +349,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     connect.register(app)  # belfry.<domain>/connect: Sign in with <domain> for apps (connect.py)
     followers.register(app)  # <domain>/follow: the announcements by e-mail (followers.py)
     passlogin.register(app)  # pass.<domain>/me/login: e-mail + code (passlogin.py)
-    drops.register(app)  # <domain>/drop/<token>: drop box links to a channel (drops.py)
+    drops.register(app)  # dropbox.<domain>/<token>: drop box links to a channel (drops.py)
     invite.register(app)  # /invite/<token>: joining with the belfry's own register (invite.py)
     events.register(app)  # <domain>/events/<link> and /api/events: Belfry events (events.py)
     sales.register(app)  # /api/products, /checkout, /codes, /offers: selling passes (sales.py)
@@ -558,6 +558,14 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     # a channel's public page (<domain>/<slug>, webthreads.py): before the homepage takes the path
     webthreads.install(app)
+
+    @app.middleware("http")
+    async def dropbox_host(request: Request, call_next):
+        """dropbox.<domain>: the drop boxes and their sign-in, nothing else; on the other hosts
+        a drop box's page moves there (drops.py, docs/dropbox.md). The last middleware added,
+        so the first to see a request: no other host rule reads a path of that host."""
+        moved = drops.map_host(request)
+        return moved if moved is not None else await call_next(request)
 
     def wants_html(request: Request) -> bool:
         return "text/html" in request.headers.get("accept", "")

@@ -288,7 +288,12 @@ def own_hosts(settings: Any) -> Own:
         return out
 
     api = hosts(
-        g("public_url"), g("site_url"), g("console_url"), g("apps_public_url"), g("chat_public_url")
+        g("public_url"),
+        g("site_url"),
+        g("console_url"),
+        g("apps_public_url"),
+        g("chat_public_url"),
+        g("dropbox_url"),
     )
     relays = hosts(
         g("relay_url"),

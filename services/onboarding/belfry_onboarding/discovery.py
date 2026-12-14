@@ -127,6 +127,8 @@ def _has_wallet(settings: Any) -> bool:
 
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
+    from . import drops
+
     public = _url(settings.public_url)
     site = _url(settings.site_url) or public
     # what only the first deployment's set-up has is announced only where it runs: the shop
@@ -173,6 +175,9 @@ def document(settings: Any) -> dict[str, Any]:
         # the git server (ngit-grasp, GRASP-08): its relay and git HTTP share this address
         "git": _url(settings.git_public_url),
         "console": _url(getattr(settings, "console_url", "")),
+        # docs/dropbox.md: a drop box's link is <dropbox>/<token>; left out when the belfry has
+        # no such host, and the link is then https://<domain>/drop/<token>
+        **({"dropbox": drops.home(settings)} if drops.home(settings) else {}),
         # the belfry's own key: signs its website (nsite) and receives proposals
         "nostr": _belfry_key(settings),
         # the groups relay's owner key: posts the belfry's lines in channels and answers presses
