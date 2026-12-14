@@ -72,7 +72,7 @@ def add(svc: Services, caller: str, channel: str, name: str, email: str) -> dict
 
 
 def transfer(svc: Services, caller: str, pubkey: str, email: str) -> dict[str, Any]:
-    from . import guests, webthreads
+    from . import followers, guests, webthreads
     from .holder_invites import ApiError
 
     out = svc.odoo.transfer_held_guest(caller, pubkey, email)
@@ -85,8 +85,15 @@ def transfer(svc: Services, caller: str, pubkey: str, email: str) -> dict[str, A
         raise ApiError(409, "taken", "That address has an account already.")
     for ch in out.get("channels") or []:
         guests.saved_label(svc, pubkey, ch)
-    base = (svc.settings.public_url or "").rstrip("/")
-    chat = base.replace("://", "://chat.", 1) if base and "://chat." not in base else base
+    # the chat's own address (chat.<domain>), never one made from PUBLIC_URL: that is
+    # pass.<domain> on a belfry, and "chat.pass.<domain>" is no host
+    s = svc.settings
+    domain = s.nip05_domain or followers.domain(svc)
+    if s.osv_apps:  # the first belfry's chat, where it says it is
+        chat = (s.chat_public_url or "").rstrip("/")
+    else:
+        chat = f"https://chat.{domain}" if domain else ""
+    base = (s.public_url or "").rstrip("/")
     try:
         webthreads._mailer(svc).send(
             email,

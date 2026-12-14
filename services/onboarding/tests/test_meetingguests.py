@@ -21,7 +21,10 @@ CH = "ev-2026-abc123"
 def world(services, tmp_path, settings, monkeypatch):
     mailer.SENT.clear()
     services.odoo = Register(tmp_path / "register.sqlite", settings)
-    services.settings.public_url = "https://belfry.test"
+    # as on a belfry: the service's own address is pass.<domain>, the chat is chat.<domain>
+    services.settings.public_url = "https://pass.belfry.test"
+    services.settings.nip05_domain = "belfry.test"
+    services.settings.osv_apps = False
     relay = FakeRelay()
     relay.events += [
         {"id": "g0", "kind": 39000, "pubkey": GK, "created_at": 1, "tags": [["d", CH], ["name", "Plan"]], "content": ""},
@@ -78,6 +81,8 @@ def test_a_name_only_identity_held_by_the_host(world):
         assert r.status_code == 200 and r.json() == {"transferred": True}
         assert svc.odoo.read_one("res.partner", pid, ["email"])["email"] == "rose@example.org"
         assert mailer.SENT[-1]["To"] == "rose@example.org"
+        sent = str(mailer.SENT[-1])
+        assert "https://chat.belfry.test" in sent and "chat.pass." not in sent
         saved = [e for e in relay.events if e["kind"] == 1985 and ["l", "saved", "belfry/guest"] in e["tags"]]
         assert saved and ["p", NEW] in saved[-1]["tags"]
         r = c.post("/api/meeting-guests/transfer", json={"pubkey": NEW, "email": "other@example.org"})
