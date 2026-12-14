@@ -422,7 +422,7 @@ def test_the_native_app_gets_its_silent_answer_at_its_own_address(web, odoo, own
 def test_belfry_json_names_a_sign_in_page_that_exists(web, own):
     doc = web.get("/.well-known/belfry.json", headers={"Host": "belfry.test"}).json()
     assert doc["sign_in"]["login"] == "https://pass.belfry.test/me/login"  # no Authentik here
-    assert "keycast" in doc["sign_in"]  # the field stays: the apps' sign-in answers there
+    assert "keycast" not in doc["sign_in"]  # no Keycast here: not announced
 
 
 def test_a_suspended_members_name_still_resolves_as_with_keycast(web, own, signer):

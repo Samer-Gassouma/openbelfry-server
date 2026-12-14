@@ -109,6 +109,7 @@ PRIMARY_HOSTS = (
     "login",
     "preview",
     "relay",
+    "relay.members",
     "groups-relay",
     "bunker",
     "blossom",
