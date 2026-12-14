@@ -108,7 +108,8 @@ def test_monitor_is_for_members(web, belfry, odoo):
 def test_monitor_page_for_a_member(web, belfry, odoo):
     sign_in(web, belfry, member(odoo))
     r = web.get("/monitor")
-    assert r.status_code == 200 and "EventSource('/monitor/stream" in r.text
+    assert r.status_code == 200 and 'src="/static/monitor.js"' in r.text
+    assert 'id="mon-data"' in r.text
 
 
 def test_monitor_names_from_profiles(web, belfry, odoo, relay):

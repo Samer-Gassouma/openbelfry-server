@@ -26,7 +26,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import mypass, nostr
+from . import mypass
 from .claim import page
 from .core import Services
 from .homepage import belfry_key, belfry_pubkey
@@ -39,30 +39,6 @@ PROPOSAL_TAG = "proposal"
 CACHE_SECONDS = 15.0
 MAX_TITLE = 140
 MAX_BODY = 8000
-
-KIND_NAMES = {
-    0: "profile",
-    1: "note",
-    3: "follows",
-    5: "delete",
-    6: "repost",
-    7: "reaction",
-    9: "group message",
-    1059: "gift wrap (DM)",
-    8550: "app approval request",
-    8551: "app approved",
-    8552: "app approval withdrawn",
-    1063: "file",
-    10002: "relay list",
-    10050: "DM relays",
-    10063: "blossom servers",
-    15128: "nsite",
-    30023: "article",
-    31922: "date event",
-    31923: "time event",
-    31925: "RSVP",
-    35128: "named nsite",
-}
 
 
 # ── who is asking ───────────────────────────────────────────────────────────────────────────
@@ -334,92 +310,48 @@ def read_changelog(path: str) -> dict[str, Any] | None:
 
 
 # ── monitor ─────────────────────────────────────────────────────────────────────────────────
-MONITOR_JS = """
-const $=(id)=>document.getElementById(id);const events=[];const names={};let paused=false,src=null,sel=null;
-const kinds=%s;
-function label(pk){return names[pk]||pk.slice(0,8)+'…'}
-function kindName(k){return kinds[k]?k+' · '+kinds[k]:String(k)}
-function render(){const list=$('list');list.textContent='';
- for(const e of events.slice(0,300)){const d=document.createElement('button');d.className='ev'+(sel===e.id?' on':'');
-  d.innerHTML='<span class="pill"></span> <strong></strong> <span class="meta"></span><div class="meta txt"></div>';
-  d.querySelector('.pill').textContent=kindName(e.kind);d.querySelector('strong').textContent=label(e.pubkey);
-  d.querySelector('span.meta').textContent=new Date(e.created_at*1000).toLocaleTimeString();
-  d.querySelector('.txt').textContent=(e.kind===1059||e.kind===4)?'(encrypted)':(e.content||'').slice(0,140);
-  d.onclick=()=>{sel=e.id;$('inspect').textContent=JSON.stringify(e,null,2);render()};list.appendChild(d)}
- $('count').textContent=events.length+' events'}
-const want=new Set();let timer=null;
-function askNames(pk){if(names[pk]||want.has(pk))return;want.add(pk);clearTimeout(timer);timer=setTimeout(async()=>{
- const p=[...want];want.clear();try{const r=await fetch('/monitor/names?p='+p.join(','));Object.assign(names,await r.json());render();fillAuthors()}catch{}},400)}
-const seenK=new Set(),seenA=new Set();
-function fillAuthors(){const a=$('fauthor'),v=a.value;a.textContent='';a.add(new Option('All authors',''));
- for(const pk of [...seenA].sort((x,y)=>label(x).localeCompare(label(y))))a.add(new Option(label(pk),pk));a.value=v}
-function fillKinds(){const k=$('fkind'),v=k.value;k.textContent='';k.add(new Option('All kinds',''));
- for(const n of [...seenK].sort((x,y)=>x-y))k.add(new Option(kindName(n),String(n)));k.value=v}
-function connect(){if(src)src.close();events.length=0;render();
- const q=new URLSearchParams();if($('fauthor').value)q.set('author',$('fauthor').value);if($('fkind').value)q.set('kind',$('fkind').value);
- src=new EventSource('/monitor/stream?'+q);$('status').textContent='connecting…';
- src.onopen=()=>$('status').textContent='live';src.onerror=()=>$('status').textContent='reconnecting…';
- src.onmessage=(m)=>{const e=JSON.parse(m.data);if(events.some(x=>x.id===e.id))return;
-  if(!seenK.has(e.kind)){seenK.add(e.kind);fillKinds()}if(!seenA.has(e.pubkey)){seenA.add(e.pubkey);fillAuthors()}
-  askNames(e.pubkey);events.unshift(e);events.sort((a,b)=>b.created_at-a.created_at);if(!paused)render()}}
-$('fauthor').onchange=connect;$('fkind').onchange=connect;
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause';if(!paused)render()};
-connect();
-"""
+# The page, its kinds table and its privacy rule are monitor.py; here: the stream and the routes.
+def monitor_body(svc: Services, author: str = "", kind: str = "", tab: str = "") -> str:
+    """The monitor itself; its script (static/monitor.js) reads /monitor/stream and
+    /monitor/people on the same host."""
+    from . import monitor
+
+    return monitor.body(svc, author, kind, tab)
 
 
-MONITOR_STYLE = """<style>.mon{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
-@media(max-width:760px){.mon{grid-template-columns:1fr}}
-#list{max-height:70vh;overflow:auto}.ev{display:block;width:100%;text-align:left;background:none;color:inherit;
-border:0;border-top:1px solid var(--border);padding:8px 4px}.ev.on{background:var(--surface-deep)}
-#inspect{white-space:pre-wrap;word-break:break-all;font:12px/1.4 var(--font-mono);max-height:70vh;overflow:auto;margin:0}
-.row select{width:auto;flex:1}</style>"""
-
-
-def monitor_body() -> str:
-    """The monitor itself; its script reads /monitor/stream and /monitor/names on the same host."""
-    return f"""{MONITOR_STYLE}<h1>Monitor</h1>
-<p class="muted">Events published to this community's relay, live. Select one to inspect it.
-<span class="pill" id="status">…</span> <span class="meta" id="count"></span></p>
-<div class="row"><select id="fauthor"><option value="">All authors</option></select>
-<select id="fkind"><option value="">All kinds</option></select><button class="btn" id="pause" type="button">Pause</button></div>
-<div class="mon"><div id="list"></div><pre id="inspect" class="meta">Select an event.</pre></div>
-<script>{MONITOR_JS % json.dumps(KIND_NAMES)}</script>"""
-
-
-def monitor_page() -> str:
+def monitor_page(svc: Services, author: str = "", kind: str = "", tab: str = "") -> str:
     return page(
         "Monitor",
         STYLE
         + "<style>main{max-width:1100px}</style>"
-        + f'<div class="card">{tabs("/monitor")}{monitor_body()}</div>',
+        + f'<div class="card">{tabs("/monitor")}{monitor_body(svc, author, kind, tab)}</div>',
     )
-
-
-def monitor_filter(author: str, kind: str) -> dict[str, Any]:
-    flt: dict[str, Any] = {"limit": 50}
-    if len(author) == 64 and all(c in "0123456789abcdef" for c in author):
-        flt["authors"] = [author]
-    if kind.isdigit():
-        flt["kinds"] = [int(kind)]
-    return flt
 
 
 def hex_keys(p: str) -> list[str]:
     return [k for k in p.split(",") if len(k) == 64 and all(c in "0123456789abcdef" for c in k)]
 
 
-async def relay_stream(svc: Services, flt: dict[str, Any], request: Request):
-    """Server-sent events from the community relay, read with the belfry's key (NIP-42)."""
+async def relay_stream(svc: Services, flt: dict[str, Any] | list[dict[str, Any]], request: Request):
+    """Server-sent events from the members-only relay, read with the belfry's key (NIP-42).
+
+    The belfry's key reads more than a member does (the relay serves it everyone's kinds
+    8571–8573), so nothing goes to the browser as the relay sent it: ``monitor.shown`` decides,
+    here, what of each event may leave (a count only, the event without its content, or the
+    event). An event that arrives after the stored ones (EOSE) carries when it was received."""
     from websockets.asyncio.client import connect
 
+    from . import monitor
+
     sign = belfry_signer(svc)
-    url = svc.settings.relay_url
-    req = json.dumps(["REQ", "monitor", flt])
+    source = monitor.sources(svc)[0]
+    url = source.read_url
+    req = json.dumps(["REQ", "monitor", *(flt if isinstance(flt, list) else [flt])])
     try:
         async with connect(url, open_timeout=10) as ws:
             await ws.send(req)
             auth_id = None
+            live = False
             while not await request.is_disconnected():
                 try:
                     raw = await asyncio.wait_for(ws.recv(), timeout=20)
@@ -427,6 +359,8 @@ async def relay_stream(svc: Services, flt: dict[str, Any], request: Request):
                     yield ": keep-alive\n\n"
                     continue
                 msg = json.loads(raw)
+                if not isinstance(msg, list) or len(msg) < 2:
+                    continue
                 if msg[0] == "AUTH" and auth_id is None:
                     auth = sign(
                         {
@@ -438,10 +372,15 @@ async def relay_stream(svc: Services, flt: dict[str, Any], request: Request):
                     )
                     auth_id = auth["id"]
                     await ws.send(json.dumps(["AUTH", auth]))
-                elif msg[0] == "OK" and msg[1] == auth_id and msg[2]:
+                elif msg[0] == "OK" and msg[1] == auth_id and len(msg) > 2 and msg[2]:
+                    live = False  # the stored events come again, now as a member sees them
                     await ws.send(req)
-                elif msg[0] == "EVENT" and msg[1] == "monitor":
-                    yield "data: " + json.dumps(msg[2], separators=(",", ":")) + "\n\n"
+                elif msg[0] == "EOSE" and msg[1] == "monitor":
+                    live = True
+                elif msg[0] == "EVENT" and msg[1] == "monitor" and len(msg) > 2:
+                    out = monitor.shown(msg[2], source.id, live)
+                    if out is not None:
+                        yield monitor.sse(*out)
     except Exception as exc:  # the browser's EventSource reconnects
         log.info("monitor stream: %s", exc)
         yield "retry: 3000\n\n"
@@ -475,20 +414,24 @@ def register(app: FastAPI) -> None:
         return JSONResponse(data or {"entries": []})
 
     @app.get("/monitor", response_class=HTMLResponse)
-    async def monitor(request: Request):
+    async def monitor(request: Request, author: str = "", kind: str = "", tab: str = ""):
         console = (getattr(svc(request).settings, "console_url", "") or "").rstrip("/")
         if console:  # the monitor lives on the console, belfry.<domain>/monitor (console.py)
             return RedirectResponse(console + "/monitor", status_code=302)
         if await partner(request) is None:
             return HTMLResponse(sign_in_card("Monitor", "The community relay, live."))
-        return HTMLResponse(monitor_page(), headers={"Cache-Control": "no-store"})
+        return HTMLResponse(
+            monitor_page(svc(request), author, kind, tab), headers={"Cache-Control": "no-store"}
+        )
 
     @app.get("/monitor/stream")
     async def monitor_stream(request: Request, author: str = "", kind: str = ""):
         if await partner(request) is None:
             return JSONResponse({"detail": "members only"}, status_code=401)
+        from . import monitor as mon
+
         return StreamingResponse(
-            relay_stream(svc(request), monitor_filter(author, kind), request),
+            relay_stream(svc(request), mon.filters(author, kind), request),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -499,3 +442,14 @@ def register(app: FastAPI) -> None:
             return JSONResponse({"detail": "members only"}, status_code=401)
         keys = hex_keys(p)[:50]
         return JSONResponse(await run_in_threadpool(names_for, svc(request), keys))
+
+    @app.get("/monitor/people")
+    async def monitor_people(request: Request, p: str = ""):
+        if await partner(request) is None:
+            return JSONResponse({"detail": "members only"}, status_code=401)
+        from . import monitor as mon
+
+        return JSONResponse(
+            await run_in_threadpool(mon.people, svc(request), hex_keys(p)[:50]),
+            headers={"Cache-Control": "no-store"},
+        )

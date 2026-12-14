@@ -222,3 +222,43 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   relay refuses every event signed by a recognised key and every kind of the members' side, so
   an app still on the old name is refused and nothing of the members' leaks. Members post
   publicly there only once the transition is declared over for that belfry.
+## The Monitor
+
+(Owner, 2026-12-14: "Build the new belfry.domain/monitor as per the canvas. Web only.")
+
+- **SRV-79** [server] The Monitor explains every event at three levels. `belfry.<domain>/monitor` lists
+  what arrives on the belfry's relays, live. Each event is first one plain line (who did what),
+  then what it means (its kind in words, author, relay, what it replies to, who it mentions, the
+  app that made it), then the technical details (signature, copy buttons, tags in words, the raw
+  event). Tabs Events, Authors and Kinds; filters by author and by kind. Why: a member should be
+  able to see what their belfry does without knowing Nostr, and still reach the raw event.
+- **SRV-80** [server] One table of kinds. Each kind has one icon, one name, one line of plain words and a
+  link to where it is defined (a NIP, or Belfry's own documentation; an unknown kind says "Look
+  it up"). The table lives in one place (`monitor.KINDS`) and the stream, the Kinds tab and the
+  detail view all read it. A new kind in a contract gets its row there.
+- **SRV-81** [server] The Monitor shows a member nothing they could not read themselves. The server reads
+  the relay with the belfry's key, which is served more than a member is (everyone's kinds
+  8571–8573). So the server decides, before anything is sent to the browser, what of each event
+  may leave: private-conversation kinds (8571, 8572, 8573, and their short-lived typing signals)
+  leave only as "one more of this kind": never an id, author, recipient, tag, date or JSON, only
+  a count line. Other encrypted events a member can fetch (a gift wrap, app data encrypted to
+  its owner, a kind Belfry does not know) are listed without their content: the content is not
+  sent to the page at all, the raw event shows a fixed marker in its place and says so.
+  When in doubt about a kind, count only.
+- **SRV-82** [server] For signed-in members only. Guests and signed-out visitors get no page, no stream
+  and no names. Filters come from the address as a 64-character key and a kind number, checked
+  strictly; the page shows the name and the kind's label looked up from them, never the text of
+  the address (PRIV: never render URL text). Names, not ids (UI-30…35): a key or an event id is
+  never text on the page; the technical details offer Copy buttons that answer "Copied".
+- **SRV-83** [server] Everything in an event is untrusted. It reaches the page as text only, never as
+  markup; no link is ever built from an event (links come from the kinds table); the app's name
+  from a `client` tag is plain text of at most 40 characters; long contents and tags are cut on
+  the server. "Signature: Checked" appears only when the server verified both the id and the
+  signature of that event; otherwise the page says it does not match. The page loads no library
+  and talks to no host but its belfry (PRIV-23).
+- **SRV-84** [server] Bounded, and one card per relay there is. The page keeps at most 500 events (the
+  oldest go); when it opens, the server sends the newest 200 and the last hour (up to 500), and
+  Authors and Kinds are counted from those plus what arrives. The relay cards are drawn from a
+  list of sources (name, address, members or public): today one, the members-only relay; the
+  public relay of SRV-78 gets its card, its column and its "unknown keys" note when it exists as
+  a second source, not before.

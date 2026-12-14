@@ -1621,7 +1621,7 @@ def register(app: FastAPI) -> None:
         return flash.clear(page_, request)
 
     @app.get("/console/monitor", response_class=HTMLResponse)
-    async def monitor(request: Request):
+    async def monitor(request: Request, author: str = "", kind: str = "", tab: str = ""):
         me = await who(request)
         if me is None:
             body = (
@@ -1629,9 +1629,10 @@ def register(app: FastAPI) -> None:
                 '<a href="/login?to=/monitor">sign in</a>.</p>'
             )
         else:
-            body = community.monitor_body()
+            # the address may carry a filter: checked there, looked up, never printed (monitor.py)
+            body = community.monitor_body(svc(request), author, kind, tab)
         return HTMLResponse(
-            frame("Monitor", "/monitor", me, body),
+            frame("Monitor", "/monitor", me, body, panels=me is not None),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -1641,8 +1642,10 @@ def register(app: FastAPI) -> None:
             return JSONResponse({"detail": "members only"}, status_code=401)
         from fastapi.responses import StreamingResponse
 
+        from . import monitor as mon
+
         return StreamingResponse(
-            community.relay_stream(svc(request), community.monitor_filter(author, kind), request),
+            community.relay_stream(svc(request), mon.filters(author, kind), request),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -1653,6 +1656,17 @@ def register(app: FastAPI) -> None:
             return JSONResponse({"detail": "members only"}, status_code=401)
         keys = community.hex_keys(p)[:50]
         return JSONResponse(await run_in_threadpool(community.names_for, svc(request), keys))
+
+    @app.get("/console/monitor/people")
+    async def monitor_people(request: Request, p: str = ""):
+        if await who(request) is None:
+            return JSONResponse({"detail": "members only"}, status_code=401)
+        from . import monitor as mon
+
+        return JSONResponse(
+            await run_in_threadpool(mon.people, svc(request), community.hex_keys(p)[:50]),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/console/status.json")
     async def status_json(request: Request):
