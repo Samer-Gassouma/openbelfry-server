@@ -50,7 +50,7 @@ FIELDS = {
     "description": "about",
 }
 DEFAULT_DESCRIPTION = (
-    "A sovereign community that is self organised and keeps its data on their own server."
+    "A sovereign community with its own server and communication infrastructure"
 )
 
 _cache: dict[str, Any] = {"at": 0.0, "profile": {}, "created_at": 0}

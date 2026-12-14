@@ -445,11 +445,20 @@ def test_placeholder_until_the_website_is_published(web, belfry, authentik, odoo
     console._admins["at"] = 0.0
     r = web.get("/", headers={"Host": "belfry.test", "Accept": "text/html"})
     assert "has no admin yet" not in r.text and r.status_code == 200
-    # the default homepage: the logo in big, the name, the description, the chat
-    assert '<img class="logo" src="/theme/belfry/logo.svg"' in r.text
+    # the default homepage: the name, the description, the chat and the apps, the website part;
+    # Belfry's default mark is in the header only
+    assert '<img class="logo"' not in r.text
     assert "<h1>Example Commons</h1>" in r.text
-    assert "A sovereign community that is self organised" in r.text
-    assert 'href="https://chat.' in r.text and "Open the chat" in r.text
+    assert "A sovereign community with its own server and communication infrastructure" in r.text
+    assert "How to enter the community chat?" in r.text and 'href="https://chat.' in r.text
+    assert "iOS app</a>" in r.text and "Android app</a>" in r.text
+    assert "Login to update this" in r.text and '/login?to=/home"' in r.text
+    # the prompt is in the page, hidden until the console says a member is looking
+    assert '<div id="ph-in" hidden>' in r.text and "become the webmaster of Example Commons" in r.text
+    # who is looking: a yes or no, for the apex only
+    role = web.get("/home/role", headers={"Host": "belfry.belfry.test"})
+    assert role.status_code == 200 and role.json() == {"member": False}
+    assert role.headers["access-control-allow-credentials"] == "true"
 
 
 def test_admin_approves_a_members_website(web, belfry, odoo, authentik, relay):

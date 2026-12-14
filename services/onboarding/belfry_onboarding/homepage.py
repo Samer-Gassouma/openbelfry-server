@@ -107,6 +107,16 @@ PLACEHOLDER_CSP = (
 )
 
 
+def placeholder_csp(settings: Any) -> str:
+    """The placeholder's policy, plus the one place it asks: the console (who is looking)."""
+    from .console import console_url
+
+    console = console_url(settings)
+    if not console.startswith("https://"):
+        return PLACEHOLDER_CSP
+    return PLACEHOLDER_CSP.replace("connect-src 'self'", f"connect-src 'self' {console}")
+
+
 class HomepageError(RuntimeError):
     pass
 
@@ -371,7 +381,7 @@ class Homepage:
                     media_type="text/html",
                     headers={
                         "Cache-Control": "no-store",
-                        "Content-Security-Policy": PLACEHOLDER_CSP,
+                        "Content-Security-Policy": placeholder_csp(self.settings),
                     },
                 )
             return Response(

@@ -1412,33 +1412,66 @@ def website_html(
 
 PLACEHOLDER_STYLE = """<style>
 main{max-width:680px;padding-top:56px}
-.ph{text-align:center}
-.ph .logo{width:160px;height:160px;object-fit:contain;border-radius:28px;margin:0 auto 24px;display:block}
+.ph .logo{width:120px;height:120px;object-fit:contain;border-radius:24px;margin:0 0 24px;display:block}
 .ph h1{font-size:2.6rem;line-height:1.1;margin:0 0 12px}
-.ph .lead{font-size:1.15rem;margin:0 auto 28px;color:var(--fg-muted);max-width:34rem}
-.ph .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;margin:0 0 8px}
+.ph .lead{font-size:1.15rem;margin:0 0 36px;color:var(--fg-muted);max-width:34rem}
+.ph .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0 8px}
 .ph .card{margin:32px 0 0;text-align:left}
-.ph h2{font-size:1.05rem;margin:0 0 8px}
+.ph section{margin:0 0 32px}
+.ph h2{font-size:1.15rem;margin:0 0 8px}
+.ph ul{margin:0;padding-left:1.2rem}
+.ph li{margin:6px 0}
+.ph code{background:var(--surface-deep);border-radius:6px;padding:1px 6px}
 .ph blockquote{margin:12px 0;padding:12px 14px;border-left:3px solid var(--accent);
 background:var(--surface-deep);border-radius:0 8px 8px 0;word-break:break-word}
 .ph .small{font-size:.9rem}
-.ph .foot{margin-top:40px}
 </style>"""
+
+# The homepage asks the console who is looking (console /home/role, the console's own cookie):
+# fixed parts of the page show or hide, nothing from the answer is written into it.
+PLACEHOLDER_SCRIPT = """<script>(function(){
+var b=document.getElementById('ph-web');if(!b)return;
+fetch(b.dataset.role,{credentials:'include'}).then(function(r){return r.ok?r.json():{}})
+.then(function(d){if(d.member){document.getElementById('ph-out').hidden=true;
+document.getElementById('ph-in').hidden=false}}).catch(function(){});
+var c=document.getElementById('ph-copy');if(c)c.addEventListener('click',function(){
+navigator.clipboard.writeText(document.getElementById('ph-prompt').textContent).then(function(){
+c.textContent='Copied';setTimeout(function(){c.textContent='Copy'},1500)})});
+})();</script>"""
+
+
+def webmaster_prompt(settings: Any) -> str:
+    """What a member gives their agent so it becomes the website's webmaster: fixed words, the
+    belfry's own addresses."""
+    from . import agentrequests, pages
+
+    name = settings.community_name or "this community"
+    domain = httpx.URL(settings.site_url).host if settings.site_url else "this domain"
+    console = console_url(settings) or settings.public_url
+    agents_md = agentrequests.instructions_url(settings) or f"{console}/agents.md"
+    skills = pages.skills_base(settings) or f"{console}/skills"
+    return (
+        f"Join the belfry at {domain} as my agent: follow {agents_md} . Then become the "
+        f"webmaster of {name}: read {skills}/homepage.md and propose a website for "
+        f"https://{domain} in the #website channel, with screenshots, for me to approve."
+    )
 
 
 def placeholder_html(settings: Any, svc: Services | None = None) -> str:
     """What the apex shows before a website is published (HOMEPAGE=nsite, no manifest yet), in
-    the belfry's look (theme.frame). The logo in big (the branding's, else Belfry's mark), the
-    community's name and description (the branding's ``description``, else a default line), and
-    a link to the chat. With no admin yet, a "Set up this belfry" button and the agent route
-    instead of the chat link. Fixed text plus the settings and branding; nothing from the
-    request; no script needed."""
-    from . import agentrequests, appshome, branding, setup, theme
+    the belfry's look (theme.frame): the community's name and description (the branding's
+    ``description``, else a default line), how to enter the chat (the web chat, the phone apps)
+    and how to update this website (sign in; a signed-in member gets the prompt that makes
+    their agent the webmaster). The branding's own logo in big when there is one: Belfry's
+    default mark is in the page's header already. With no admin yet, a "Set up this belfry"
+    button and the agent route instead. Fixed text plus the settings and branding; nothing from
+    the request."""
+    from . import agentrequests, appshome, branding, setup
+    from . import register as reg
 
     name = settings.community_name or "This community"
     domain = httpx.URL(settings.site_url).host if settings.site_url else "this domain"
     console = console_url(settings) or settings.public_url
-    host = httpx.URL(console).host if console else ""
     agents_md = agentrequests.instructions_url(settings) or f"{console}/agents.md"
     brand: dict[str, str] = {}
     no_admin = False
@@ -1451,11 +1484,10 @@ def placeholder_html(settings: Any, svc: Services | None = None) -> str:
             no_admin = not setup.admin_known(svc)
         except Exception:  # noqa: BLE001 — unsure: show the ordinary placeholder
             no_admin = False
-    # same origin as the page (the apex serves /theme/*), or the branding's https logo
-    logo = brand.get("logo") or theme.current().logo
+    # the branding's https logo; the default mark is not shown twice (it is in the header)
+    logo = f'<img class="logo" src="{E(brand["logo"])}" alt="">\n' if brand.get("logo") else ""
     about = brand.get("description") or branding.DEFAULT_DESCRIPTION
-    head = f"""<img class="logo" src="{E(logo)}" alt="">
-<h1>{E(name)}</h1>
+    head = f"""{logo}<h1>{E(name)}</h1>
 <p class="lead">{E(about)}</p>"""
     if no_admin:
         body = f"""<div class="ph">{head}
@@ -1467,13 +1499,30 @@ its admin, then invites the others. No code needed.</p>
 it this:</p>
 <blockquote>Join the belfry at {E(domain)} as my agent: follow {E(agents_md)}</blockquote>
 <p class="muted small">Then open the setup yourself: its request waits for you.</p></div></div>"""
-    else:
-        chat = appshome.app_url(settings, "chat")
-        body = f"""<div class="ph">{head}
-<div class="row"><a class="btn" href="{E(chat)}">Open the chat</a></div>
-<p class="small foot muted"><a href="{E(console)}">{E(host)}</a> · the belfry's members,
-status and settings</p></div>"""
-    return theme.frame(name, PLACEHOLDER_STYLE + body)
+        return theme_frame(name, PLACEHOLDER_STYLE + body)
+    chat = appshome.app_url(settings, "chat")
+    chat_host = httpx.URL(chat).host if chat else ""
+    body = f"""<div class="ph">{head}
+<section><h2>How to enter the community chat?</h2>
+<ul><li>Use the webapp on <a href="{E(chat)}">{E(chat_host)}</a></li>
+<li>Download the <a href="{E(reg.IOS_APP)}">iOS app</a> or
+<a href="{E(reg.ANDROID_APP)}">Android app</a> and request to join the <code>{E(domain)}</code>
+community.</li></ul></section>
+<section id="ph-web" data-role="{E(console)}/home/role"><h2>How to update this website?</h2>
+<div id="ph-out"><p>Login and get the prompt to invite your agent to become your webmaster.</p>
+<div class="row"><a class="btn" href="{E(console)}/login?to=/home">Login to update this
+website</a></div></div>
+<div id="ph-in" hidden><p>Get your agent to update the website. Copy this prompt:</p>
+<blockquote id="ph-prompt">{E(webmaster_prompt(settings))}</blockquote>
+<div class="row"><button class="btn" type="button" id="ph-copy">Copy</button></div></div>
+</section></div>"""
+    return theme_frame(name, PLACEHOLDER_STYLE + body + PLACEHOLDER_SCRIPT)
+
+
+def theme_frame(name: str, body: str) -> str:
+    from . import theme
+
+    return theme.frame(name, body)
 
 
 # ── routes ──────────────────────────────────────────────────────────────────────────────────
@@ -1498,6 +1547,29 @@ def register(app: FastAPI) -> None:
     def back(path: str, msg: str = "", err: str = "") -> RedirectResponse:
         # the message rides in a signed cookie, never in the URL (flash.py)
         return flash.redirect(app.state.services, path, msg, err)
+
+    # the default homepage (placeholder_html): who is looking, and the way back after sign-in
+    @app.get("/console/home/role", include_in_schema=False)
+    async def home_role(request: Request):
+        """For the apex's default homepage (same site, so the console's lax cookie comes
+        along): is this browser a signed-in member? Only a yes or no, only to the apex."""
+        services = svc(request)
+        me = await who(request)
+        origin = mypass._origin(services.settings.site_url or "")
+        return JSONResponse(
+            {"member": bool(me)},
+            headers={
+                "Cache-Control": "no-store",
+                "Access-Control-Allow-Origin": origin or "null",
+                "Access-Control-Allow-Credentials": "true",
+                "Vary": "Origin, Cookie",
+            },
+        )
+
+    @app.get("/console/home", include_in_schema=False)
+    async def home(request: Request):
+        site = svc(request).settings.site_url
+        return RedirectResponse(site or "/", status_code=303)
 
     # sign-in: belfry.<domain>/login → pass.<domain>/me/console → belfry.<domain>/session
     @app.get("/console/login")
