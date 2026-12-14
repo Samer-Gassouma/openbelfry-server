@@ -89,9 +89,9 @@ enabled = true
 
 [[rate_limiter.event]]
 name = "all"
-description = "allow only sixty events per minute"
+description = "allow six hundred events per minute (docs/encrypted.md §13)"
 period = "1m"
-limit = 60
+limit = 600
 
 [count]
 enabled = false
