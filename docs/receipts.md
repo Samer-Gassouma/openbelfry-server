@@ -118,7 +118,13 @@ content: ""
   still counts it (owner, 2026-11-22). The relay learns that the event is a receipt; it could
   tell already from its size and timing.
 - Never shown as a message, never counted as unread, never pushed (the belfry skips silent wraps).
-- Notes to myself: no receipts; a note shows the clock, one tick, or !.
+- Notes to myself (owner, 2026-12-14; before: no receipts): my other devices answer a note with
+  the same 8576 (its one p tag = me, silent, `receipt` tag), and here a receipt counts **per
+  device**: the device is the signer of the receipt's seal. A receipt from the device that sent
+  the note never counts. Two grey ticks = at least one other device has received it; blue = at
+  least one other device has shown it (Notes open on screen). An account with one device stays
+  on one tick. The Read receipts setting does not apply to Notes: these are my own devices.
+  Format 1 has no device in the seal: no receipts there, as before.
 - A conversation that is held (a device waiting, a list unknown) sends no receipt.
 - Guests on format 3 send theirs the old way, as their messages go.
 - **Gate (2026-11-30).** Read from the code: released iPhone and Android builds ignore an opened

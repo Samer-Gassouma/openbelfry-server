@@ -227,3 +227,12 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   member sees beyond the groups and events they were accepted into (the town's channels,
   the members' directory), and what remains of the "guest" (ONB guest rules, 30-day passes,
   guests kept out of encryption and direct messages).
+- **ONB-90** [apps] The example address in every field and text is `username@yourcommunity.tld`:
+  never belfry.sh or any real belfry's name. (Owner, 2026-12-14.)
+- **ONB-91** [apps] The start screen says "Open Belfry" and under it "Connect with your
+  community". The screen to add an account: title "Add an account", text "Scan the QR code to
+  add your account or enter your address in your community or invitation link. A 6-digit code
+  will be sent to the email associated with your account." The scan row reads "Scan a QR code"
+  with the line "Scan a QR code to join a community or connect an existing account" (it was
+  "Scan an invitation"). (Owner's words, 2026-12-14.)
+

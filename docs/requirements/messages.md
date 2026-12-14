@@ -246,3 +246,14 @@ Encryption rules are in encryption.md.
   your devices), each stop marked with whether it can read the message; the belfry stop carries
   the belfry's name ("<community> Belfry"; a name already ending in "Belfry" alone). No
   animation. (Owner, 2026-12-14.)
+- **MSG-105** [apps] A private message, a note to myself included, shows on my other devices that
+  are open almost at once: every open app keeps a live connection for its private conversations
+  (own copies included) and does not wait for a refresh, a return to the foreground or a push.
+  A phone in the background catches up the moment it is opened. (Owner, 2026-12-14.)
+- **MSG-106** [apps] Notes to myself show the ticks too: delivered when at least one other
+  device of mine has received the note, read when at least one other device has shown it
+  (`docs/receipts.md` §3). (Owner, 2026-12-14.)
+- **MSG-107** [apps] Every conversation, on every platform, separates days with the same
+  horizontal line and date. The header of Notes to myself is the title and one line,
+  "Encrypted for your N devices", with nothing empty between them. (Owner, 2026-12-14.)
+
