@@ -275,3 +275,6 @@ home.
   In a private conversation between people (kind 14 / 15, its threads, Notes) a mention is the
   `nostr:npub…` in the text only, never a `p` tag: there every `p` is a participant. A private
   group is a group: `p` tags as in a channel.
+  Link previews: such a note carries the sender-built preview tags exactly as a kind 9 does, and
+  readers show them the same way, under the same limits (never in an encrypted conversation or a
+  private group; `["preview","none"]` when dismissed).
