@@ -296,3 +296,12 @@ screen and every review starts from these rules; UI-71 is their first statement.
   copy. The same holds for every repeated part (rows, headers, sheets): one component, reused,
   so there is less to maintain and the behaviour is the same everywhere; a new component needs
   a reason. (Owner, 2026-12-14; strengthens UI-79.)
+- **UI-85** [all] The screen about you is "Your account" (it was "You"). In order: a "Profile"
+  label above the first block; Devices; Apps (the other Nostr apps connected to this account,
+  PRIV-45); then "Switch account"; then Sign out. No Community section. (Owner, 2026-12-14;
+  boards to come, nothing built.)
+- **UI-86** [all] Apps is its own screen: the connected apps, and a way to connect one, which
+  on a phone opens the camera to scan the app's `nostrconnect://` code. When this device holds
+  more than one account, scanning such a code (from Apps or from any scanner in the app) first
+  shows the list of accounts and asks which one the app is for; with one account that step is
+  skipped. (Owner, 2026-12-14; boards to come, nothing built.)
