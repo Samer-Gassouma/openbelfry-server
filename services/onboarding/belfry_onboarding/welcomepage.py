@@ -266,16 +266,17 @@ def register(app: FastAPI) -> None:
             length = 0
         if length > LOGO_BYTES + 64 * 1024:
             return back(err=TOO_BIG)
+        # who is asking comes first: nobody else's upload is read at all
+        who = await viewer(request)
+        if who is None or not who["admin"]:
+            return back(err=NOT_ADMIN)
         try:
             form = await request.form(max_files=1, max_fields=8)
         except Exception:  # noqa: BLE001 — not a form we made
             return back(err=BAD_FORM)
-        who = await viewer(request)
         csrf = form.get("csrf")
         if (
-            who is None
-            or not who["admin"]
-            or not isinstance(csrf, str)
+            not isinstance(csrf, str)
             or not secrets.compare_digest(csrf, who["csrf"])
         ):
             return back(err=NOT_ADMIN)
