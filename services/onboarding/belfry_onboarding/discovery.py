@@ -111,11 +111,28 @@ def _bunker_links(settings: Any) -> bool:
         return False
 
 
+def _has_shop(settings: Any) -> bool:
+    """The shop is Odoo's: a belfry that keeps its own register runs none."""
+    mode = str(getattr(settings, "register_mode", "") or "").strip().lower()
+    own = mode == "belfry" or (mode != "odoo" and not getattr(settings, "odoo_api_key", ""))
+    return not own
+
+
+def _has_wallet(settings: Any) -> bool:
+    """The token mint and the pass for a digital wallet belong to the wallet app: the first
+    deployment's suite (OSV_APPS=1), or the wallet added from the apps page."""
+    extras = str(getattr(settings, "extra_apps", "") or "").replace(",", " ").split()
+    return bool(getattr(settings, "osv_apps", False)) or "wallet" in extras
+
+
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
     public = _url(settings.public_url)
     site = _url(settings.site_url) or public
-    shop = _url(settings.odoo_public_url)
+    # what only the first deployment's set-up has is announced only where it runs: the shop
+    # (Odoo), the token mint and the wallet pass (the wallet app), the old signer's address
+    shop = _url(settings.odoo_public_url) if _has_shop(settings) else ""
+    wallet = _has_wallet(settings)
     domain = pages.site_domain(settings) or settings.nip05_domain
     relays = {
         "community": _url(settings.community_relay_public_url),
@@ -136,7 +153,7 @@ def document(settings: Any) -> dict[str, Any]:
         "follows": base + "/me/follows",
         "apply": site + "/apply",
         "invite_offer": shop + "/belfry/api/invites/{token}" if shop else "",
-        "wallet_pass_tokens": public + "/wallet/pass-tokens",
+        "wallet_pass_tokens": public + "/wallet/pass-tokens" if wallet else "",
     }
     doc = {
         "belfry": VERSION,
@@ -174,7 +191,7 @@ def document(settings: Any) -> dict[str, Any]:
         # signer; `bunker`: it also makes bunker links (POST /api/v1/remote-apps/bunker)
         "remote_apps": {"bunker": _bunker_links(settings)},
         "mint": {"url": _url(settings.mint_public_url), "unit": settings.mint_unit}
-        if settings.mint_url
+        if settings.mint_url and wallet
         else None,
         "sign_in": {
             # where a person signs in with a browser: Authentik's page, or on a belfry without
@@ -186,7 +203,7 @@ def document(settings: Any) -> dict[str, Any]:
                 if stewards.own_mode(settings)
                 else _url(settings.authentik_public_url)
             ),
-            "keycast": _url(settings.apps_public_url),
+            **({} if stewards.own_mode(settings) else {"keycast": _url(settings.apps_public_url)}),
             # Sign in with <domain> for web apps: OAuth code + PKCE, approved apps only (connect.py)
             "connect": {
                 "authorize": _url(getattr(settings, "console_url", "")) + "/connect/authorize",
@@ -212,7 +229,7 @@ def document(settings: Any) -> dict[str, Any]:
             else None,
         },
         "credential": {"vct": settings.vct, "issuer": settings.credential_issuer}
-        if settings.issuer_url
+        if settings.issuer_url and wallet
         else None,
         "apps": [
             {"name": name, "url": url, "description": text}

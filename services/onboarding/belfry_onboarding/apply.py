@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import mypass
+from . import mypass, pages
 from .claim import page
 from .clients.odoo import OdooError
 from .core import Services
@@ -42,8 +42,10 @@ def form_page(
     volunteers: bool = True,
     agreements: list[dict[str, Any]] | None = None,
     ticked: list[str] | None = None,
+    privacy_page: bool = True,
 ) -> str:
     name = E(community or "this community")
+    privacy = '\nSee <a href="/privacy">privacy</a>.' if privacy_page else ""
     v = values or {}
     err = f'<p class="bad">{E(error)}</p>' if error else ""
     volunteer = " checked" if v.get("kind") == "volunteer" else ""
@@ -83,8 +85,7 @@ say yes.</p>
 {charter}
 <label class="hp" aria-hidden="true">Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
 <p class="muted small">The admins (and, when the community accepts people by vouching, its
-members) see your name and what you write here; your e-mail address only the admins.
-See <a href="/privacy">privacy</a>.</p>
+members) see your name and what you write here; your e-mail address only the admins.{privacy}</p>
 <button class="btn" type="submit">Send application</button>
 </form>
 </div>
@@ -125,7 +126,6 @@ def submit(svc: Services, vals: dict[str, Any]) -> int:
         # Odoo's UserError text is meant for the applicant (missing name, bad address)
         raise ApplyError(mypass._odoo_message(exc)) from exc
     log.info("application %s (%s)", app_id, vals.get("kind"))
-    from . import joinrequests
 
     # the members see it as a message in the group ``joining`` too (best effort: nobody proved
     # this address, so the groups key posts it; docs/join-requests.md §2)
@@ -152,6 +152,7 @@ def _ctx(svc: Services, agreements: list[dict[str, Any]] | None = None) -> dict[
     return {
         "community": svc.settings.community_name or "",
         "volunteers": not invite.own(svc),
+        "privacy_page": pages.available("privacy", svc.settings),
         "agreements": agreements or [],
     }
 

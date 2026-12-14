@@ -173,9 +173,36 @@ def _values(settings: Any) -> dict[str, str]:
     }
 
 
+def own_text(name: str, settings: Any) -> Path | None:
+    """The community's own text for this page: ``pages/<name>.md`` in its theme folder
+    (infra/data/theme on the server), written in the same Markdown as ``content/``."""
+    from . import theme
+
+    folder = theme.custom_dir(settings)
+    path = folder / "pages" / f"{name}.md" if folder else None
+    return path if path is not None and path.is_file() else None
+
+
+def available(name: str, settings: Any) -> bool:
+    """Whether this belfry has the page. The texts in ``content/`` were written for the first
+    deployment (paid passes, a separate sign-in service, tokens): they stand only on a belfry
+    that still runs that set-up. Any other belfry has a page once the community has written its
+    own (``own_text``); until then there is none, and nothing links to it."""
+    from . import stewards
+
+    if name not in PAGES:
+        return False
+    return own_text(name, settings) is not None or not stewards.own_mode(settings)
+
+
 @cache
-def _source(name: str) -> str:
+def _bundled(name: str) -> str:
     return (CONTENT_DIR / f"{name}.md").read_text(encoding="utf-8")
+
+
+def _source(name: str, settings: Any = None) -> str:
+    own = own_text(name, settings) if settings is not None else None
+    return own.read_text(encoding="utf-8") if own is not None else _bundled(name)
 
 
 PAGE_STYLE = """<style>
@@ -199,7 +226,7 @@ PAGE_STYLE = """<style>
 
 
 def page_html(name: str, settings: Any) -> str:
-    title, body = render(_source(name), _values(settings))
+    title, body = render(_source(name, settings), _values(settings))
     return claim.page(title or PAGES[name], f'<div class="card prose">{body}</div>{PAGE_STYLE}')
 
 
@@ -237,8 +264,13 @@ def skill_text(settings: Any, skill: str = SKILL) -> str:
 def register(app: FastAPI) -> None:
     for name in PAGES:
 
-        def handler(request: Request, _name: str = name) -> HTMLResponse:
-            return HTMLResponse(page_html(_name, request.app.state.services.settings))
+        def handler(request: Request, _name: str = name) -> Response:
+            settings = request.app.state.services.settings
+            if not available(_name, settings):
+                return Response(
+                    "This page does not exist.", status_code=404, media_type="text/plain"
+                )
+            return HTMLResponse(page_html(_name, settings))
 
         app.add_api_route(
             f"/{name}", handler, methods=["GET"], response_class=HTMLResponse, name=f"page_{name}"

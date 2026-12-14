@@ -45,6 +45,12 @@ def page(title: str, body: str, wide: bool = False) -> str:
     return theme.frame(title, body, TEST_NOTICE, wide=wide)
 
 
+def pages_available(name: str, settings: Any) -> bool:
+    from . import pages
+
+    return pages.available(name, settings)
+
+
 def home_page(settings: Any) -> str:
     """The start page (SITE_URL, https://<domain>; also PUBLIC_URL when no SITE_URL is set): what
     Open Source Village and Belfry are, how people join (an invite from someone already in), and
@@ -60,8 +66,11 @@ def home_page(settings: Any) -> str:
             "Show your pass",
             "Your pass as a QR code for the door. Invite friends from there.",
         ),
-        ("/help", "Help", "Signing in, your pass at the door, the apps, tokens, stewards."),
     ]
+    if pages_available("help", settings):
+        apps.append(
+            ("/help", "Help", "Signing in, your pass at the door, the apps, tokens, stewards.")
+        )
     items = "".join(
         f'<li><a href="{html.escape(url)}"><strong>{html.escape(name)}</strong>'
         f'<span class="muted">{html.escape(text)}</span></a></li>'
