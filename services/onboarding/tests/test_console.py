@@ -455,6 +455,7 @@ def test_placeholder_until_the_website_is_published(web, belfry, authentik, odoo
     assert "Login to update this" in r.text and '/login?to=/home"' in r.text
     # the prompt is in the page, hidden until the console says a member is looking
     assert '<div id="ph-in" hidden>' in r.text and "become the webmaster of Example Commons" in r.text
+    assert "/skills/homepage.md" in r.text
     # who is looking: a yes or no, for the apex only
     role = web.get("/home/role", headers={"Host": "belfry.belfry.test"})
     assert role.status_code == 200 and role.json() == {"member": False}

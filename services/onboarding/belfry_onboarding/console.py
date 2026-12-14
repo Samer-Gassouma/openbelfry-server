@@ -1449,7 +1449,7 @@ def webmaster_prompt(settings: Any) -> str:
     domain = httpx.URL(settings.site_url).host if settings.site_url else "this domain"
     console = console_url(settings) or settings.public_url
     agents_md = agentrequests.instructions_url(settings) or f"{console}/agents.md"
-    skills = pages.skills_base(settings) or f"{console}/skills"
+    skills = (pages.skills_base(settings) or console) + "/skills"
     return (
         f"Join the belfry at {domain} as my agent: follow {agents_md} . Then become the "
         f"webmaster of {name}: read {skills}/homepage.md and propose a website for "
