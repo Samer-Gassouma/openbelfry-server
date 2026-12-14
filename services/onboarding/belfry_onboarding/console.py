@@ -1517,6 +1517,9 @@ it this:</p>
         return theme_frame(name, PLACEHOLDER_STYLE + body + foot)
     chat = appshome.app_url(settings, "chat")
     chat_host = httpx.URL(chat).host if chat else ""
+    # what the QR code says: the phone apps open this community's welcome from it, a camera
+    # the web chat (the proxy sends /start to the chat)
+    start = chat.rstrip("/") + "/start" if chat else ""
     body = f"""<div class="ph">{head}
 <section><h2>How to enter the community chat?</h2>
 <ul><li>Use the webapp on <a href="{E(chat)}">{E(chat_host)}</a></li>
@@ -1524,7 +1527,7 @@ it this:</p>
 <a href="{E(reg.ANDROID_APP)}">Android app</a> and request to join the <code>{E(domain)}</code>
 community. <button class="linkish" type="button" id="ph-qr-btn" aria-expanded="false"
 aria-controls="ph-qr">Show QR code</button>
-<div id="ph-qr" hidden><div class="qr">{join_qr(chat)}</div>
+<div id="ph-qr" hidden><div class="qr">{join_qr(start)}</div>
 <p class="muted small">Scan it with your phone to join {E(name)}.</p></div></li></ul></section>
 <section id="ph-web" data-role="{E(console)}/home/role"><h2>How to update this website?</h2>
 <div id="ph-out"><p>Login and get the prompt to invite your agent to become your webmaster.</p>
@@ -1538,8 +1541,7 @@ website</a></div></div>
 
 
 def join_qr(url: str) -> str:
-    """The community's address as a QR code (inline SVG, black on white): the web chat's
-    address, which a phone's camera opens and the apps read as this community."""
+    """The community's start address as a QR code (inline SVG, black on white)."""
     import segno
 
     if not url:
