@@ -203,3 +203,14 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
 - **SRV-77** [server] An admin may set one address that gets a copy (Cc) of every sales mail to
   a buyer (receipts, invoices, corrected invoices, reminders, passes to give away, answers to
   requests); never of an admin's example or of mails that are not a sale's. (docs/sales.md §5)
+
+- **SRV-78** [server] (Owner, 2026-12-14: "relay.domain should be the default public one, that's
+  the convention across nostr … I'd rather create a new relay for members only".) A belfry has
+  two relays with separate storage. `relay.<domain>` is to be the open relay: anyone reads and
+  writes without signing in, it refuses every kind of the members' side, and it keeps events
+  from unrecognised keys for 30 days at most. A recognised key is one an existing key has
+  vouched for or invited. The members-only relay is `relay.members.<domain>`. The move is in
+  stages, per belfry: (1) the members-only relay answers under both names (built first);
+  (2) apps, the server and agents take its address from `belfry.json`, never from
+  "relay." + domain; (3) only then `relay.<domain>` is handed to the open relay. Stage 3 needs
+  the owner's word per belfry.

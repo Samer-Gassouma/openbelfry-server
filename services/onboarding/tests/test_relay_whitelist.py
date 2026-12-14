@@ -350,7 +350,7 @@ def test_the_relay_hosts_of_a_belfry_in_production(monkeypatch, tmp_path):
         COMMUNITY_RELAY_URL="wss://relay.belfry.test",
         NIP05_DOMAIN="belfry.test",
     )
-    assert relay_hosts(s) == ["relay", "relay.belfry.test"]
+    assert relay_hosts(s) == ["relay", "relay.belfry.test", "relay.members.belfry.test"]
 
 
 def test_a_belfry_that_moved_keeps_its_old_relay_name_but_no_redirect_domain(monkeypatch, tmp_path):
@@ -365,7 +365,13 @@ def test_a_belfry_that_moved_keeps_its_old_relay_name_but_no_redirect_domain(mon
         ALSO_DOMAINS="Old.test, older.test.",
         REDIRECT_DOMAINS="short.test",
     )
-    assert relay_hosts(s) == ["relay", "relay.new.test", "relay.old.test", "relay.older.test"]
+    assert relay_hosts(s) == [
+        "relay",
+        "relay.members.new.test",
+        "relay.new.test",
+        "relay.old.test",
+        "relay.older.test",
+    ]
     # a name that is not accepted as an also-domain (under the primary) adds nothing
     s = _env_settings(
         monkeypatch,
@@ -375,7 +381,7 @@ def test_a_belfry_that_moved_keeps_its_old_relay_name_but_no_redirect_domain(mon
         NIP05_DOMAIN="new.test",
         ALSO_DOMAINS="sub.new.test not_a_name",
     )
-    assert relay_hosts(s) == ["relay", "relay.new.test"]
+    assert relay_hosts(s) == ["relay", "relay.members.new.test", "relay.new.test"]
 
 
 def test_the_relay_hosts_on_a_development_machine_and_without_a_relay(monkeypatch, tmp_path):
@@ -429,8 +435,9 @@ def test_the_app_renders_the_relay_hosts(monkeypatch, tmp_path):
         ALSO_DOMAINS="old.test",
     )
     wl = build_services(s).whitelist
-    assert wl is not None and wl.hosts == ["relay", "relay.new.test", "relay.old.test"]
+    assert wl is not None
+    assert wl.hosts == ["relay", "relay.members.new.test", "relay.new.test", "relay.old.test"]
     wl.sync([A])
     assert hosts_of((tmp_path / "rnostr.toml").read_text()) == [
-        ["relay", "relay.new.test", "relay.old.test"]
+        ["relay", "relay.members.new.test", "relay.new.test", "relay.old.test"]
     ]

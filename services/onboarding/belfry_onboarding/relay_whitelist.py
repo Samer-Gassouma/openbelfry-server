@@ -91,6 +91,9 @@ def normalize_hosts(values: Any) -> list[str]:
     return sorted(out)
 
 
+MEMBERS_RELAY = "relay.members"  # relay.members.<domain>: the members-only relay (SRV-78)
+
+
 def relay_hosts(settings: Any) -> list[str]:
     """Every host a client or a service names when it signs in (NIP-42) to the community relay:
 
@@ -102,6 +105,7 @@ def relay_hosts(settings: Any) -> list[str]:
     - ``relay.<name>`` for every domain that also answers (ALSO_DOMAINS, docs/domains.md): a
       belfry that moved keeps serving its relay under the old name, and devices signed in
       there keep naming it. Domains that only redirect serve no relay and are left out.
+    - ``relay.members.<domain>``: the name the members-only relay is moving to (SRV-78).
 
     Each of them is one of the belfry's own relay hosts for the two signers (remoteapps.own_hosts,
     SIGNER_OWN_RELAY_HOSTS), which never sign an AUTH for them for an outside app: a host listed
@@ -118,6 +122,12 @@ def relay_hosts(settings: Any) -> list[str]:
         else domainrules.parse(g("also_domains"))
     )
     values += [f"relay.{d}" for d in also]
+    # the members-only relay's own name (SRV-78): it answers there next to relay.<domain>, which
+    # is to become the open relay; a sign-in made for either name counts while both answer
+    # (only where the relay is reached under the domain: not on a development machine, and
+    # never as the only entry, which would turn the check on where there was none)
+    if primary and any(h.endswith("." + primary) for h in normalize_hosts(values)):
+        values.append(f"{MEMBERS_RELAY}.{primary}")
     hosts = normalize_hosts(values)
     for host in hosts:
         try:

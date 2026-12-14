@@ -388,8 +388,9 @@ apps.{$BELFRY_DOMAIN} {
 	}
 }
 
-# Community relay (NIP-42 whitelist); wss://relay.<domain>
-relay.{$BELFRY_DOMAIN} {
+# Community relay (NIP-42 whitelist); wss://relay.<domain>, and under the name it is moving to,
+# wss://relay.members.<domain> (SRV-78: relay.<domain> is to become the open relay)
+relay.{$BELFRY_DOMAIN}, relay.members.{$BELFRY_DOMAIN} {
 	import security
 	reverse_proxy relay:8080
 }

@@ -308,7 +308,7 @@ def own_hosts(settings: Any) -> Own:
     )
     for d in [domain, *also] if domain else []:
         api |= {d} | {f"{n}.{d}" for n in ("belfry", "pass", "apps", "chat")}
-        relays |= {f"{n}.{d}" for n in ("relay", "groups-relay", "bunker")}
+        relays |= {f"{n}.{d}" for n in ("relay", "relay.members", "groups-relay", "bunker")}
         blossom |= {f"blossom.{d}"}
     return Own(
         domain, frozenset(api), frozenset(relays), frozenset(blossom), (*also, *redirects)
