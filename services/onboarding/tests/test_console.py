@@ -9,7 +9,7 @@ import pytest
 from coincurve import PrivateKey
 from fastapi.testclient import TestClient
 
-from belfry_onboarding import console, homepage, mypass, setup
+from belfry_onboarding import console, homepage, mypass, setup, theme
 from belfry_onboarding.app import create_app
 from belfry_onboarding.nip46check import sign_event
 
@@ -220,6 +220,8 @@ def test_checks_list_the_configured_services(belfry):
 
 # ── sign-in handoff ─────────────────────────────────────────────────────────────────────────
 def test_sign_in_goes_through_the_pass_page_and_back(web, belfry, odoo):
+    """A belfry on Authentik: the pass page holds Authentik's client, so it signs people in."""
+    belfry.settings.pass_signin = "authentik"
     partner = member(odoo)
     r = web.get("/login?to=/members", headers=CONSOLE, follow_redirects=False)
     assert r.headers["location"] == "https://pass.belfry.test/me/console?to=%2Fmembers"
@@ -246,6 +248,211 @@ def test_sign_in_goes_through_the_pass_page_and_back(web, belfry, odoo):
     # a forged ticket does nothing
     r = web.get("/session?t=nope", headers=CONSOLE, follow_redirects=False)
     assert r.headers["location"] == "/login"
+    # its pages stay where they were: the changelog on pass.<domain>, the sign-in page too
+    r = web.get("/changelog", headers=CONSOLE, follow_redirects=False)
+    assert r.headers["location"] == "https://pass.belfry.test/changelog"
+    assert web.get("/changelog", headers={"Host": "pass.belfry.test"}).status_code == 200
+    doc = web.get("/.well-known/belfry.json", headers={"Host": "belfry.test"}).json()
+    assert "belfry.belfry.test" not in doc["sign_in"]["login"]
+    assert theme.load(belfry.settings).links[0] == (
+        "https://pass.belfry.test/changelog",
+        "Changelog",
+    )
+
+
+# ── a belfry with its own sign-in page: everything on belfry.<domain> ───────────────────────
+PASS = {"Host": "pass.belfry.test"}
+HERE = "https://belfry.belfry.test"
+
+
+@pytest.fixture
+def own_web(web, belfry, monkeypatch):
+    """The same belfry signing in with its own page (PASS_SIGNIN=belfry), code "123456"."""
+    from belfry_onboarding import connect
+
+    belfry.settings.pass_signin = "belfry"
+    belfry.settings.nip05_domain = "belfry.test"
+
+    def send(svc, f, email):
+        row = svc.odoo.search_read("res.partner", [("email", "=", email)], ["id"])
+        if not row:
+            raise connect.ConnectError(404, "No member has this address.")
+        f["pending"] = {"email": email, "partner": row[0]["id"], "pubkey": "b" * 64}
+        return {"to": email}
+
+    monkeypatch.setattr(connect, "send_code", send)
+    monkeypatch.setattr(
+        connect, "verify_code", lambda svc, f, code: f["pending"] if code == "123456" else None
+    )
+    web.follow_redirects = False
+    return web
+
+
+def _flow(page: str) -> dict:
+    import re
+
+    return {
+        "flow": re.search(r'data-flow="([^"]+)"', page).group(1),
+        "csrf": re.search(r'data-csrf="([^"]+)"', page).group(1),
+    }
+
+
+def test_signing_in_to_the_console_never_leaves_its_host(own_web, belfry, odoo):
+    web = own_web
+    member(odoo)
+    r = web.get("/login?to=/members", headers=CONSOLE)
+    assert r.status_code == 303 and r.headers["location"] == "/me/login"
+    assert "belfry_pass_next" in r.headers["set-cookie"]
+    page = web.get("/me/login", headers=CONSOLE)
+    assert page.status_code == 200 and 'data-base="/me/login"' in page.text
+    assert "pass.belfry.test" not in page.text.replace("https://pass.belfry.test/me", "")
+    body = _flow(page.text)
+    # the steps are this host's own: no other origin's, pass.<domain>'s included
+    r = web.post(
+        "/me/login/send",
+        json={**body, "email": "alice@example.org"},
+        headers={**CONSOLE, "Origin": "https://pass.belfry.test"},
+    )
+    assert r.status_code == 403
+    r = web.post(
+        "/me/login/send",
+        json={**body, "email": "alice@example.org"},
+        headers={**CONSOLE, "Origin": HERE},
+    )
+    assert r.status_code == 200 and r.json() == {"to": "alice@example.org"}
+    r = web.post(
+        "/me/login/verify", json={**body, "code": "123456"}, headers={**CONSOLE, "Origin": HERE}
+    )
+    assert r.json() == {"next": "in", "to": "/members"}
+    cookies = r.headers.get_list("set-cookie")
+    made = [c for c in cookies if c.startswith(console.COOKIE + "=")]
+    assert len(made) == 1 and "HttpOnly" in made[0] and "Secure" in made[0]
+    assert "Domain" not in made[0] and "SameSite=lax" in made[0]
+    # the session of this host only: nothing of the pass page is made
+    assert not any(c.startswith(mypass.SESSION_COOKIE + "=ey") for c in cookies)
+    page = web.get("/members", headers=CONSOLE)
+    assert page.status_code == 200 and "Alice" in page.text
+    # signed in already: /login goes straight on
+    r = web.get("/login?to=/status", headers=CONSOLE)
+    assert r.status_code == 303 and r.headers["location"] == "/status"
+    # the session is a console session: it is none on the pass page
+    r = web.get("/me", headers=PASS)
+    assert r.headers["location"] == "/me/login"
+
+
+def test_after_a_sign_in_only_a_page_of_the_console(own_web, odoo):
+    web = own_web
+    member(odoo)
+    for to, lands in (
+        ("//evil.example/x", "/"),
+        ("https://evil.example/", "/"),
+        ("/\\evil.example", "/"),
+        ("/website", "/website"),
+    ):
+        web.cookies.clear()
+        web.get("/login", params={"to": to}, headers=CONSOLE)
+        body = _flow(web.get("/me/login", headers=CONSOLE).text)
+        web.post("/me/login/send", json={**body, "email": "alice@example.org"}, headers=CONSOLE)
+        r = web.post("/me/login/verify", json={**body, "code": "123456"}, headers=CONSOLE)
+        assert r.json() == {"next": "in", "to": lands}, to
+    # no /login before it (the page opened by itself), or a target of another host's sign-in
+    for kept in ("", "/steward/login", "/drop/" + "T" * 22, "/me"):
+        web.cookies.clear()
+        body = _flow(web.get("/me/login", headers=CONSOLE).text)
+        if kept:
+            web.cookies.set("belfry_pass_next", kept)
+        web.post("/me/login/send", json={**body, "email": "alice@example.org"}, headers=CONSOLE)
+        r = web.post("/me/login/verify", json={**body, "code": "123456"}, headers=CONSOLE)
+        assert r.json() == {"next": "in", "to": "/"}, kept
+
+
+def test_the_pass_host_sends_a_sign_in_to_the_console(own_web, belfry, odoo):
+    web = own_web
+    partner = member(odoo)
+    # the page: opened by itself, or by the older start of a console sign-in
+    r = web.get("/me/login", headers=PASS)
+    assert r.status_code == 302 and r.headers["location"] == f"{HERE}/login?to=%2F"
+    web.cookies.set("belfry_pass_next", "/me/console?to=%2Fmembers")
+    r = web.get("/me/login", headers=PASS)
+    assert r.status_code == 302 and r.headers["location"] == f"{HERE}/login?to=%2Fmembers"
+    # the older start itself, from a link or a tab that was open
+    web.cookies.clear()
+    r = web.get("/me/console?to=/members", headers=PASS)
+    assert r.status_code == 302 and r.headers["location"] == f"{HERE}/login?to=%2Fmembers"
+    assert "set-cookie" not in r.headers
+    r = web.get("/me/console?to=//evil.example", headers=PASS)
+    assert r.headers["location"] == f"{HERE}/login?to=%2F"
+    # no loop: the console's /login ends on its own page, which is served
+    r = web.get("/login?to=/members", headers=CONSOLE)
+    assert r.headers["location"] == "/me/login"
+    assert web.get("/me/login", headers=CONSOLE).status_code == 200
+    r = web.get("/me/console?to=/members", headers=CONSOLE)
+    assert r.status_code == 302 and r.headers["location"] == f"{HERE}/login?to=%2Fmembers"
+    # a sign-in that was in progress on pass.<domain> when the belfry updated: its steps still
+    # answer there (the flow is gone: "start again"), and starting again lands on the console
+    web.cookies.clear()
+    r = web.post(
+        "/me/login/verify",
+        json={"flow": "gone", "csrf": "x", "code": "123456"},
+        headers={**PASS, "Origin": "https://pass.belfry.test"},
+    )
+    assert r.status_code == 410
+    # somebody signed in on pass.<domain> is still handed over: nobody signs in twice
+    web.cookies.set(
+        mypass.SESSION_COOKIE, mypass._sign(belfry, {"kind": "session", "partner": partner}, 600)
+    )
+    r = web.get("/me/console?to=/members", headers=PASS)
+    assert r.status_code == 303
+    assert r.headers["location"].startswith(f"{HERE}/session?t=")
+    web.cookies.clear()
+    r = web.get(r.headers["location"].removeprefix(HERE), headers=CONSOLE)
+    assert r.headers["location"] == "/members" and console.COOKIE in r.headers["set-cookie"]
+    # what still signs in with the pass page's session keeps its page there
+    for kept in ("/steward/login", "/drop/" + "T" * 22):
+        web.cookies.clear()
+        web.cookies.set("belfry_pass_next", kept)
+        page = web.get("/me/login", headers=PASS)
+        assert page.status_code == 200 and 'data-base="/me/login"' in page.text, kept
+    # a session of the console made before this (no change to it) is still one
+    web.cookies.clear()
+    web.cookies.set(
+        console.COOKIE,
+        mypass._sign(belfry, {"kind": "console", "partner": partner, "csrf": "c" * 32}, 600),
+    )
+    assert "Alice" in web.get("/members", headers=CONSOLE).text
+
+
+def test_the_pages_that_moved_to_the_console(own_web, belfry, odoo):
+    web = own_web
+    doc = web.get("/.well-known/belfry.json", headers={"Host": "belfry.test"}).json()
+    assert doc["sign_in"]["login"] == f"{HERE}/me/login" and doc["pass"]
+    # the changelog is a page of this host; pass.<domain> sends there
+    page = web.get("/changelog", headers=CONSOLE)
+    assert page.status_code == 200 and "Changelog" in page.text
+    assert web.get("/changelog.json", headers=CONSOLE).json() == {"entries": []}
+    r = web.get("/changelog", headers=PASS)
+    assert r.status_code == 302 and r.headers["location"] == f"{HERE}/changelog"
+    assert web.get("/changelog.json", headers=PASS).status_code == 200
+    assert theme.load(belfry.settings).links[0] == (f"{HERE}/changelog", "Changelog")
+    # feedback and the default pictures answer here
+    page = web.get("/feedback", headers=CONSOLE)
+    assert page.status_code == 200 and 'action="/feedback"' in page.text
+    r = web.get("/avatar/" + "a" * 64 + ".svg", headers=CONSOLE)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg")
+    assert web.get("/avatar/nope.svg", headers=CONSOLE).status_code == 404
+
+
+def test_feedback_on_the_console_knows_who_sends_it(own_web, belfry, odoo):
+    web = own_web
+    partner = member(odoo)
+    assert 'name="email"' in web.get("/feedback", headers=CONSOLE).text
+    web.cookies.set(
+        console.COOKIE,
+        mypass._sign(belfry, {"kind": "console", "partner": partner, "csrf": "c" * 32}, 600),
+    )
+    assert 'name="email"' not in web.get("/feedback", headers=CONSOLE).text
+    # the console's session says nothing on pass.<domain>
+    assert 'name="email"' in web.get("/feedback", headers=PASS).text
 
 
 # ── members ─────────────────────────────────────────────────────────────────────────────────
@@ -516,7 +723,10 @@ def test_admin_approves_a_members_website(web, belfry, odoo, authentik, relay):
     snap = next(e for e in relay.events if e["kind"] == 5128)
     assert "approved by Alice" in snap["content"]
     # the changelog shows the website change
-    assert "approved by Alice" in web.get("/changelog", headers={"Host": "pass.belfry.test"}).text
+    # (on belfry.<domain> where the belfry signs in there, else on pass.<domain>)
+    own = console.signs_in_here(belfry.settings)
+    host = CONSOLE if own else {"Host": "pass.belfry.test"}
+    assert "approved by Alice" in web.get("/changelog", headers=host).text
     # approved and published: who and when, not the button again (Xavier, 2026-11-17)
     page = web.get("/website", headers=CONSOLE).text
     assert "Approve and publish</button>" not in page

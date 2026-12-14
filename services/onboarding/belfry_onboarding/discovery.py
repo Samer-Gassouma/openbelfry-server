@@ -125,6 +125,16 @@ def _has_wallet(settings: Any) -> bool:
     return bool(getattr(settings, "osv_apps", False)) or "wallet" in extras
 
 
+def _login_page(settings: Any) -> str:
+    from . import console
+
+    if console.signs_in_here(settings):
+        return console.console_url(settings) + "/me/login"
+    if not stewards.own_mode(settings):
+        return _url(settings.authentik_public_url)
+    return _url(settings.public_url) + "/me/login" if settings.public_url else ""
+
+
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
     from . import drops
@@ -200,14 +210,11 @@ def document(settings: Any) -> dict[str, Any]:
         else None,
         "sign_in": {
             # where a person signs in with a browser: Authentik's page, or on a belfry without
-            # Authentik (its own signer) the pass page's e-mail and code. The field stays (the
-            # phone apps decode this document; whether strictly was not checked) and always
-            # names a page that exists.
-            "login": (
-                (_url(settings.public_url) + "/me/login" if settings.public_url else "")
-                if stewards.own_mode(settings)
-                else _url(settings.authentik_public_url)
-            ),
+            # Authentik the belfry's own e-mail and code page, on belfry.<domain> (on
+            # pass.<domain> for one without that host). The field stays (the phone apps decode
+            # this document; whether strictly was not checked) and always names a page that
+            # exists.
+            "login": _login_page(settings),
             **({} if stewards.own_mode(settings) else {"keycast": _url(settings.apps_public_url)}),
             # Sign in with <domain> for web apps: OAuth code + PKCE, approved apps only (connect.py)
             "connect": {

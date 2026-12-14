@@ -231,13 +231,17 @@ def page_html(name: str, settings: Any) -> str:
 
 
 def site_domain(settings: Any) -> str:
-    """The domain of the deployment: SITE_URL's host, else PUBLIC_URL's without ``pass.``; empty
-    when neither names one (a local run on localhost ports)."""
+    """The domain of the deployment: SITE_URL's host; without one, the host of the belfry's
+    own page (CONSOLE_URL) without ``belfry.``, else PUBLIC_URL's without ``pass.``; empty when
+    none names one (a local run on localhost ports)."""
     site = urlparse(getattr(settings, "site_url", "") or "").hostname
     if site:
         return site
-    host = urlparse(getattr(settings, "public_url", "") or "").hostname or ""
-    return host.removeprefix("pass.") if host.startswith("pass.") else ""
+    for name, prefix in (("console_url", "belfry."), ("public_url", "pass.")):
+        host = urlparse(getattr(settings, name, "") or "").hostname or ""
+        if host.startswith(prefix) and "." in host.removeprefix(prefix):
+            return host.removeprefix(prefix)
+    return ""
 
 
 def skill_name(folder: str) -> str:

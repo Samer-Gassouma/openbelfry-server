@@ -270,3 +270,23 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   printed QR codes included. This is the first step of retiring pass.<domain>: its pages move to
   hosts named for what they do, and pass.<domain> ends as redirects. Only on a belfry with its
   own sign-in; one on Authentik keeps its drop boxes on pass.<domain>.
+- **SRV-86** [server] People sign in to belfry.<domain> on belfry.<domain>: `/login` leads to that
+  host's own `/me/login` (e-mail and 6-digit code, or a passkey) and the session is made there,
+  with no visit to pass.<domain>. belfry.json `sign_in.login` names that page. Its steps take
+  requests from that origin only and are limited like every other sign-in (30 a minute per
+  address). After a sign-in the browser goes on to a page of belfry.<domain> and nowhere else.
+  On pass.<domain>, `/me/login` and `/me/console` send a browser to belfry.<domain>/login;
+  the sign-in page stays there only for what still signs in with the pass page's session (the
+  steward's page; a drop box on a belfry without dropbox.<domain>). Updating a belfry signs
+  nobody out; a sign-in under way at that moment is started again once and never loops. Only on
+  a belfry with its own sign-in page: one on Authentik signs in through pass.<domain> as before.
+- **SRV-87** [server] A page lives on the host named for what it does, and the website's host
+  sends each of the service's pages to that host (one table, `homes.py`): the changelog
+  (rendered on belfry.<domain>/changelog, which every page's footer links), the monitor,
+  feedback, members' default pictures, invitations, the pages mails link to, the skills and the
+  API on belfry.<domain>; old sign-in links on the chat; drop boxes on dropbox.<domain>
+  (SRV-85). Nothing is sent to pass.<domain> unless it lives there: the pass itself and the
+  first deployment's pages (Authentik's return, the wallet's certificates and status list, the
+  door, the steward's page), and the old application form until it is retired. A new member's
+  default picture is kept in their profile at its belfry.<domain> address. Only on a belfry with
+  its own sign-in page.

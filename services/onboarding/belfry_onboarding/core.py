@@ -804,7 +804,13 @@ def publish_profile(
         return []
     name = partner.get("name") or member_number
     relay_url = svc.settings.community_relay_public_url or svc.relay.url
-    picture = avatar.avatar_url(svc.settings.public_url, pubkey)
+    from . import console
+
+    # the default picture's address is kept in the profile: on belfry.<domain>, which serves it
+    # for good (pass.<domain> on a belfry on Authentik or without that host)
+    own = console.signs_in_here(svc.settings)
+    home = console.console_url(svc.settings) if own else svc.settings.public_url
+    picture = avatar.avatar_url(home, pubkey)
     wanted = starter_events(name, member_number, svc.settings.nip05_domain, relay_url, picture)
 
     def sign(unsigned: dict[str, Any]) -> dict[str, Any]:

@@ -95,5 +95,10 @@ def test_skill_domain():
     assert pages.site_domain(S) == ""  # local: the skill keeps <domain>
     S.public_url = "https://pass.example.org"
     assert pages.site_domain(S) == "example.org"
+    # the belfry's own page names the domain before pass.<domain> does (which is being retired)
+    S.console_url = "https://belfry.example.net"
+    assert pages.site_domain(S) == "example.net"
+    S.console_url = "https://belfry.test"  # not a host under a domain: says nothing
+    assert pages.site_domain(S) == "example.org"
     S.site_url = "https://village.example"
     assert pages.site_domain(S) == "village.example"

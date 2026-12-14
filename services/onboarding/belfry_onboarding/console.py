@@ -15,11 +15,13 @@
   naming who proposed and who approved, which the changelog shows.
 
 The host is CONSOLE_URL; this service answers it under ``/console`` (the middleware maps the
-host's paths there). Signing in goes through the pass page (``/me`` on PUBLIC_URL, which owns the
-OIDC client): ``/me/console`` hands a short ticket to ``belfry.<domain>/session``, which sets this
-host's own cookie, so no session cookie is ever shared between hosts. Unlike ``/steward``, these
-pages are not limited to the admin network: an admin is someone in the stewards group who signed
-in with their pass.
+host's paths there). Signing in happens on this host (``signs_in_here``): ``/login`` leads to its
+own ``/me/login`` (passlogin.py: e-mail and code, or a passkey), which sets this host's cookie.
+A belfry on Authentik signs in through the pass page instead (``/me`` on PUBLIC_URL, which owns
+the OIDC client): ``/me/console`` there hands a short ticket to ``belfry.<domain>/session``,
+which sets the cookie. Either way no session cookie is ever shared between hosts. Unlike
+``/steward``, these pages are not limited to the admin network: an admin is someone in the
+stewards group who signed in.
 """
 
 from __future__ import annotations
@@ -65,6 +67,51 @@ def console_url(settings: Any) -> str:
 def console_host(settings: Any) -> str:
     url = console_url(settings)
     return httpx.URL(url).netloc.decode() if url else ""
+
+
+def on_host(request: Request) -> bool:
+    """This request came in on belfry.<domain>."""
+    host = console_host(request.app.state.services.settings)
+    return bool(host) and request.headers.get("host", "").lower() == host
+
+
+def signs_in_here(settings: Any) -> bool:
+    """People sign in to belfry.<domain> on belfry.<domain> itself (its ``/me/login``, the
+    e-mail and code page of passlogin.py), with no visit to pass.<domain>: a belfry with its own
+    sign-in page (PASS_SIGNIN=belfry) and this host. One on Authentik signs in through the pass
+    page, which holds Authentik's client (``/me/console`` there hands the session over)."""
+    own = (getattr(settings, "pass_signin", "") or "belfry").strip().lower() != "authentik"
+    return own and bool(console_url(settings))
+
+
+def safe_to(to: str | None) -> str:
+    """A path of this host to go on to after a sign-in, else its front page."""
+    to = to or ""
+    return to if to.startswith("/") and not to.startswith("//") and "\\" not in to else "/"
+
+
+def after_sign_in(request: Request) -> str:
+    """Where a sign-in on this host goes on to: what ``/login?to=`` kept in the cookie."""
+    after = request.cookies.get(NEXT_COOKIE) or ""
+    if not after.startswith("/me/console?"):
+        return "/"
+    to = urllib.parse.parse_qs(after.partition("?")[2]).get("to", ["/"])[0]
+    return safe_to(to)
+
+
+def start_session(request: Request, response: Response, partner: int) -> None:
+    """This browser is signed in to belfry.<domain> as PARTNER: the session cookie."""
+    services = request.app.state.services
+    seconds = services.settings.pass_page_session_days * 86400
+    response.set_cookie(
+        COOKIE,
+        mypass._sign(services, session_claims(services, partner), seconds),
+        max_age=seconds,
+        httponly=True,
+        secure=console_url(services.settings).startswith("https://"),
+        samesite="lax",
+        path="/",
+    )
 
 
 # ── sessions ────────────────────────────────────────────────────────────────────────────────
@@ -1642,11 +1689,31 @@ def register(app: FastAPI) -> None:
         site = svc(request).settings.site_url
         return RedirectResponse(site or "/", status_code=303)
 
-    # sign-in: belfry.<domain>/login → pass.<domain>/me/console → belfry.<domain>/session
+    def keep_next(response: Response, services: Services, to: str) -> None:
+        response.set_cookie(
+            NEXT_COOKIE,
+            "/me/console?" + urllib.parse.urlencode({"to": to}),
+            max_age=600,
+            httponly=True,
+            secure=mypass._secure(services),
+            samesite="lax",
+            path="/me",
+        )
+
+    # sign-in. A belfry with its own sign-in page: belfry.<domain>/login → its own /me/login
+    # (passlogin.py) → the session, all on this host. One on Authentik: belfry.<domain>/login →
+    # pass.<domain>/me/console → belfry.<domain>/session.
     @app.get("/console/login")
     async def login(request: Request, to: str = "/"):
-        to = to if to.startswith("/") and not to.startswith("//") else "/"
-        base = svc(request).settings.public_url.rstrip("/")
+        services = svc(request)
+        to = safe_to(to)
+        if signs_in_here(services.settings):
+            if await who(request) is not None:  # signed in already: straight on
+                return RedirectResponse(to, status_code=303)
+            response = RedirectResponse("/me/login", status_code=303)
+            keep_next(response, services, to)
+            return response
+        base = services.settings.public_url.rstrip("/")
         return RedirectResponse(
             f"{base}/me/console?{urllib.parse.urlencode({'to': to})}", status_code=303
         )
@@ -1654,8 +1721,17 @@ def register(app: FastAPI) -> None:
     @app.get("/me/console")
     async def handoff(request: Request, to: str = "/"):
         services = svc(request)
-        to = to if to.startswith("/") and not to.startswith("//") else "/"
+        to = safe_to(to)
         sess = mypass._verify(services, request.cookies.get(mypass.SESSION_COOKIE), "session")
+        here = signs_in_here(services.settings)
+        if here and (sess is None or on_host(request)):
+            # the sign-in is belfry.<domain>'s own now: links and bookmarks of the older way
+            # start it there. Somebody who holds a session of pass.<domain> is still handed
+            # over (below): nobody signs in twice because the belfry was updated.
+            return RedirectResponse(
+                console_url(services.settings) + "/login?" + urllib.parse.urlencode({"to": to}),
+                status_code=302,
+            )
         if sess is None:
             response = RedirectResponse("/me/login", status_code=303)
             response.set_cookie(
@@ -1689,7 +1765,7 @@ def register(app: FastAPI) -> None:
             session_claims(services, claims["partner"]),
             services.settings.pass_page_session_days * 86400,
         )
-        to = to if to.startswith("/") and not to.startswith("//") else "/"
+        to = safe_to(to)
         response = RedirectResponse(to, status_code=303)
         response.set_cookie(
             COOKIE,
@@ -1829,10 +1905,21 @@ def register(app: FastAPI) -> None:
         return back("/status", msg="Update asked for. It starts within a few seconds.")
 
     @app.get("/console/changelog")
-    async def changelog_redirect(request: Request):
-        return RedirectResponse(
-            svc(request).settings.public_url.rstrip("/") + "/changelog", status_code=302
-        )
+    async def changelog(request: Request):
+        """What changed on this belfry. Its page is here on a belfry that signs in here; one on
+        Authentik keeps it on pass.<domain>."""
+        services = svc(request)
+        if not signs_in_here(services.settings):
+            return RedirectResponse(
+                services.settings.public_url.rstrip("/") + "/changelog", status_code=302
+            )
+        data = await run_in_threadpool(community.full_changelog, services)
+        return HTMLResponse(community.changelog_page(data))
+
+    @app.get("/console/changelog.json")
+    async def changelog_json(request: Request):
+        data = await run_in_threadpool(community.full_changelog, svc(request))
+        return JSONResponse(data or {"entries": []})
 
     @app.get("/console/profile", response_class=HTMLResponse)
     async def profile_page(request: Request):
@@ -2042,9 +2129,10 @@ def map_host(request: Request) -> Response | None:
                     "/mail-forward/",
                     "/skills/",
                     "/o/",  # the picture in outgoing e-mail (mailopened.py)
+                    "/avatar/",  # members' default pictures (avatar.py)
                 )
             )
-            and path != "/skill.md"
+            and path not in ("/skill.md", "/feedback")  # feedback.py: its form lives here
         ):
             request.scope["path"] = "/console" + (path if path != "/" else "")
         return None

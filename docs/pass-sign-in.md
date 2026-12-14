@@ -1,3 +1,49 @@
+# Signing in
+
+Two set-ups exist. A belfry installed today signs people in with its own page; the first
+deployment's set-up signs them in with Authentik, where the village pass from an EUDI wallet is
+one of the ways (the second half of this page).
+
+## A belfry with its own sign-in page (`PASS_SIGNIN=belfry`)
+
+One page, the same steps everywhere (`passlogin.py`): an e-mail address, then a 6-digit code, or
+a passkey. It is served at `/me/login` on each host that needs a session of its own, and a
+session never leaves the host it was made on (every cookie is host-only):
+
+| Host | Starts at | Session | After it |
+| --- | --- | --- | --- |
+| `belfry.<domain>` (the belfry's own page: members, website, settings) | `/login?to=<page>` | `belfry_console` | the page asked for, a page of this host only (anything else: its front page) |
+| `dropbox.<domain>` (drop boxes, docs/dropbox.md) | the drop box's "Sign in" | `belfry_pass` marked `"host": "dropbox"`, taken there only | the drop box |
+| `pass.<domain>` | only what still lives there: the steward's page, and a drop box on a belfry without `dropbox.<domain>` | `belfry_pass` | that page |
+
+- belfry.json `sign_in.login` is `https://belfry.<domain>/me/login`.
+- The steps (`/me/login/send`, `/verify`, `/passkey/options`, `/passkey/verify`) take requests
+  from their own host's origin only, and the proxy limits them to 30 a minute per address on
+  every host.
+- `pass.<domain>/me/login` and `pass.<domain>/me/console?to=…` (the older start of a console
+  sign-in, in links and bookmarks) answer a browser with a 302 to
+  `https://belfry.<domain>/login?to=…`. Somebody who still holds a session of pass.<domain> is
+  handed over to belfry.<domain> as before (a short ticket to `belfry.<domain>/session`), so
+  nobody signs in twice because their belfry was updated. The steps posted to pass.<domain> by a
+  page that was open during an update still answer there.
+- Sign-ins under way are kept in memory: a restart drops them ("This sign-in expired. Reload the
+  page and start again."), and starting again lands on belfry.<domain>.
+- The chat and the phone apps do not use this page: they sign in through the API
+  (`belfry.<domain>/api/v1/login/…`, `…/session`), and outside web apps through
+  `belfry.<domain>/connect`.
+
+pass.<domain> is being retired to redirects. What has moved so far: the drop boxes
+(dropbox.<domain>), the console's sign-in, the changelog (`belfry.<domain>/changelog`),
+feedback and members' default pictures (`belfry.<domain>/feedback`, `/avatar/…`). The website's
+host sends each page of the service to the host it lives on (`homes.py`). The API was on
+`belfry.<domain>/api/v1` already; `pass.<domain>/api/…` keeps answering.
+
+## A belfry on Authentik (`PASS_SIGNIN=authentik`)
+
+Nothing above applies: every page of the service is on pass.<domain>, which holds Authentik's
+client (`/me/callback`). belfry.<domain>/login goes to `pass.<domain>/me/console`, which signs
+the person in with Authentik if needed and hands a ticket to `belfry.<domain>/session`.
+
 # Signing in with the village pass (OpenID4VP to OIDC bridge)
 
 Participants can sign in to Open Source Village by presenting their pass from an EUDI wallet

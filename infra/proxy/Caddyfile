@@ -225,12 +225,17 @@
 
 # The belfry's own page (services/onboarding/belfry_onboarding/console.py): overview, status,
 # members (admins add and remove them by e-mail), website versions. The onboarding service maps
-# this host's paths under /console; sign-in goes through pass.<domain>/me.
+# this host's paths under /console. Sign-in is this host's own page, /me/login (passlogin.py); a
+# belfry on Authentik goes through pass.<domain>/me.
 belfry.{$BELFRY_DOMAIN} {
 	import security
 	import limit console-forms 60 1m /members/* /website/* /agents/* /cards/*
 	# sign-in with a passkey (passkeys.py): options and verify, per address
-	import limit console-passkey 30 1m /connect/passkey/* /me/login/passkey/*
+	import limit console-passkey 30 1m /connect/passkey/*
+	# this host's sign-in (passlogin.py): the steps that mail a code, check one or take a
+	# passkey, as tight as on the other hosts (dropbox-signin, signin_limit)
+	import limit console-signin 30 1m /me/login/*
+	import limit console-feedback 30 1m /feedback
 	import limit setup-code 10 1m /setup/code
 	# the belfry's API (/api/v1/…, the same endpoints pass.<domain>/api/… had): generous for
 	# public pages and apps that share a venue IP, stricter on the endpoints that send or check

@@ -475,6 +475,8 @@ def register(app: FastAPI) -> None:
         from . import passlogin  # its own page: e-mail and code (not the Village look)
 
         if passlogin.own(services):
+            if (elsewhere := passlogin.moved(request)) is not None:
+                return elsewhere
             return passlogin.login_page(request)
         url, flow = start_login(services)
         response = RedirectResponse(url, status_code=303)

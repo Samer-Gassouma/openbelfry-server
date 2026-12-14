@@ -211,6 +211,11 @@ fails does not hold the others back; no block mixes names of two domains):
 | `relay.O`, `groups-relay.O`, `bunker.O`, `blossom.O`, `git.O`, `mint.O` | | everything |
 | `push.O` | | everything; only with `PUSH_GATEWAY=1` |
 
+Signing in is a page of the primary: `belfry.O/login` and `belfry.O/me/login` go to
+`belfry.P`, and `pass.O/me/login` goes to `pass.P`, which sends it on to `belfry.P/login`
+(docs/pass-sign-in.md). Older names have no `dropbox.` host: `O/drop/<token>` and
+`pass.O/drop/<token>` reach `dropbox.P/<token>` through the primary (docs/dropbox.md).
+
 Not generated: the hosts of services a belfry in Belfry mode does not run (shop., wallet.,
 calendar., vote., people., market., photos., programme., groups.) and issuer. / verifier. (see
 "Not handled").

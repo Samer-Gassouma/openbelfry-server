@@ -581,7 +581,7 @@ def apps_html(svc: Services, who: dict[str, Any] | None) -> str:
         f"""<h1>Apps</h1>
 <p class="muted">Apps members can open sessions in with their own {E(svc.settings.nip05_domain)} account
 ("Sign in with {E(svc.settings.nip05_domain)}"). Only admins approve an app. Requests and decisions are signed Nostr events on the community relay, kinds 8550–8552: see them
-live on <a href="{E(svc.settings.public_url.rstrip("/"))}/monitor">the monitor</a>.</p>
+live on <a href="/monitor">the monitor</a>.</p>
 {parts_html(svc, who)}<h2>Waiting · {len(waiting)}</h2>{rows_wait}
 <h2>Approved · {len(approved)}</h2><table>{rows_ok}</table>""",
     )

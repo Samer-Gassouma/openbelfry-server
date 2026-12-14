@@ -68,6 +68,7 @@ from . import (
     guests,
     holder_invites,
     homepage,
+    homes,
     invite,
     joinrequests,
     linkpreview,
@@ -515,8 +516,9 @@ def create_app(services: Services | None = None) -> FastAPI:
     @app.middleware("http")
     async def apex_homepage(request: Request, call_next):
         """With a homepage, the apex answers Belfry's discovery files (/.well-known/*) itself,
-        sends its other onboarding pages to PUBLIC_URL (pass.<domain>) and gives every other path
-        to the homepage."""
+        sends each of the service's other pages to the host it lives on (homes.py:
+        belfry.<domain>, the chat; pass.<domain> for the pass and for a belfry on Authentik)
+        and gives every other path to the homepage."""
         hp = getattr(request.app.state, "homepage", None)
         settings = svc(request).settings
         if hp is None or not hp.enabled or not settings.site_url:
@@ -550,10 +552,7 @@ def create_app(services: Services | None = None) -> FastAPI:
         if not matched:
             return await hp.serve(request)
         if request.method in ("GET", "HEAD"):
-            target = settings.public_url.rstrip("/") + path
-            if request.url.query:
-                target += "?" + request.url.query
-            return RedirectResponse(target, status_code=302)
+            return RedirectResponse(homes.home(settings, path, request.url.query), status_code=302)
         return await call_next(request)
 
     # a channel's public page (<domain>/<slug>, webthreads.py): before the homepage takes the path

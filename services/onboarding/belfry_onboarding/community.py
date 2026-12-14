@@ -405,6 +405,11 @@ def register(app: FastAPI) -> None:
 
     @app.get("/changelog", response_class=HTMLResponse)
     async def changelog(request: Request):
+        from . import console
+
+        settings = svc(request).settings
+        if console.signs_in_here(settings):  # its page is belfry.<domain>/changelog (console.py)
+            return RedirectResponse(console.console_url(settings) + "/changelog", status_code=302)
         data = await run_in_threadpool(full_changelog, svc(request))
         return HTMLResponse(changelog_page(data))
 

@@ -119,6 +119,11 @@ def register(app: FastAPI) -> None:
     def partner_of(request: Request, services: Services) -> int | None:
         if not mypass.enabled(services):
             return None
+        from . import console
+
+        if console.on_host(request):  # belfry.<domain>/feedback: the session of that host
+            mine = console.read_session(services, request.cookies.get(console.COOKIE))
+            return int(mine["partner"]) if mine else None
         sess = mypass._verify(services, request.cookies.get(mypass.SESSION_COOKIE), "session")
         return int(sess["partner"]) if sess else None
 

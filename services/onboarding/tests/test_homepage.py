@@ -115,6 +115,73 @@ def test_with_a_homepage_onboarding_pages_move_to_pass(apex, client, router):
     assert r.status_code == 200 and "How to join" in r.text
 
 
+def test_with_a_homepage_each_page_goes_to_the_host_it_lives_on(apex, client, router):
+    """A belfry with its own sign-in: the apex sends a page of the service to its real home,
+    and to pass.<domain> only what lives there."""
+    from belfry_onboarding import homes
+
+    s = apex.settings
+    s.pass_signin, s.console_url, s.nip05_domain, s.osv_apps = (
+        "belfry",
+        f"https://belfry.{SITE}",
+        SITE,
+        False,
+    )
+    use(client, apex, "https://site.example")
+    console, old, chat = f"https://belfry.{SITE}", f"https://pass.{SITE}", f"https://chat.{SITE}/"
+    table = {
+        "/changelog": f"{console}/changelog",
+        "/changelog.json": f"{console}/changelog.json",
+        "/monitor": f"{console}/monitor",
+        "/monitor/stream?kind=1": f"{console}/monitor/stream?kind=1",
+        "/me/login": f"{console}/me/login",
+        "/me/console?to=%2Fmembers": f"{console}/login?to=%2Fmembers",
+        "/console/members?x=1": f"{console}/members?x=1",
+        "/console": f"{console}/",
+        "/feedback?from=x": f"{console}/feedback?from=x",
+        "/avatar/" + "a" * 64 + ".png": f"{console}/avatar/" + "a" * 64 + ".png",
+        "/skills/install.md": f"{console}/skills/install.md",
+        "/skill.md": f"{console}/skill.md",
+        "/invite/abc": f"{console}/invite/abc",
+        "/mentions/abc": f"{console}/mentions/abc",
+        "/notifications/abc": f"{console}/notifications/abc",
+        "/mail-forward/abc": f"{console}/mail-forward/abc",
+        "/api/me": f"{console}/api/v1/me",
+        "/api/events?visibility=public": f"{console}/api/v1/events?visibility=public",
+        "/signin/abc": chat,
+        "/welcome/abc": chat,
+        # what lives on pass.<domain>: the pass, and the first deployment's pages
+        "/me?x=1": f"{old}/me?x=1",
+        "/me/qr": f"{old}/me/qr",
+        "/me/callback?code=1": f"{old}/me/callback?code=1",
+        "/apply": f"{old}/apply",
+        "/status/1": f"{old}/status/1",
+        "/claim/abc": f"{old}/claim/abc",
+        "/check/abc": f"{old}/check/abc",
+        "/door": f"{old}/door",
+        "/health": f"{old}/health",
+        "/monitoring": f"{old}/monitoring",  # not /monitor: a name that only starts like it
+    }
+    for asked, lives in table.items():
+        path, _, query = asked.partition("?")
+        assert homes.home(s, path, query) == lives, asked
+    # and the apex answers so, for the pages the service has
+    for asked in ("/changelog", "/me/login", "/me/console?to=%2Fmembers", "/me?x=1", "/api/me"):
+        r = client.get(asked, headers=APEX, follow_redirects=False)
+        assert r.status_code == 302 and r.headers["location"] == table[asked], asked
+    # a path the service does not have is the website's
+    router.get("https://site.example/login").respond(200, html="<h1>The site's own</h1>")
+    assert "The site's own" in client.get("/login", headers=APEX).text
+    # a belfry on Authentik: every page is on pass.<domain>, as before
+    s.pass_signin = "authentik"
+    for asked in table:
+        path, _, query = asked.partition("?")
+        assert homes.home(s, path, query) == old + asked, asked
+    # the first belfry's chat is not at chat.<domain>/: its old links stay with pass.<domain>
+    s.pass_signin, s.osv_apps = "belfry", True
+    assert homes.home(s, "/signin/abc") == f"{old}/signin/abc"
+
+
 def test_proxy_unreachable(apex, client, router):
     use(client, apex, "https://site.example")
     router.get("https://site.example/").mock(side_effect=httpx.ConnectError("down"))

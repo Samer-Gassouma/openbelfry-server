@@ -89,7 +89,10 @@ def load(settings: Any) -> Theme:
     console = (getattr(settings, "console_url", "") or "").rstrip("/")
     public = (getattr(settings, "public_url", "") or "").rstrip("/")
     name = name or "Belfry"
-    links = [(f"{public}/changelog", "Changelog")]
+    # the changelog is a page of belfry.<domain> on a belfry that signs in there (console.py);
+    # on pass.<domain> for one on Authentik or without that host
+    own = (getattr(settings, "pass_signin", "") or "belfry").strip().lower() != "authentik"
+    links = [(f"{console if own and console else public}/changelog", "Changelog")]
     if getattr(settings, "git_repo", ""):
         links.append(((site or public) + "/git", "Code"))
     if console:

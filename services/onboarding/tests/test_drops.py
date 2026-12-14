@@ -450,8 +450,9 @@ def test_signing_in_on_the_host_makes_a_session_of_that_host_only(
     seen.clear()
     r = other.post(f"/drop/{TOKEN}/link", data={"u": "1", "k": "2"}, headers={"Origin": PASS})
     assert seen == [None]
-    r = other.get("/me/console", params={"to": "/"})
-    assert r.status_code == 303 and r.headers["location"] == "/me/login"
+    r = other.get("/me/console", params={"to": "/members"})
+    assert r.status_code == 302
+    assert r.headers["location"] == "https://belfry.belfry.test/login?to=%2Fmembers"
     assert other.get("/me").headers["location"] == "/me/login"
     # a session of pass.<domain> (no host in it, as all of them so far) stays one there, and is
     # none on the drop boxes' host

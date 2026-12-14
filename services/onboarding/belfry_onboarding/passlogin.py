@@ -9,6 +9,12 @@ The drop boxes' own host (dropbox.<domain>, drops.py) has this page too, at its 
 sign-in there makes a session of that host only (the claim ``host``), and goes back to the drop
 box it started from.
 
+So has belfry.<domain> (console.py, docs/pass-sign-in.md): ``belfry.<domain>/login`` leads to
+``belfry.<domain>/me/login``, and a sign-in there makes the session of belfry.<domain>
+(``belfry_console``) at once, with no visit to pass.<domain>. The page on pass.<domain> then
+only serves what still lives there (the steward's page, a drop box of a belfry without the
+drop boxes' host); opened for anything else it sends the browser to belfry.<domain>/login.
+
 The Open Source Village look keeps authentik's login (with the Village pass from an EUDI wallet):
 ``own()`` is false there.
 
@@ -23,6 +29,7 @@ import html
 import secrets
 import threading
 import time
+import urllib.parse
 from typing import Any
 
 from coincurve import PrivateKey
@@ -50,13 +57,56 @@ def own(svc: Services) -> bool:
     return (svc.settings.pass_signin or "belfry").strip().lower() != "authentik"
 
 
+def on_console(request: Request) -> bool:
+    """This sign-in is belfry.<domain>'s own (console.signs_in_here), on that host."""
+    from . import console
+
+    settings = request.app.state.services.settings
+    return console.signs_in_here(settings) and console.on_host(request)
+
+
+def own_origin(request: Request) -> str:
+    """The origin this host's sign-in page is served from: the only one its steps take."""
+    from . import console, drops
+
+    settings = request.app.state.services.settings
+    if drops.on_host(request):
+        return mypass._origin(drops.home(settings))
+    if on_console(request):
+        return mypass._origin(console.console_url(settings))
+    return mypass._origin(settings.public_url)
+
+
 def target(request: Request) -> str:
-    from . import drops
+    from . import console, drops
 
     after = request.cookies.get(NEXT) or ""
     if drops.on_host(request):  # dropbox.<domain> has the drop boxes and nothing else
         return after if drops.AFTER.match(after) else "/"
+    if on_console(request):  # a page of belfry.<domain>, as /login?to= kept it
+        return console.after_sign_in(request)
     return after if after.startswith(TARGETS) else "/me"
+
+
+def moved(request: Request) -> Response | None:
+    """GET /me/login on a host whose sign-in moved to belfry.<domain>: the redirect there, else
+    None (the page is served here). It stays here on belfry.<domain> and dropbox.<domain>
+    themselves, and on pass.<domain> for what still lives there and signs in with its session:
+    the steward's page and, on a belfry without the drop boxes' host, a drop box."""
+    from fastapi.responses import RedirectResponse
+
+    from . import console, drops
+
+    settings = request.app.state.services.settings
+    if not console.signs_in_here(settings) or console.on_host(request) or drops.on_host(request):
+        return None
+    after = request.cookies.get(NEXT) or ""
+    if after.startswith(("/drop/", "/steward/login")):
+        return None
+    query = urllib.parse.urlencode({"to": console.after_sign_in(request)})
+    response = RedirectResponse(f"{console.console_url(settings)}/login?{query}", status_code=302)
+    response.delete_cookie(NEXT, path="/me")
+    return response
 
 
 def new_flow() -> dict[str, Any]:
@@ -166,12 +216,8 @@ def register(app: FastAPI) -> None:
         return request.app.state.services
 
     async def body_of(request: Request) -> tuple[dict[str, Any], dict[str, Any]]:
-        from . import drops
-
         origin = request.headers.get("origin")
-        settings = svc(request).settings
-        own = drops.home(settings) if drops.on_host(request) else settings.public_url
-        if origin and origin != mypass._origin(own):
+        if origin and origin != own_origin(request):
             raise ConnectError(403, "Wrong origin.")
         try:
             body = await request.json()
@@ -240,8 +286,14 @@ def register(app: FastAPI) -> None:
     ) -> JSONResponse:
         with _lock:
             FLOWS.pop(f["id"], None)
-        from . import drops
+        from . import console, drops
 
+        if on_console(request):  # belfry.<domain>: its own session, nothing of pass.<domain>
+            response = JSONResponse({"next": "in", "to": target(request)})
+            console.start_session(request, response, member["partner"])
+            response.delete_cookie(COOKIE, path="/me")
+            response.delete_cookie(NEXT, path="/me")
+            return response
         days = services.settings.pass_page_session_days
         claims = {"kind": "session", "partner": member["partner"]}
         if drops.on_host(request):  # a session of dropbox.<domain> is one there only
