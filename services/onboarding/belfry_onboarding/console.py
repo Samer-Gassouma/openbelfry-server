@@ -1413,7 +1413,15 @@ def website_html(
 PLACEHOLDER_STYLE = """<style>
 main{max-width:680px;padding-top:56px}
 .ph .logo{width:120px;height:120px;object-fit:contain;border-radius:24px;margin:0 0 24px;display:block}
+header.site{margin:0 0 20px}
+header.site img{height:44px}
+header.site span{font-size:2rem}
 .ph h1{font-size:2.6rem;line-height:1.1;margin:0 0 12px}
+.ph .qr{margin:12px 0 0;padding:16px;background:#fff;border-radius:12px;display:inline-block}
+.ph .qr svg{display:block;width:200px;height:200px}
+.ph .linkish{font:inherit;color:inherit;background:none;border:1px solid var(--border,currentColor);
+border-radius:8px;padding:1px 8px;margin-left:4px;cursor:pointer;white-space:nowrap}
+main>footer a{color:inherit}
 .ph .lead{font-size:1.15rem;margin:0 0 36px;color:var(--fg-muted);max-width:34rem}
 .ph .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0 8px}
 .ph .card{margin:32px 0 0;text-align:left}
@@ -1430,10 +1438,13 @@ background:var(--surface-deep);border-radius:0 8px 8px 0;word-break:break-word}
 # The homepage asks the console who is looking (console /home/role, the console's own cookie):
 # fixed parts of the page show or hide, nothing from the answer is written into it.
 PLACEHOLDER_SCRIPT = """<script>(function(){
-var b=document.getElementById('ph-web');if(!b)return;
-fetch(b.dataset.role,{credentials:'include'}).then(function(r){return r.ok?r.json():{}})
+var b=document.getElementById('ph-web');
+if(b)fetch(b.dataset.role,{credentials:'include'}).then(function(r){return r.ok?r.json():{}})
 .then(function(d){if(d.member){document.getElementById('ph-out').hidden=true;
 document.getElementById('ph-in').hidden=false}}).catch(function(){});
+var q=document.getElementById('ph-qr-btn'),x=document.getElementById('ph-qr');
+if(q&&x)q.addEventListener('click',function(){x.hidden=!x.hidden;
+q.textContent=x.hidden?'Show QR code':'Hide QR code';q.setAttribute('aria-expanded',String(!x.hidden))});
 var c=document.getElementById('ph-copy');if(c)c.addEventListener('click',function(){
 navigator.clipboard.writeText(document.getElementById('ph-prompt').textContent).then(function(){
 c.textContent='Copied';setTimeout(function(){c.textContent='Copy'},1500)})});
@@ -1487,8 +1498,12 @@ def placeholder_html(settings: Any, svc: Services | None = None) -> str:
     # the branding's https logo; the default mark is not shown twice (it is in the header)
     logo = f'<img class="logo" src="{E(brand["logo"])}" alt="">\n' if brand.get("logo") else ""
     about = brand.get("description") or branding.DEFAULT_DESCRIPTION
-    head = f"""{logo}<h1>{E(name)}</h1>
-<p class="lead">{E(about)}</p>"""
+    # the name is in the page's header (theme.frame): not a second time here
+    head = f"""{logo}<p class="lead">{E(about)}</p>"""
+    foot = (
+        '<footer>Run by <a href="https://openbelfry.org">Open Belfry</a>'
+        f'<nav><a href="{E(console)}">Configure</a></nav></footer>'
+    )
     if no_admin:
         body = f"""<div class="ph">{head}
 <div class="row"><a class="btn" href="{E(console)}/setup">Set up this belfry</a></div>
@@ -1499,7 +1514,7 @@ its admin, then invites the others. No code needed.</p>
 it this:</p>
 <blockquote>Join the belfry at {E(domain)} as my agent: follow {E(agents_md)}</blockquote>
 <p class="muted small">Then open the setup yourself: its request waits for you.</p></div></div>"""
-        return theme_frame(name, PLACEHOLDER_STYLE + body)
+        return theme_frame(name, PLACEHOLDER_STYLE + body + foot)
     chat = appshome.app_url(settings, "chat")
     chat_host = httpx.URL(chat).host if chat else ""
     body = f"""<div class="ph">{head}
@@ -1507,7 +1522,10 @@ it this:</p>
 <ul><li>Use the webapp on <a href="{E(chat)}">{E(chat_host)}</a></li>
 <li>Download the <a href="{E(reg.IOS_APP)}">iOS app</a> or
 <a href="{E(reg.ANDROID_APP)}">Android app</a> and request to join the <code>{E(domain)}</code>
-community.</li></ul></section>
+community. <button class="linkish" type="button" id="ph-qr-btn" aria-expanded="false"
+aria-controls="ph-qr">Show QR code</button>
+<div id="ph-qr" hidden><div class="qr">{join_qr(chat)}</div>
+<p class="muted small">Scan it with your phone to join {E(name)}.</p></div></li></ul></section>
 <section id="ph-web" data-role="{E(console)}/home/role"><h2>How to update this website?</h2>
 <div id="ph-out"><p>Login and get the prompt to invite your agent to become your webmaster.</p>
 <div class="row"><a class="btn" href="{E(console)}/login?to=/home">Login to update this
@@ -1516,13 +1534,24 @@ website</a></div></div>
 <blockquote id="ph-prompt">{E(webmaster_prompt(settings))}</blockquote>
 <div class="row"><button class="btn" type="button" id="ph-copy">Copy</button></div></div>
 </section></div>"""
-    return theme_frame(name, PLACEHOLDER_STYLE + body + PLACEHOLDER_SCRIPT)
+    return theme_frame(name, PLACEHOLDER_STYLE + body + foot + PLACEHOLDER_SCRIPT)
+
+
+def join_qr(url: str) -> str:
+    """The community's address as a QR code (inline SVG, black on white): the web chat's
+    address, which a phone's camera opens and the apps read as this community."""
+    import segno
+
+    if not url:
+        return ""
+    return segno.make(url, error="m").svg_inline(scale=4, border=0, omitsize=True)
 
 
 def theme_frame(name: str, body: str) -> str:
+    """The belfry's look without the shared footer: this page has its own."""
     from . import theme
 
-    return theme.frame(name, body)
+    return theme.frame(name, body, bare=True)
 
 
 # ── routes ──────────────────────────────────────────────────────────────────────────────────

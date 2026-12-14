@@ -448,7 +448,10 @@ def test_placeholder_until_the_website_is_published(web, belfry, authentik, odoo
     # the default homepage: the name, the description, the chat and the apps, the website part;
     # Belfry's default mark is in the header only
     assert '<img class="logo"' not in r.text
-    assert "<h1>Example Commons</h1>" in r.text
+    assert "<h1>" not in r.text and r.text.count("Example Commons</span>") == 1  # the name once
+    assert 'Run by <a href="https://openbelfry.org">Open Belfry</a>' in r.text
+    assert '<a href="https://belfry.belfry.test">Configure</a>' in r.text and "Changelog" not in r.text
+    assert 'id="ph-qr-btn"' in r.text and '<div id="ph-qr" hidden>' in r.text and "<svg" in r.text
     assert "A sovereign community with its own server and communication infrastructure" in r.text
     assert "How to enter the community chat?" in r.text and 'href="https://chat.' in r.text
     assert "iOS app</a>" in r.text and "Android app</a>" in r.text
