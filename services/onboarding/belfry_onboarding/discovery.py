@@ -41,7 +41,7 @@ SESSIONS = "/api/me/sessions"
 VERSION = 1
 # skills/ in the repo, served at /skills/<name>.md (pages.py); the visitor's also at /skill.md
 SKILLS = {
-    "visitor": "open-source-village",
+    "visitor": "belfry-visitor",
     "steward": "belfry-steward",
     "website": "belfry-homepage",
     "theme": "belfry-theme",

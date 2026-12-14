@@ -173,7 +173,7 @@ API_CODE=$(curl -sS -o "$API_BODY" -w '%{http_code}' -X POST "$API_URL/start-ove
 rm -f "$API_BODY"
 ox belfry.invite action_revoke "[[$API_INVITE_ID]]" >/dev/null
 SKILL=$(curl -sS "$ONB_URL/skill.md")
-[[ "$SKILL" == "---"$'\n'"name: open-source-village"* && "$(jq -r .skill_url <<<"$OFFER")" == */skill.md ]] \
+[[ "$SKILL" == "---"$'\n'"name: belfry-visitor"* && "$(jq -r .skill_url <<<"$OFFER")" == */skill.md ]] \
   && ok "the agent skill at /skill.md, named in the offer" || bad "skill: $(head -c 200 <<<"$SKILL")"
 
 step "4. emulate a Stripe payment: done transaction + manual payment on the invoice"

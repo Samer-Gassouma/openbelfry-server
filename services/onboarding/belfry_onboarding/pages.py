@@ -33,7 +33,7 @@ PAGES = {
 
 # The skill for an agent helping a visitor (skills/ in the repo, SKILLS_DIR in Compose), served at
 # /skill.md with the deployment's domain in place of <domain>.
-SKILL = "open-source-village/SKILL.md"
+SKILL = "belfry-visitor/SKILL.md"
 _SKILL_NAME = re.compile(r"^[a-z0-9-]+$")
 
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")

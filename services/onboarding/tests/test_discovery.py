@@ -66,7 +66,7 @@ def test_skills_are_served_by_name(services, client):
     r = client.get("/skills/belfry-steward.md", follow_redirects=False)
     assert r.status_code == 301 and r.headers["location"] == "/skills/steward.md"
     assert "<domain>" not in r.text  # filled in with the deployment's domain
-    assert client.get("/skills/open-source-village.md").text == client.get("/skill.md").text
+    assert client.get("/skills/visitor.md").text == client.get("/skill.md").text
     assert client.get("/skills/nope.md").status_code == 404
     assert client.get("/skills/..%2Fsecrets.md").status_code == 404
 

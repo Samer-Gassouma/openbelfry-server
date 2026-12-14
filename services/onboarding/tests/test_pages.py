@@ -82,8 +82,8 @@ def test_skill_is_served_with_the_domain(services, client):
     r = client.get("/skill.md")
     assert r.status_code == 200
     assert r.headers["content-type"] == "text/markdown; charset=utf-8"
-    assert r.text.startswith("---\nname: open-source-village\n")
-    assert "https://shop.belfry.test/belfry/api/invites/<token>" in r.text
+    assert r.text.startswith("---\nname: belfry-visitor\n")
+    assert "https://chat.belfry.test/join/" in r.text and "Open Source Village" not in r.text
     assert "<domain>" not in r.text
 
 

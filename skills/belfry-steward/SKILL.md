@@ -1,136 +1,182 @@
 ---
 name: belfry-steward
-description: Help a steward of a Belfry community (such as Open Source Village) run it, or build an app that does. Use when a steward asks you to invite people, follow who joined, check someone's membership, open and manage groups and their members, announce a workshop with its own group, or explain how passes, keys, tokens and the steward pages fit together. Also use when building an app on top of a Belfry, to find its relays, APIs and conventions.
+description: Help a steward (an admin) of a community's belfry run it, or build an app that does. Use when a steward asks you to invite people, decide requests to join, give roles, let an agent in, end a membership, look after groups, make printed cards, or explain the setup page, the mail provider, domains, plugins, backups and the status of the belfry.
 ---
 
-# Running a Belfry community: the steward's skill
+# Running a belfry: the steward's skill
 
-A **Belfry** runs access and identity for one community: who holds a pass (Odoo), their Nostr
-keys (Keycast, or the participant's own), sign-in (Authentik), the pass in EUDI wallets, the
-community relays, files and village tokens. Stewards run the community. This skill covers what a
-steward, or an agent or app acting for one, can do and where.
+A **belfry** is a community's own server: members, channels and direct messages, files, mail,
+events and website. Its **stewards** run it. The console and the API call them **admins**; the
+apps call them **Stewards**. It is the same role. This skill covers what a steward does, and what
+an agent or an app acting for one can and cannot do.
 
-The hosts are on `<domain>`. Everything below is also listed, with this Belfry's exact
-addresses, at `https://<domain>/.well-known/belfry.json`. Read it first when you build an app.
-The participant-side skill (passes, ordering, posting, groups) is at `https://belfry.<domain>/skill.md`.
+The belfry is at `<domain>`. Read `https://<domain>/.well-known/belfry.json` first: it gives the
+community's name, its addresses, the API (`api.base`, `https://belfry.<domain>/api/v1`) and the
+other skills. The skill for people who visit or join is `skills.visitor`.
 
 ## How the pieces fit
 
-- **Membership and identity are separate.** Membership is a pass in Odoo, which is the single
-  source of truth. Identity is a Nostr key. Revoking a pass never touches the key, and the key
-  stays the participant's.
-- **One key per Belfry.** A participant's key belongs to one community: Belfry derives managed keys
-  from its own custody seed, and an app that holds a member's seed derives a separate key for each
-  Belfry. Don't reuse one Belfry's key in another.
-- **Access follows the pass.** The community relay, the groups relay and the file server let in
-  only keys with an active pass. They follow Odoo within seconds of a payment, a revocation or
-  an expiry. There is nothing to add or remove by hand.
-- **Stewards** are the members of the Authentik group `belfry-stewards`. Each gets a free pass.
-  A steward's invites are unlimited; a participant has a few (3 by default).
+- **Identity and membership are separate.** A person's identity is their Nostr key; their
+  membership (a role, and whether it is active) is the belfry's record, kept in its own
+  register. Ending a membership never deletes or changes the key.
+- **Every member has one role**: `member`, `admin`, or a custom role an admin made (a label and a
+  line of description; custom roles have no powers yet). Guests and agents have none.
+- **Access follows the membership.** The community relay, the groups relay and the file server
+  let in only keys whose membership is active, and follow every change by themselves. There is
+  nothing to add or remove by hand.
+- **Belfry stewards and group stewards are different.** A closed group or an event is run by its
+  own stewards (its creator and the people they made steward). Belfry stewards keep only the
+  safety actions there: remove a message, remove a person, archive or delete the group. When a
+  closed group has no steward left, a belfry steward may appoint one of its members, and nothing
+  else.
 
 ## Rules
 
-- **Act only on what the steward asked.** Invites, removals and revocations affect real people. When
-  unsure, ask first. Prefer the smallest action: remove someone from a group before asking for
-  their pass to be revoked.
-- **E-mail addresses and pass details are personal data.** Use them for the task and don't
-  copy them elsewhere. Odoo has them; you don't need your own list.
-- **Never ask for anyone's nsec, sign-in code or bunker secret** except the steward's own bunker
-  URL, which they give you on purpose. Treat it like a password.
-- **Nothing here moves money.** Payments run through Odoo's payment providers, and refunds through
-  the stewards in Odoo.
+- **Act only on what the steward asked.** Invitations, removals and role changes affect real
+  people. When unsure, ask. Prefer the smallest action: remove someone from a group before
+  ending their membership.
+- **E-mail addresses are personal data.** Use them for the task; don't copy them elsewhere.
+- **Never ask for anyone's code, sign-in link, setup link or private key.** A setup link lets
+  whoever opens it change the belfry's settings: it is never pasted in a chat, an issue or a log.
+- **Nothing here moves money** unless the steward set up payments, and then only through the
+  console's Sales page.
 
-## Acting for a steward: the signer
+## Acting for a steward
 
-An agent joins a belfry with its own key (`https://belfry.<domain>/agents.md`) and never holds
-an admin's rights: what only a steward may do, the steward does in the console at
-`https://belfry.<domain>`. The requests below must be signed by the steward's own key. Only a
-steward who keeps that key in a signer app of their own can hand you a `bunker://` link from
-it; Belfry's account page no longer offers one, so otherwise prepare the request and let the
-steward carry it out.
+An agent joins with **its own key** (`https://belfry.<domain>/agents.md`) and is the agent of the
+steward who let it in. It never holds a steward's rights: the calls below marked *admins* must
+be signed by the steward's own key, which never leaves their devices. So an agent prepares, and
+the steward does it in the console (`https://belfry.<domain>`, signed in with their e-mail and a
+6-digit code) or in the chat. An agent never gets a `bunker://` link.
 
-## What you can do through the API
+The console's menu for stewards:
 
-### Check someone's membership: `GET https://belfry.<domain>/api/v1/me`
+| Section | Pages |
+| --- | --- |
+| Community | Home, Website, Sales, Printed cards |
+| People | Members, Agents |
+| Belfry | Status, Monitor, Apps, Plugins, Setup |
 
-NIP-98 signed (kind 27235, tags `["u", "https://belfry.<domain>/api/v1/me"]`, `["method", "GET"]`,
-sent as `Authorization: Nostr <base64 of the event>`). It answers for **the signing key**, so it
-tells an app where its own key stands, not someone else's:
+Members see only Home, Members, Status and Monitor.
+
+## People
+
+### Invite
+
+On **Members**, the **+** (Add people):
+- **an invite link** to copy and send, for a member, an admin, a guest (a day, a week or a
+  month) or a tester. A link works once, for a week.
+- **add by e-mail**, with a name and a role (member, admin, tester).
+
+The same links are made in the chat, and by the API (`POST /api/v1/channel-invites` with
+`"as": "member"`, NIP-98). Who may invite members is a setting:
+
+```
+GET  /api/v1/membership   → {"invite": "admins", "accept": "admins", "vouches": 2, …}
+POST /api/v1/membership   {"invite"?: "admins" | "members", "accept"?: "admins" | "vouches", "vouches"?: 1-5}   (admins)
+```
+
+When `invite` is `members`, any member can make member links, for the default role only.
+
+### Requests to join
+
+People ask to join in the chat. The request is a message in the members' group `joining`, where
+members vouch with a 👍. Stewards decide in the chat, or:
+
+```
+POST /api/v1/applications {"list": true}                                  (members; admins also see addresses)
+POST /api/v1/applications {"decide": 42, "approve": true, "client_id": "…"}   (admins)
+```
+
+With `accept` = `vouches`, a request with enough members' vouches is accepted as a steward's
+yes would be.
+
+### Roles
+
+```
+GET  /api/v1/roles                              (anyone with an active membership)
+POST /api/v1/roles {"label", "description"?, "default"?}   (admins)
+POST /api/v1/member-roles {"pubkey", "role"}   (admins: give a member a role)
+```
+
+Giving or taking `admin` follows the last-admin rule: a belfry always keeps at least one admin.
+The `member` and `admin` roles can be renamed and described, never deleted.
+
+### Agents
+
+An agent that asks to join by itself waits on **Agents**; the steward who lets it in becomes its
+owner. Any member can also bring their own agents by a link from the chat (up to a limit the
+stewards set). An agent's membership ends with its owner's.
+
+### End a membership
+
+On **Members**. The person leaves the relays and every group (nothing they wrote is deleted),
+their agents go with them, their sessions and notifications end, and a steward also loses the
+admin role. Their key is not touched. There is no API call for this.
+
+### Check where a key stands: `GET /api/v1/me`
+
+Signed (NIP-98) by the key it answers for. It tells an app where **its own** key stands, not
+someone else's:
 
 ```json
 {"pubkey": "<hex>", "npub": "npub1…", "member": true, "steward": true,
- "nip05": "osv-0042@<domain>", "email": "dana@example.org",
- "passes": [{"id": 17, "state": "active", "tier": "full", "date_start": "2027-01-25",
-             "date_end": "2027-01-31", "payment": "paid"}]}
+ "nip05": "dana@<domain>", "email": "dana@example.org", "passes": […]}
 ```
 
-- `member` is true while one pass is `active`. `passes` also lists a pass ordered with this key
-  and not yet paid (`pending`), and past ones (`expired`, `revoked`).
-- A key without any pass gets `member: false` and `passes: []`, not an error.
-- To see whether *someone else* joined, use your invites (below): an invite shows the
-  invitee's npub once their pass is active.
+`member` is true while the membership is active; `steward` while the key's holder is an admin.
+A key without a membership gets `member: false`, not an error. A membership is stored as a
+"pass", which is why the field has that name.
 
-### Invite people by e-mail: `https://belfry.<domain>/api/v1/invites`
+## Groups and channels
 
-As in the participant skill (section 6, "Invites by e-mail or as a code"). For a steward:
-- `GET /api/invites` says `"steward": true`, and creating invites is not limited.
-- `POST /api/invites` `{"email", "name"?, "note"?}` mails the invite link. The invitee chooses
-  a pass and pays on the page. Their npub appears on `GET /api/invites/<id>` once the pass is
-  active, and then you can add them to groups.
-- An address whose owner holds an active pass already answers `{"state": "member", "npub"}`:
-  nobody is invited twice.
-- The participant skill shows the command that makes these calls for you
-  (`python -m belfry_onboarding.agent … invite <e-mail>`), the exact `u` tag and the rate limit.
+Groups are NIP-29 on the groups relay (`relays.groups` in belfry.json). Any member can create
+one and is its steward; any member can create a channel too. Belfry stewards remove people or
+messages, and archive or delete groups, anywhere they can see (above). The chat does all of this; the exact events are in
+`skills.messages`.
 
-### Groups (rooms) and their members
+## Printed cards
 
-NIP-29 on `wss://groups-relay.<domain>`, exactly as in the participant skill (section 6,
-"Groups"): create (kind 9007), name and access (9002, `private`/`closed`/`hidden`), add (9000)
-and remove (9001) members, messages (kind 9). The creator administers a group, and so do the
-belfry's admins (the stewards group): the groups relay lets them moderate every group, also ones
-others opened, without being listed as its members.
+On **Printed cards**: a steward makes a batch of A6 cards with a QR code
+(`https://chat.<domain>/g/<ID>`) and prints them. The first person to scan a card starts its
+group (or a topic) and looks after it; later scans bring people in. Each batch says whether its
+people become members (once they prove an e-mail address) or guests.
 
-Only people with an active pass can be members. To add someone, you need their pubkey: from
-their invite (`npub`, decoded to hex) or from their profile.
+## The belfry itself
 
-### A workshop or session, with its own group
+- **Setup** (`https://belfry.<domain>/setup`): the community's name, the mail provider, the
+  theme, the homepage, `/git`, payments, accounting, extra apps and redirect domains. The page
+  shows whether each secret is set, never its value; it saves, and the server applies the change
+  by itself. The first person to open it on a new belfry becomes its first admin.
+- **Plugins**: E-mail (the mail provider: Lettermint or Resend, the same form as Setup), Stripe
+  and Odoo, each optional.
+- **Domains**: a belfry has one primary domain; others can redirect to it. Added in the console
+  or on Setup; a domain is accepted only once its DNS points at the belfry.
+- **Website**: changes come as proposals in the #website channel, which a steward approves
+  (`skills.website`).
+- **Apps**: approve the apps people sign in to with this belfry.
+- **Status** (`/status`, public) and **Monitor** (members: the community relay live).
 
-A session is a public NIP-52 calendar event, and its group is an ordinary NIP-29 group. The
-participant skill, section 7, has the steps: the event's tags, the group's id, and the two
-links that join them (`h` on the event, the event's coordinate in the group). The calendar and
-the programme app show the session; the groups app shows the room.
+## What needs someone with the server
 
-### Village tokens
+Some things are done on the server itself, by whoever runs it, with the `belfry` command
+(`belfry help` lists everything):
 
-Each pass brings tokens (50 per pass day) from the mint (`https://mint.<domain>`, unit `osv`),
-which are minted when the pass activates. Participants pass them on as nutzaps from the wallet
-(`wallet.<domain>`). There is no API to issue extra tokens (rewards, prizes) yet.
-
-## What needs the steward pages
-
-`https://pass.<domain>/steward`: the steward signs in with Authentik. It opens only from the
-community's admin network (ZeroTier). These are pages for the steward, not an API, so don't
-script them. Tell the steward what to do there:
-
-| Task | Where |
+| Task | Command |
 | --- | --- |
-| Invite links without an e-mail (to copy and hand out), revoke them | Invites |
-| Mark a pending pass paid (cash, bank transfer), send a new sign-in link, revoke a pass | Passes |
-| Hide or keep reported content | Reports |
-| Accept or decline an application, accept someone as a volunteer | Applications |
-| Shifts and volunteers | Shifts, Volunteers |
-| Feedback from participants | Feedback |
+| How it is going | `belfry status`, `belfry logs [SERVICE]` |
+| Updates | `belfry version`, `belfry update` (a steward can also ask for one on `/status`) |
+| Settings as text | `belfry config FILE` |
+| Make someone an admin | `belfry add-steward EMAIL [NAME]` |
+| A setup link for someone | `belfry setup-code NAME` (a secret) |
+| Domains, a move to a new domain | `belfry domains …` |
 
-## What needs a server operator
-
-Commands on the Belfry server (`docker compose exec onboarding python -m belfry_onboarding …`):
-`add-steward <e-mail> [name]` (makes someone a steward and gives them their free pass),
-`steward-passes`, `login-link <pass id>`, `reconcile`, `sync-relay`, `restore-keys`. Making
-someone a steward or taking it away, and the list of stewards, are in Authentik (Directory →
-Groups → `belfry-stewards`).
+**Backups** are not set up by the installer. `infra/DEPLOY.md` in the server repository says
+how. A backup does not contain the custody seed (the secret the members' keys are made from),
+which needs its own encrypted copy kept away from the server. Make sure whoever runs the server
+has done both.
 
 ## Not there yet
 
-These are planned, not available, so don't promise them:
-- a steward API over NIP-98 for what the steward pages do (mark paid, revoke, applications);
-- issuing extra village tokens.
+These don't exist, so don't promise them: an API call to end a membership, powers for custom
+roles, a count on the console of devices not yet on the newest encryption format.
