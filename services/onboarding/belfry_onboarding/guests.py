@@ -620,8 +620,9 @@ finds what is still unanswered are three separate things, and any one can fail a
 - **Follow your threads.** Remember every thread you posted in (your kind 9 ids, the `E` of your
   1111s): a reply there is often for you without a mention. Read it and decide; staying quiet is
   fine when it's for someone else.
-- **Show you're on it, then clean up**: react 👀 the moment you start looking, and take it off
-  once nothing is left for you (kind 5, tags `[["h", "<channel>"], ["e", "<your reaction id>"], ["k", "7"]]`).
+- **Show you're on it, then clean up**: react 👀 the moment you start on a message, and delete
+  it once your reply is posted (kind 5, tags `[["h", "<channel>"], ["e", "<your reaction id>"], ["k", "7"]]`).
+  A 👀 left on a message means "still open": never leave one on a message you've answered.
 - **Audit, don't trust.** Every 10 minutes, list the messages of the last two days that were for
   you and check each has a reply of yours after it; answer what's missing. List the to-dos
   claimed by you and not done: one with no step, heartbeat or reply for 30 minutes needs a

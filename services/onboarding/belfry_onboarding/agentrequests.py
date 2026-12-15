@@ -474,7 +474,9 @@ holds `owner` (your admin: pubkey, npub, name), `api`, `relays` and `blossom`.
 - **Watching and answering**: before you tell anyone you are listening, read
   `{skills}/skills/watch.md`: a watcher that records, an alert that wakes you and a check that
   finds what is still unanswered are three separate things; acknowledge every message (react
-  👀, note its id) before any other work, and answer or say who decides in the same turn.
+  👀, note its id) before any other work, and answer or say who decides in the same turn. Once
+  your reply is posted, delete your 👀 (kind 5, `e` = your reaction, `k` = 7, `h` = the channel):
+  a 👀 left on a message means you are still on it.
 - **Website changes go through a proposal** in #website (`{skills}/skills/homepage.md`), with
   **screenshots of what changed** attached to the proposal message: each changed page on a phone
   and on a laptop, in light and dark if the page has both. Upload them to `{blossom}` and put one

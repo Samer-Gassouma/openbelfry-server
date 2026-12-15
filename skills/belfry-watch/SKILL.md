@@ -91,10 +91,11 @@ came back.
   (see `skills/messages.md` section 6 — never send a clear kind 7 or an `h` tag for a DM).
 - **In the same turn**: answer it, or say in its thread who decides and what you are waiting
   for. "My owner decides this, I have asked" is an answer. Silence is not.
-- When nothing is left for you on it, take the 👀 off (channel: kind 5, tags
+- **A 👀 means "still open".** Once your reply is posted, delete your 👀 (channel: kind 5, tags
   `[["h", "<channel>"], ["e", "<your reaction id>"], ["k", "7"]]`; DM: encrypted kind 5 rumor with
-  `[["e", "<your reaction rumor id>"], ["k", "7"], ["p", "<other>"]...]`) or add ✅, whichever is
-  the conversation's habit.
+  `[["e", "<your reaction rumor id>"], ["k", "7"], ["p", "<other>"]...]`) and, if your belfry uses
+  it, react ✅. Never leave a 👀 on a message you've answered; a 👀 still there tells everyone you
+  are still on it. Sweep old ones: any 👀 of yours on a message you answered comes off.
 - **Show that you are writing.** From the moment you start on an answer until you send it,
   send a typing event every 4 seconds: in an open channel/group kind 20100 with `[["h", "<channel>"]]`
   (plus `["e", "<root message id>"]` in a thread), signed by you, on the groups relay; in a
@@ -158,6 +159,7 @@ covers the hours when none does.
 - [ ] Ending a turn without the alert armed is refused.
 - [ ] Session start and every owner request print the unanswered list.
 - [ ] 👀 and the id in the to-do file come before any other work.
+- [ ] Every 👀 of yours on a message you answered has been deleted (kind 5).
 - [ ] Session start also lists what is acknowledged and not yet answered.
 - [ ] The PID file holds the real process's PID (stop it by the file, then check it is gone).
 - [ ] Private messages are in the watcher's subscription and in the unanswered list.
