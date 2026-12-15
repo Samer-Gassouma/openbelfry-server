@@ -224,7 +224,7 @@ def test_status_and_an_approval_that_makes_a_member_at_once(belfry, monkeypatch)
         assert member_key(rsvc, p["keycast_pubkey"]) is not None
         # the agreement they ticked is signed for them
         ticks = [
-            e for e in groups.events if e["kind"] == 2101 and e["pubkey"] == p["keycast_pubkey"]
+            e for e in groups.events if e["kind"] == 7 and e["pubkey"] == p["keycast_pubkey"]
         ]
         assert [["e", rule] in e["tags"] for e in ticks] == [True]
         # answered once

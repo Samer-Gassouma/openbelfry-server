@@ -113,3 +113,68 @@ def test_a_relay_that_is_down_never_blocks_belfry_json(services, relay):
         assert r.status_code == 503 and r.json()["error"] == "unavailable"
         doc = c.get("/.well-known/belfry.json")
         assert doc.status_code == 200 and "charter" not in doc.json()
+
+
+def test_a_tick_is_a_thumbs_up_reaction_and_its_deletion_unticks():
+    """ONB-102 (2026-12-15): a 👍 reaction on the agreement; a kind 5 by its author removes it;
+    an older 2101 done still counts, the newest of the two decides."""
+    from belfry_onboarding import charter as ch
+
+    admin, ana, bo = "a" * 64, "b" * 64, "c" * 64
+    rule = {
+        "id": "r1",
+        "kind": 2100,
+        "pubkey": admin,
+        "created_at": 10,
+        "content": "Be kind",
+        "tags": [["t", ch.LIST_ID], ["h", ch.GROUP], ["each", "1"]],
+    }
+
+    def react(i, who, at, content="👍"):
+        return {
+            "id": i,
+            "kind": 7,
+            "pubkey": who,
+            "created_at": at,
+            "content": content,
+            "tags": [["e", "r1"], ["p", admin], ["k", "2100"], ["h", ch.GROUP]],
+        }
+
+    old = {
+        "id": "o1",
+        "kind": 2101,
+        "pubkey": bo,
+        "created_at": 20,
+        "content": "",
+        "tags": [["e", "r1"], ["action", "done"], ["t", ch.LIST_ID], ["h", ch.GROUP]],
+    }
+    undo = {
+        "id": "d1",
+        "kind": 5,
+        "pubkey": ana,
+        "created_at": 40,
+        "content": "",
+        "tags": [["e", "x1"], ["k", "7"], ["h", ch.GROUP]],
+    }
+    forged = {
+        "id": "d2",
+        "kind": 5,
+        "pubkey": admin,
+        "created_at": 50,
+        "content": "",
+        "tags": [["e", "x2"], ["k", "7"], ["h", ch.GROUP]],
+    }
+    out = ch.parse(
+        [
+            rule,
+            react("x1", ana, 30),
+            undo,
+            old,
+            react("x2", bo, 45),
+            forged,
+            react("x3", admin, 46, "🔥"),
+        ],
+        {admin},
+    )
+    assert set(out[0]["agreed"]) == {bo}  # ana took hers back; bo's stays; 🔥 is no tick
+    assert ch.tick_tags("r1", admin) == [["e", "r1"], ["p", admin], ["k", "2100"], ["h", ch.GROUP]]

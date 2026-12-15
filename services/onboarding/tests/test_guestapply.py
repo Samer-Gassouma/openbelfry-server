@@ -169,9 +169,9 @@ def test_accepting_makes_the_guest_a_member_on_the_same_key_and_ticks_the_charte
         ]
         assert tiers == ["member"]
         assert any(k == 1985 and ["l", "member", "belfry/guest"] in t for k, t in published)
-        ticks = [e for e in groups.events if e["kind"] == 2101 and e["pubkey"] == pk(gus)]
+        ticks = [e for e in groups.events if e["kind"] == 7 and e["pubkey"] == pk(gus)]
         # only the agreement whose words didn't change since they ticked it
-        assert [e["tags"] for e in ticks] == [charter.tick_tags(a1)]
+        assert [e["tags"][0] for e in ticks] == [["e", a1]]
         st = call(c, gus, "/applications", {"apply": "status"}).json()
         assert st["application"]["state"] == "accepted" and st["agreed"] == [a1, a2]
         r = call(c, ada, "/applications", {"decide": aid, "approve": True})
@@ -235,7 +235,7 @@ def test_the_web_form_asks_for_every_agreement_and_signs_them_after_the_invite(w
 
     done = guestapply.after_invite(rsvc, inv_id)
     assert done == [a1, a2]
-    assert [e for e in keycast.signed if e["kind"] == 2101][-1]["tags"] == charter.tick_tags(a2)
+    assert [e for e in keycast.signed if e["kind"] == 7][-1]["tags"][0] == ["e", a2]
     assert guestapply.after_invite(rsvc, inv_id) == []  # once
 
 

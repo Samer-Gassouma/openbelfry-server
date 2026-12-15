@@ -12,7 +12,9 @@ the admin who writes the first agreement), so no new kind is needed:
   content = the full title, ``about`` (missing: emptied) and ``order`` (missing: kept). When the
   title or the explanation changed, that edit's ``created_at`` becomes the agreement's **text
   time**. **Removal** = 2101 ``action`` ``delete`` by a belfry admin;
-- **a person's tick** = their own 2101 ``done`` / ``undone`` (latest per author wins); they
+- **a person's tick** = a 👍 reaction (kind 7, ``e`` = the agreement, ``k`` 2100, ``h``) since
+  2026-12-15 (ONB-102), un-ticked by a kind 5 deleting it; before, their own 2101 ``done`` /
+  ``undone``. Both are read; the latest per author wins; they
   agreed when the latest is ``done`` and not older than the text time (else it is *stale*);
 - **order**: ``order`` ascending (none last), then the 2100's ``created_at``, then id.
 
@@ -78,6 +80,9 @@ def _int(value: str | None) -> int | None:
         return None
 
 
+AGREE = {"👍", "+", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"}
+
+
 def parse(events: list[dict[str, Any]], admins: set[str]) -> list[dict[str, Any]]:
     """The agreements from EVENTS (2100 / 2101 of the charter's list), in order. Each:
     ``{"id", "title", "about", "order" (None = last), "author", "added", "text_at",
@@ -86,14 +91,33 @@ def parse(events: list[dict[str, Any]], admins: set[str]) -> list[dict[str, Any]
         (
             e
             for e in events
-            if e.get("kind") in (2100, 2101) and _tag(e, "t") == LIST_ID and _tag(e, "h") == GROUP
+            if (e.get("kind") in (2100, 2101) and _tag(e, "t") == LIST_ID and _tag(e, "h") == GROUP)
+            # a person's tick since 2026-12-15 (ONB-102): a 👍 reaction, or its deletion
+            or (e.get("kind") in (7, 5) and _tag(e, "h") == GROUP)
         ),
         key=lambda e: (int(e.get("created_at") or 0), str(e.get("id") or "")),
     )
     rules: dict[str, dict[str, Any]] = {}
     ticks: dict[str, dict[str, tuple[bool, int]]] = {}
+    reactions: dict[str, tuple[str, str]] = {}  # reaction id → (agreement, its author)
     for e in evs:
         at = int(e.get("created_at") or 0)
+        if e["kind"] == 7:
+            rid = _tag(e, "e")
+            if (
+                rid in rules
+                and (e.get("content") or "").strip() in AGREE
+                and _tag(e, "k") in (None, "2100")
+            ):
+                ticks.setdefault(rid, {})[e["pubkey"]] = (True, at)
+                reactions[e["id"]] = (rid, e["pubkey"])
+            continue
+        if e["kind"] == 5:
+            for t in e.get("tags", []):
+                hit = reactions.get(t[1]) if t[:1] == ["e"] and len(t) > 1 else None
+                if hit and hit[1] == e.get("pubkey"):  # only the reaction's author un-ticks
+                    ticks.setdefault(hit[0], {})[hit[1]] = (False, at)
+            continue
         if e["kind"] == 2100:
             if _tag(e, "each") != "1" or e.get("pubkey") not in admins or e["id"] in rules:
                 continue
@@ -242,14 +266,12 @@ def clean_ids(value: Any) -> list[str] | None:
 
 
 # ── their ticks, once they are members ──────────────────────────────────────────────────────
-def tick_tags(agreement: str) -> list[list[str]]:
-    return [
-        ["e", agreement],
-        ["action", "done"],
-        ["t", LIST_ID],
-        ["h", GROUP],
-        ["each", "1"],
-    ]
+def tick_tags(agreement: str, author: str = "") -> list[list[str]]:
+    """A tick is a 👍 reaction on the agreement (ONB-102, 2026-12-15; a 2101 done before)."""
+    tags = [["e", agreement]]
+    if author:
+        tags.append(["p", author])
+    return [*tags, ["k", "2100"], ["h", GROUP]]
 
 
 def publish_ticks(svc: Services, partner_id: int, agreed: list[str], asked_at: int) -> list[str]:
@@ -284,7 +306,14 @@ def publish_ticks(svc: Services, partner_id: int, agreed: list[str], asked_at: i
         if pubkey in current[a]["agreed"]:
             continue
         try:
-            event = sign({"kind": 2101, "created_at": now, "tags": tick_tags(a), "content": ""})
+            event = sign(
+                {
+                    "kind": 7,
+                    "created_at": now,
+                    "tags": tick_tags(a, current[a]["author"]),
+                    "content": "👍",
+                }
+            )
             relay.publish(event, sign)
             done.append(a)
         except Exception as exc:  # noqa: BLE001 — they can tick it themselves
