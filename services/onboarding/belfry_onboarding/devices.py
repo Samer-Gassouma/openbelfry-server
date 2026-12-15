@@ -25,7 +25,7 @@ chained by a counter and the id of the list before:
   account with no row and a relay that does not answer is left for the next check (never a
   second list 1).
 - **One at a time per account** (a lock): two binds at once give n and n + 1.
-- **Pace.** The community relay takes 60 events a minute from one address, and the service
+- **Pace.** The community relay takes 600 events a minute from one address, and the service
   shares its address with everything else it publishes: at most one list every
   ``PACE_SECONDS``, binds first.
 - **Switch.** ``DEVICE_LISTS`` (off by default): off, nothing is published and the check does

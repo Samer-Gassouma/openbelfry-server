@@ -342,13 +342,18 @@ def test_people_and_group_typing_and_receipt_helpers():
             "content": "",
         }
     )
-    evs = enc.people_typing(sk("d2"), tr, PM["K"], [K["sam"], K["lina"]], K["sam"], fixed("t1", 3300))
+    evs = enc.people_typing(
+        sk("d2"), tr, PM["K"], [K["sam"], K["lina"]], K["sam"], fixed("t1", 3300)
+    )
     assert len(evs) == 1, "one 28572 per other participant, none to self"
     assert evs[0]["kind"] == enc.TYPING
     assert evs[0]["tags"] == [["p", K["lina"]], ["d", enc.alias(PM["K"], K["lina"])]]
     seal, opened = enc.open_people_message(PM["k"], evs[0])
     assert opened == tr
-    assert enc.accept_people_message(evs[0], seal, opened, PM["key_people"], chains(lists)(K["sam"])) == "ok"
+    assert (
+        enc.accept_people_message(evs[0], seal, opened, PM["key_people"], chains(lists)(K["sam"]))
+        == "ok"
+    )
 
     rr = enc.with_id(
         {
@@ -359,7 +364,9 @@ def test_people_and_group_typing_and_receipt_helpers():
             "content": "",
         }
     )
-    revs = enc.people_receipt(sk("d2"), rr, PM["K"], [K["sam"], K["lina"]], K["sam"], fixed("r1", 3305))
+    revs = enc.people_receipt(
+        sk("d2"), rr, PM["K"], [K["sam"], K["lina"]], K["sam"], fixed("r1", 3305)
+    )
     assert len(revs) == 2
     for ev in revs:
         assert ev["kind"] == enc.MSG
@@ -382,4 +389,9 @@ def test_people_and_group_typing_and_receipt_helpers():
     gsigned = sign(sk("sam"), gtpl, AUX)
     gseal, gopened = enc.open_group_message(GM["k"], gsigned)
     assert gopened == gtr
-    assert enc.accept_group_message(gsigned, gseal, gopened, GM["group"], chain(V["signs_at"]["lists"])) == "ok"
+    assert (
+        enc.accept_group_message(
+            gsigned, gseal, gopened, GM["group"], chain(V["signs_at"]["lists"])
+        )
+        == "ok"
+    )

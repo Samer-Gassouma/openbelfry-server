@@ -545,7 +545,12 @@ def people_message(
     out = []
     for i, a in enumerate(people):
         once = (f.one_time if f and f.one_time else None) or _secrets.token_bytes(32)
-        tags = [["p", a], ["d", alias(K, a)], *([list(SILENT)] if a == me or receipt else []), *([list(RECEIPT)] if receipt else [])]
+        tags = [
+            ["p", a],
+            ["d", alias(K, a)],
+            *([list(SILENT)] if a == me or receipt else []),
+            *([list(RECEIPT)] if receipt else []),
+        ]
         content = nip44_encrypt(_conv(once, K), seal, _nonce(f, 100 + i))
         out.append(_signed(once, kind, _at(f), tags, content, f))
     return out
@@ -593,7 +598,12 @@ def group_message(
     for p in mentions:
         if is_key(p) and p not in ps:
             ps.append(p)
-    tags = [["h", group], ["d", K], *[["p", p] for p in ps], *([list(SILENT), list(RECEIPT)] if receipt else [])]
+    tags = [
+        ["h", group],
+        ["d", K],
+        *[["p", p] for p in ps],
+        *([list(SILENT), list(RECEIPT)] if receipt else []),
+    ]
     return {
         "kind": kind,
         "created_at": _at(f),
