@@ -522,9 +522,10 @@ def _listed_accounts(svc: Services) -> list[tuple[dict[str, Any], dict[str, Any]
 
 
 def _build(svc: Services) -> list[dict[str, Any]]:
-    from . import community, events, sitesessions
+    from . import community, events, personas, sitesessions
 
-    accts = _listed_accounts(svc)
+    ghosts = personas.keys(svc)  # a persona is never listed (ONB-98)
+    accts = [(a, v) for a, v in _listed_accounts(svc) if a["pubkey"] not in ghosts]
     if not accts:
         return []
     keys = [a["pubkey"] for a, _ in accts]

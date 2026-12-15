@@ -687,6 +687,10 @@ def send_summaries(svc: Services, frequency: str, until: int) -> dict[str, int]:
             if tags is None or "private" in tags:
                 continue  # gone, or a private group: nothing the belfry may summarise
             posts = channel_messages(svc, channel, since, until)
+            from . import personas
+
+            ghosts = personas.keys(svc)  # a persona's posts are in nobody's summary (ONB-98)
+            posts = [p for p in posts if p.get("pubkey") not in ghosts]
             if not posts:
                 continue
             partners = {int(p) for f in fs if (p := m2o_id(f.get("partner_id")))}

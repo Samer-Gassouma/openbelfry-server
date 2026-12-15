@@ -51,6 +51,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from . import personas
 from .clients.odoo import OdooError
 from .core import Services, m2o_id
 
@@ -1093,7 +1094,9 @@ def _iso(x: dt.datetime | dt.date | None) -> str | None:
     return x.isoformat().replace("+00:00", "Z")
 
 
-def public_json(svc: Services, ev: Event, viewer: str | None) -> dict[str, Any]:
+def public_json(
+    svc: Services, ev: Event, viewer: str | None, ghosts: bool = False
+) -> dict[str, Any]:
     """What anyone allowed to read the event sees; the online link only for those in it."""
     ppl = people(svc, ev)
     tks = tickets(svc, ev)
@@ -1172,7 +1175,8 @@ def public_json(svc: Services, ev: Event, viewer: str | None) -> dict[str, Any]:
         # who to SHOW as hosting it: the creator and co-hosts, no service keys
         "hosted_by": [
             {"pubkey": h, "name": _known(host_names, h), "slug": host_slugs.get(h)}
-            for h in shown_hosts(svc, ev)
+            # personas only to a steward who asked for them (ONB-98)
+            for h in personas.hide(svc, shown_hosts(svc, ev), ghosts)
         ],
         "tickets": [
             {
@@ -1183,7 +1187,7 @@ def public_json(svc: Services, ev: Event, viewer: str | None) -> dict[str, Any]:
             }
             for t in tks
         ],
-        "going": ppl.going(),
+        "going": len(personas.hide(svc, ppl.going_keys(), ghosts)),
         "community": _community_name(),
         "me": me,
         "viewer": me,  # the same block, under the name docs/checkin.md uses
@@ -2659,7 +2663,12 @@ def register(app: FastAPI) -> None:
             raise ApiError(404, "not_found", "No such event.")
         if not await retries.run(may_read, s, ev, who):
             raise ApiError(403, "members_only", "This event is for members.")
-        out = await retries.run(public_json, s, ev, who)
+        from . import personas
+
+        ghosts = await run_in_threadpool(
+            personas.shown_to, s, who or "", request.query_params.get("personas")
+        )
+        out = await retries.run(public_json, s, ev, who, ghosts)
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     @app.put(API + "/{d}/slug")

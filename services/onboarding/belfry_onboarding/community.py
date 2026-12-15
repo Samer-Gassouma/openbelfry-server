@@ -146,7 +146,7 @@ def people_html(svc: Services, pubkeys: list[str]) -> str:
     if not named:
         return "somebody" if len(rest) == 1 else f"{len(rest)} people"
     word = "one other" if len(rest) == 1 else f"{len(rest)} others"
-    return f'{E(", ".join(named))} and {word}'
+    return f"{E(', '.join(named))} and {word}"
 
 
 def names_for(svc: Services, pubkeys: list[str]) -> dict[str, str]:
@@ -332,7 +332,12 @@ def hex_keys(p: str) -> list[str]:
     return [k for k in p.split(",") if len(k) == 64 and all(c in "0123456789abcdef" for c in k)]
 
 
-async def relay_stream(svc: Services, flt: dict[str, Any] | list[dict[str, Any]], request: Request):
+async def relay_stream(
+    svc: Services,
+    flt: dict[str, Any] | list[dict[str, Any]],
+    request: Request,
+    show_personas: bool = False,
+):
     """Server-sent events from the members-only relay, read with the belfry's key (NIP-42).
 
     The belfry's key reads more than a member does (the relay serves it everyone's kinds
@@ -341,8 +346,10 @@ async def relay_stream(svc: Services, flt: dict[str, Any] | list[dict[str, Any]]
     event). An event that arrives after the stored ones (EOSE) carries when it was received."""
     from websockets.asyncio.client import connect
 
-    from . import monitor
+    from . import monitor, personas
 
+    # personas' events only for a steward who turned Show personas on (ONB-98)
+    ghosts = frozenset() if show_personas else personas.keys(svc)
     sign = belfry_signer(svc)
     source = monitor.sources(svc)[0]
     url = source.read_url
@@ -378,6 +385,8 @@ async def relay_stream(svc: Services, flt: dict[str, Any] | list[dict[str, Any]]
                 elif msg[0] == "EOSE" and msg[1] == "monitor":
                     live = True
                 elif msg[0] == "EVENT" and msg[1] == "monitor" and len(msg) > 2:
+                    if isinstance(msg[2], dict) and msg[2].get("pubkey") in ghosts:
+                        continue
                     out = monitor.shown(msg[2], source.id, live)
                     if out is not None:
                         yield monitor.sse(*out)

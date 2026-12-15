@@ -593,6 +593,15 @@ def register(app: FastAPI) -> None:
                     doc["agent_names"] = named
             except Exception as exc:  # noqa: BLE001
                 log.warning("belfry.json: agent names unknown: %s", exc)
+        # personas (ONB-98): apps leave these keys out unless a steward turned Show personas on
+        try:
+            from . import personas
+
+            ghosts = await run_in_threadpool(personas.keys, services)
+            if ghosts:
+                doc["personas"] = sorted(ghosts)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("belfry.json: personas unknown: %s", exc)
         # admins and agents change at once when someone changes them: clients revalidate every
         # time (cheap: 304 when nothing changed) instead of keeping a copy for 5 minutes
         body = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()

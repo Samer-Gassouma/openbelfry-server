@@ -418,9 +418,13 @@ def set_role(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]
     was_steward = target in st.stewards
     relay_fail = ApiError(503, "relay", "The group could not be reached. Try again.")
     if role == "admin":
-        if guests._is_agent(svc, target):
+        from . import personas
+
+        # a persona may be an event's co-host, as a member would (ONB-98); it has no e-mail
+        ghost = bool(event) and personas.is_persona(svc, target)
+        if guests._is_agent(svc, target) and not ghost:
             raise ApiError(409, "agent", "An agent can't be an admin.")
-        if not guests._saved_email(svc, target):
+        if not ghost and not guests._saved_email(svc, target):
             raise ApiError(409, "guest_not_saved", "This person has no e-mail address yet.")
         if appointing:
             from . import whois

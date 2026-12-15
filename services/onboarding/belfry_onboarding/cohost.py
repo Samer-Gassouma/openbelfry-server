@@ -109,8 +109,10 @@ def _member(svc: Services, pubkey: str) -> str:
     rows = svc.odoo.search_read(
         "belfry.pass",
         [["state", "=", "active"], ["keycast_pubkey", "=", pubkey]],
-        pass_fields(svc, "tier", "guest_agent"),  # Odoo has no guest_agent
+        pass_fields(svc, "tier", "guest_agent", "persona"),  # Odoo has neither
     )
+    if any(r.get("tier") == "agent" and r.get("persona") for r in rows):
+        return "member"  # a persona tries the belfry as a member would (ONB-98)
     if any(r.get("tier") == "agent" or r.get("guest_agent") for r in rows):
         return "agent"
     if any(r.get("tier") not in ("guest", "agent") for r in rows):

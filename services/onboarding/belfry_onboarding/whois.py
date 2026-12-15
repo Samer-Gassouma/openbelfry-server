@@ -127,8 +127,9 @@ def guest_tags(svc: Services, keys: list[str]) -> dict[str, list[str]]:
     return {k: held[p] for k, p in partner.items() if held.get(p)}
 
 
-def directory(svc: Services, caller: str) -> dict[str, Any]:
-    """Every member of the belfry, and the members' own agents (their member's key)."""
+def directory(svc: Services, caller: str, ghosts: Any = False) -> dict[str, Any]:
+    """Every member of the belfry, and the members' own agents (their member's key). Personas
+    only for a steward who asked (``"personas": true``, ONB-98), marked ``persona``."""
     from . import mentions, roles
     from .holder_invites import ApiError
 
@@ -141,6 +142,12 @@ def directory(svc: Services, caller: str) -> dict[str, Any]:
         owners = {a: o for a, o in svc.odoo.agent_owners().items() if known.get(a) == "agent"}
     except Exception:  # noqa: BLE001
         owners = {}
+    from . import personas
+
+    show = personas.shown_to(svc, caller, ghosts)
+    ghost_keys = personas.keys(svc)
+    if not show:
+        owners = {a: o for a, o in owners.items() if a not in ghost_keys}
     try:
         held = roles.members(svc)
     except Exception:  # noqa: BLE001
@@ -165,6 +172,7 @@ def directory(svc: Services, caller: str) -> dict[str, Any]:
         "agents": owners,
         "names": {a: names.get(a, "") for a in owners},
         "agent_names": _given(svc, owners),
+        **({"personas": sorted(a for a in owners if a in ghost_keys)} if show else {}),
     }
 
 
@@ -193,7 +201,7 @@ def register(app: FastAPI) -> None:
         except ValueError:
             data = None
         if isinstance(data, dict) and data.get("directory") is True:
-            got = await run_in_threadpool(directory, s, caller)
+            got = await run_in_threadpool(directory, s, caller, data.get("personas"))
             return JSONResponse(got, headers={"Cache-Control": "no-store"})
         keys = data.get("pubkeys") if isinstance(data, dict) else None
         if (

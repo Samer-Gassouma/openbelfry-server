@@ -1858,14 +1858,19 @@ def register(app: FastAPI) -> None:
 
     @app.get("/console/monitor/stream")
     async def monitor_stream(request: Request, author: str = "", kind: str = ""):
-        if await who(request) is None:
+        me = await who(request)
+        if me is None:
             return JSONResponse({"detail": "members only"}, status_code=401)
         from fastapi.responses import StreamingResponse
 
         from . import monitor as mon
+        from . import personas
 
+        show = bool(me["admin"]) and await run_in_threadpool(
+            personas.steward_shows, svc(request), me["partner"]
+        )
         return StreamingResponse(
-            community.relay_stream(svc(request), mon.filters(author, kind), request),
+            community.relay_stream(svc(request), mon.filters(author, kind), request, show),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )

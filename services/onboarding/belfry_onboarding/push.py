@@ -618,6 +618,11 @@ class Watcher:
         # senders" in the channel's menu, and nobody is told
         if e["kind"] == 9 and _tag(e, "mail-from") and _tag(e, "belfry-auth") not in ("", "pass"):
             return []
+        # a persona's message (ONB-98): nobody is told about a ghost
+        from . import personas
+
+        if personas.is_persona(self.svc, e.get("pubkey", "")):
+            return []
         rcpt = self._recipients(h, e["pubkey"])
         if not rcpt:
             return []

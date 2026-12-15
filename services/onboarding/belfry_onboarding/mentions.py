@@ -242,6 +242,11 @@ def collect(
                     if x.get("kind") == 9005 or x.get("pubkey") == by_id[t[1]]:
                         gone.add(t[1])
         events = [e for e in events if e.get("id") not in gone]
+    # a persona's mention is never mailed (ONB-98)
+    from . import personas
+
+    ghosts = personas.keys(svc)
+    events = [e for e in events if e.get("pubkey") not in ghosts]
     seen = relay.query([{"kinds": [30078], "authors": keys, "since": since, "limit": 5000}], sign)
     last_seen: dict[tuple[str, str], int] = {}
     for s in seen:
