@@ -382,6 +382,8 @@ PREVIEW_PATHS = re.compile(
     r"|checkout/invite/[^/]+"
     # who bought passes to give away for an event (patrons.py): public
     r"|patrons"
+    # the belfry's charter (public, read only): an application form shows it (votc, 2026-12-15)
+    r"|charter"
     r"|billing|offers|offers/[^/]+|events|events/[^/]+"
     # reading the public requests and an event's activity (webrequests.py); a comment is the
     # author's own, from the real site only: /requests/<id>/comments never matches
