@@ -14,8 +14,14 @@ tested against the apps' vector `tests/data/charter.json` (from belfry-ios `vect
   admin: content = the full title, `about` (missing: emptied), `order` (missing: kept). A changed
   title or explanation makes that edit's `created_at` the agreement's **text time**.
   **Removal**: 2101 `action` `delete` by a belfry admin.
-- **A person's tick**: their own 2101 `done` / `undone`; the latest per author wins; agreed when
-  it is `done` and `created_at` ≥ the text time (else stale: asked again).
+- **A person's tick** (since 2026-12-15, ONB-102): a NIP-25 reaction, kind 7, content `👍`,
+  tags `["e", <agreement id>]`, `["p", <agreement's author>]`, `["k", "2100"]`, `["h", "charter"]`,
+  by the person. Un-ticking = a NIP-09 kind 5 deleting that reaction (`e` = the reaction, `k` =
+  `7`, `h`). Agreed when the person has a live 👍 (or `+`) reaction on it with `created_at` ≥ the
+  text time (else stale: asked again, a new reaction).
+  **Before 2026-12-15** a tick was the person's own 2101 `done` / `undone` (latest per author
+  wins). Readers keep counting those as before; for one person the newest of their 2101 and
+  their reaction decides. Writers send only the reaction from now on.
 - **Order**: `order` ascending (none last), then the 2100's `created_at`, then id.
 
 ## For people who can't read the group
@@ -28,8 +34,8 @@ tested against the apps' vector `tests/data/charter.json` (from belfry-ios `vect
 ## Ticks signed by the belfry
 
 Someone who ticked agreements before they were in (a guest's request in the app,
-docs/membership.md; the web form `/apply`) gets, once they are a member, one 2101 `done` per
-ticked agreement that still exists and whose text time is not newer than their request,
+docs/membership.md; the web form `/apply`) gets, once they are a member, one 👍 reaction (kind 7, as above; a 2101 `done`
+before 2026-12-15) per ticked agreement that still exists and whose text time is not newer than their request,
 **signed as them through the signer** (Keycast, `community.member_signer`) and published on the
 groups relay in `charter`. A member who holds their own key (self custody) gets none: the
 signer can't sign for them; their app asks them. The ids published are kept on the application

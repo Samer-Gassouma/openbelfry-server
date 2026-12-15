@@ -278,3 +278,12 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   with the line "Scan a QR code to join a community or connect an existing account" (it was
   "Scan an invitation"). (Owner's words, 2026-12-14.)
 
+
+
+- **ONB-102** [all] Agreeing to a charter agreement is a 👍 reaction on it (NIP-25 kind 7 on the
+  agreement's 2100, in the `charter` group), not a to-do tick: readers accept the older 2101
+  `done` too, writers send only the reaction (docs/charter.md). Ticks given before someone is a
+  member (the app's request, the web form, a website application) are published as their
+  reactions through the signer once they are in. Owner, 2026-12-15, on how to record which
+  agreements an applicant accepted: "that should just be a ok or thumbsup reaction (always reuse
+  as much as possible existing kinds / nips)".
