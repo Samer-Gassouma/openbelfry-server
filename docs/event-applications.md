@@ -1,6 +1,8 @@
 # Applications to an event: an encrypted thread with the hosts
 
-Status: **contract, not built** (third revision, 2026-12-15, with the owner's go). Rules:
+Status: **contract; server part being built on this branch** (fourth revision, 2026-12-15: the
+belfry's device labels instead of device lists, no `no_key` fallback; the shape of the label
+agreed with the web). Rules:
 `docs/requirements/events.md` EV-73 … EV-86, `docs/requirements/encryption.md` ENC-61, ENC-63,
 ENC-64 (ENC-62 is replaced). Replaces the first version of this document (a thread the belfry
 could read, built on this branch in `eventapps.py`, never deployed): what stays from it is marked
@@ -116,9 +118,13 @@ The participant's app (any app) does:
    publishes the envelope, then sends the answers (one kind 1069, §11) as the thread's first
    message (8572, outer `["silent","1"]`), then `POST /events/<link>/application/sent` (the
    app's word: sets `answers_sent_at`, pushes the hosts "<Name> sent their answers").
-   - **The hosts group has no key yet** (no host device has been online since it was made): step
-     4 answers `no_key` with the hosts' current device lists, and the thread key is wrapped for
-     each host device directly (§6). Nothing waits.
+   - **The hosts group has no key yet**: step 4 answers `{"no_key": true}` and nothing else (no
+     device of a host is ever shown to a participant, ENC-26). The app **holds** the thread key
+     and the answers on the device ("Your answers are ready. They'll be sent as soon as a host
+     opens the app.") and asks again (on open, then every 15 minutes while open). The belfry
+     asks the hosts (push and mail, at most once a day per event) to open an app. Events made
+     or saved by an app that knows this contract have a key from the start (§5 "The first
+     key"); this wait is **known and only for older events**.
 
 Applying again while `pending` changes the ticket, the waitlist flag, `agreed` (**kept**); answers
 change by a new 1069 (EV-67b, until the event ends). After `declined` or `withdrawn` it becomes
@@ -134,45 +140,72 @@ A keypair `G` (public half `Gp`, secret `Gs`) for one private group's devices: t
 its members (their 8570 lists; readers included; guests' and website sessions too). One current
 `G` per group, numbered `n` = 1, 2, … .
 
+### The device label: the belfry's word that a device is a member's
+
+The belfry signs, with the **belfry key** (the key that signs the 8570 lists), a NIP-32 label
+naming **one** device:
+
+```
+kind 1985, pubkey = the belfry key
+tags: ["L", "belfry/device"], ["l", "member-device", "belfry/device"],
+      ["p", <account>], ["device", <device pubkey>], ["list", <account>, "<n of the list it is on>"],
+      ["h", <group>]
+content: ""
+```
+
+- Issued only for a device on its account's **current** list, and only when the account is a
+  member of `<group>` (the groups relay's 39002, or 39001 for an admin).
+- Same trust as the 8570 the belfry already signs; it adds no power, and it names one device: a
+  reader learns that this one device writes for this member, never how many devices anyone has
+  or which (ENC-26). Members' own devices still read their own lists.
+- A device gets its own label from `GET /api/v1/devices/proof?group=<g>` (NIP-98 by the device's
+  own key, §9). `GET /groups/<g>/key` returns a fresh label for the current key's maker.
+- **Readers check**: the belfry's signature; `device` == the signer it vouches for (the
+  `declare` of an announcement, the seal of a message); `p` is a member of the group per the
+  relay's 39002 / 39001; `h` == the group; `created_at` at most **37 days** old.
+
 ### Announcement and envelope: one event, format 3's group envelope extended
 
 ```
 kind 8571, pubkey = the maker's account (through its session, or as the account by the belfry
 for a website session, §7), groups relay
 tags: ["h", <group>], ["d", <Gp>], ["role", "group"], ["n", "<n>"], ["prev", <id of n-1>] (absent for n = 1),
-      ["maker", <maker device>], ["lists", <hash as §16.1>]
+      ["maker", <maker device>], ["proof", <the maker device's label, JSON>]
 content: JSON {
   <device pubkey>: nip44(conv(maker device secret, device pub), {"k": Gs, "K": Gp, "h": group, "n": n}),   ← one per device
   "maker": <maker device>,
-  "declare": <event kind 8571 signed by the MAKER DEVICE: tags [["h", group], ["d", Gp], ["n", n], ["prev", …]], content "", created_at = now>,
-  "proof": {"members": <the group's 39002, as zooid signed it>, "lists": [<current 8570 of every member, as the belfry signed it>]}
+  "declare": <event kind 8571 signed by the MAKER DEVICE: tags [["h", group], ["d", Gp], ["n", n], ["prev", …]], content "", created_at = now>
 }
 ```
 
 The entries are today's group envelope (encrypted.md §5, §16.1). New: `role`, `n`, `prev`,
-`declare`, `proof`.
+`declare`, `proof`. The `["lists", hash]` tag of §16.1 is gone from these envelopes.
 
 ### How anyone checks it (members and outsiders alike)
 
 1. `declare` is signed by `maker`, and names the same `h`, `d`, `n`, `prev`.
-2. `proof.members` is signed by the groups relay's own key (NIP-11 `self`, pinned as for all group
-   metadata) and lists the group's members.
-3. Each `proof.lists` event is signed by the belfry key (from `belfry.json`), one per member,
-   valid as an 8570 (§3), `n` not older than the newest the reader knows for that account.
-4. `maker` is a device on one of those lists.
-5. Members only: the entries match exactly the devices of those lists (§18.4); a member's device
-   also checks its own entry opens to `Gs` whose public half is `Gp`.
+2. `proof` is a valid device label (above) for `maker`, in this group.
+3. Members only: the entries match exactly the devices of the members' lists (§18.4); a member's
+   device also checks its own entry opens to `Gs` whose public half is `Gp`.
 
-**The current group key** = the valid announcement with the highest `n` whose `prev` chains to
-one the reader holds (or `n` = 1); among valid ones with the same `n`, the lowest event id. An
-announcement older than **37 days** is stale: an outsider does not start a thread with it (it
-falls back to device wraps, §6), a member rotates.
+**The current group key** = among valid announcements, the highest `n`; on the same `n` the
+**lowest event id**; when two candidates have different `prev`s, the one **chaining to what the
+reader holds** wins, the other is reported (as list forks, ENC-34). An announcement whose label
+is older than 37 days is stale: a participant does not start a thread with it and asks again
+(`GET /groups/<g>/key` gives a fresh label).
 
-**Who signs, and why**: a member's **device** (the `declare`), proven by the belfry's signed lists
-and the relay's signed member list. Not the belfry's groups key: an announcement the belfry signs
-would let a dishonest belfry put in a key of its own and read every new thread, invisibly. With
-this rule the belfry can only do it by adding a device to a member's list, which every device of
-that member shows (ENC-34): the same limit format 3 has today (encrypted.md §1).
+**Who signs, and why**: the making **device** (the `declare`), vouched for by the **belfry's
+label**. The belfry never holds `Gs` and cannot make an announcement valid without a device: to
+forge one it would have to put a device of its own on a member's list, which every device of that
+member shows (ENC-34), the same limit format 3 has today (encrypted.md §1).
+
+### The first key
+
+- An app that knows this contract, when a host creates or saves an event, asks the belfry for the
+  hosts group (`POST /events/<d>/hosts-group`, §9) and makes `n` = 1 at once from that host's
+  device.
+- Events made before, or by an app that does not know this: no key until a host's app that knows
+  it opens. The belfry asks the hosts (§4); participants hold their answers meanwhile.
 
 ### Rotation
 
@@ -207,9 +240,8 @@ content: JSON {
 
 - Own devices: from the starter's own list (`GET /me/devices`, §9: any session kind may read its
   own account's list).
-- **No group key yet**: instead of `g:<Gp>`, one entry per device of the hosts' lists that
-  `GET /groups/<hosts>/key` returned (`no_key`). When the hosts group gets its first key, any
-  host's device re-wraps (below).
+- **No group key yet**: the thread is not started; the starter holds `T` and the first
+  messages on the device until a key appears (§4, §5 "The first key").
 - A group member opens `g:<Gp>` with `conv(Gs, starter device)` using the `G` named by `for`.
 - Checks (every reader): the `maker` is a device of the starter's account (the participant's 8570
   is on the members relay, which hosts read; a participant reads its own); the thread group's
@@ -223,16 +255,17 @@ for `Tp` (encrypted.md §6). Typing 28572, receipts, files: as in any private gr
 member writes with `T`**, whoever made it (this replaces §17.8's "only your own account's keys"
 for threads).
 
-A reader checks each seal's signer is a device of the rumor's author: a host's device against the
-hosts' lists (members read them; the participant has them from the announcement's `proof`); the
-participant's device against the participant's 8570.
+Every 8572 in a thread or a group also carries `["proof", <label JSON>]` for its writing device
+(the seal's signer). A reader checks the seal's signer is a device of the rumor's author: against
+the label (anyone), or against the author's 8570 (members, who read lists). The participant
+never needs a host's list.
 
 ### When the group key changes
 
 - **A device or member added** (new `G`): any member's device publishes one more envelope for the
   same `T` (`role thread`, same `d`), with the `g:<new Gp>` entry only. The new co-host then reads
-  the whole thread, from its start. (This is what "re-encrypt for the new co-host" now means; it
-  replaces EV-67a's "shared only when a host chooses": to confirm with the owner, §15 Q1.)
+  the whole thread, from its start (EV-67a as changed: owner's answer 5, "an existing host can
+  also re-encrypt for the new co-host").
 - **A device or member removed**: the thread key **changes**: any member's device makes `T2`,
   wraps it for the new `Gp` and the participant's devices, publishes the envelope with
   `["prev-thread", <Tp>]`; later messages use `T2`. The removed one keeps what they fetched and
@@ -250,12 +283,14 @@ thread started with any group or person (§12, ENC-64 in general).
 
 - The community's website is an app (EV-84): a website session's browser key is a device
   (§10). With the web chat's encryption core as a library it applies, starts the thread, reads and
-  writes it, and, for a host, rotates group keys and re-wraps threads like any app.
+  writes it, and re-wraps a thread key for a newer group key (that needs no list). Making or
+  rotating a group key needs every member's list, which a website session can't read in this
+  version: a host's website leaves that to the host's other apps (§15 Q3).
 - What the website can't reach itself (it has no signer session and no relay connection as the
   account) goes through the belfry, which never sees inside: `GET /site/groups/<group>/events`
   (reading), `POST /site/groups/<group>/events` (the belfry wraps the website's device-signed
-  content in the group event signed as the account), and `GET /groups/<group>/key` (which also
-  gives the current lists a rotation needs).
+  content in the group event signed as the account), `GET /groups/<group>/key` and `GET
+  /devices/proof` (signed with the website session's key).
 - Website trust is accepted (owner, 2026-12-15): the website's code is the community's; no trust
   levels between apps.
 
@@ -283,7 +318,9 @@ acting as its account, unless said.
 |---|---|---|---|---|
 | anyone | `POST /events/<d>/apply` | `{"ticket", "agreed"?, "name"?, "email"?, "client_id"?}` | 200 `{"applied", "application", "thread", "hosts", "waitlist", "ticket"}` · 202 `code_sent` · 422 `private_answers` | changed |
 | the code's key | `POST /events/<d>/apply/verify` | `{"email", "code", "client"?, "device"?, "site"?}` | as EV-70 + `application`, `thread`, `hosts` | changed |
-| a participant of the event, or a member of the group | `GET /groups/<group>/key` | – | 200 `{"announcement": <8571>, "lists": [<8570>…]}` · 200 `{"no_key": true, "lists": [...]}` · 403 `not_allowed` | **new** |
+| a participant of the event, or a member of the group | `GET /groups/<group>/key` | – | 200 `{"announcement": <8571>, "proof": <fresh label for its maker>}` · 200 `{"no_key": true}` · 403 `not_allowed` | **new** |
+| a device key (chat, phone, website session) | `GET /devices/proof?group=<g>` | – | 200 `{"proof": <label>}` · 403 `not_member` · 404 `not_listed` | **new** |
+| a host of the event | `POST /events/<d>/hosts-group` | `{"client_id"?}` | 200 `{"group": "pod-hosts-…"}` | **new** |
 | any session | `GET /me/devices` | – | 200 `{"list": <the account's current 8570>}` | **new** |
 | participant | `POST /events/<link>/application/sent` | `{"client_id"?}` | 200 `{"answers_sent_at"}` | new |
 | applicant | `POST /events/<link>/application/withdraw` | `{"client_id"?}` | 200 `{"state": "withdrawn"}` · 409 `already_in` | new |
@@ -296,9 +333,13 @@ acting as its account, unless said.
 
 - `GET /groups/<group>/key` serves only `pod-hosts-` groups in this version, to: a member of the
   group, or an account with a record (application or ticket) for the group's event. It returns
-  the newest announcement as the relay holds it (the belfry reads it as the groups key; it can't
-  open an entry) and the current 8570 of every member. It shows the hosts' device keys and count
-  to the event's participants: the price of letting them start a thread without waiting.
+  the current announcement as the relay holds it (the belfry reads it as the groups key; it can't
+  open an entry; it checks `declare` and the maker's label as any reader would) and a fresh label
+  for its maker. Never a device list. No valid announcement: `{"no_key": true}`, and the hosts
+  are asked (push + mail, once a day per event).
+- `GET /devices/proof`: the caller's key is a device (a chat session's client key, a phone's, or a
+  website session's key); its account is found from the belfry's own records; the label is made
+  only while that device is on the account's current list and the account is in the group.
 - `POST /site/groups/…/events`: tags must hold `["h", group]` and `["d", …]`; the belfry checks
   membership and the kind, never the content.
 
@@ -310,7 +351,8 @@ Hosts also get `pubkey`, `email_known`.
 
 **Gone**: from the first version `answer` storage, comments, reactions and their endpoints, tables
 and mails; from the second revision `POST /device-lists`, "only hosts make keys", "Sharing earlier
-keys" (now §6's automatic re-wrap).
+keys" (now §6's automatic re-wrap); from the third the `proof` with every member's list and the
+`no_key` fallback with the hosts' lists.
 
 **Errors**: **kept** plus 409 `managed`, 409 `already_in`, 422 `private_answers`, 403
 `not_allowed`, 403 `not_member`, 409 `unsupported`.
@@ -327,8 +369,8 @@ keys" (now §6's automatic re-wrap).
     logout, idle prune, pass closed, the 10-session cap; `sitesessions.site_account` accepts a
     pending applicant's pass; `/sessions/removed` answers for a site key; `/api/me/sessions` shows
     them so Remove works).
-- A participant reads no one's list from the members relay: their own comes from `GET
-  /me/devices`, the hosts' from the announcement's `proof` (or `GET /groups/<hosts>/key`).
+- A participant reads no one's list: their own comes from `GET /me/devices`; a host's devices
+  are vouched for one at a time by labels (§5), never listed.
 - Hosts read the participant's list on the members relay as today.
 - No device list goes on any public relay; people conversations with a guest wait for the public
   relay (owner, 2026-12-15).
@@ -358,7 +400,9 @@ keys" (now §6's automatic re-wrap).
   from the hosts" (kind 9 with `["a", form]`) in every thread of the event. A holder without a
   thread gets one from the belfry first (§3) and starts it when they answer (§4 step 4).
 - "Hasn't answered N questions": computed by the hosts' apps from the current form and the
-  participant's newest 1069.
+  participant's newest 1069. Rulings (shared with the web): a newer 1069 **replaces** the earlier
+  one whole (no merging per field); a required field is unanswered when its response is missing,
+  empty or whitespace only, or (options) an empty set.
 
 ## 12. Mapping onto format 3, and the general rule
 
@@ -367,9 +411,11 @@ keys" (now §6's automatic re-wrap).
 | 8570 device lists, belfry-signed, members relay | unchanged; + site sessions and pending applicants |
 | 8571 group envelope: `h`, `d` = K, one entry per device | **group key** = the same envelope + `role group`, `n`, `prev`, `declare`, `proof` |
 | — | **thread key** = the same envelope kind with `role thread`, `for`, and an entry keyed `g:<Gp>` opened with the group's secret |
+| `["lists", hash]` on a group envelope | gone; `["proof", <belfry label for the maker>]` instead |
+| — | every 8572 in a thread or group carries `["proof", <label for the writing device>]` |
 | 8572 group message, seal by the device, `d` = K | unchanged, `d` = the thread key |
 | one current key **per writer**; send only with your own account's keys (§17.8) | one current group key per group; every member sends with the thread's key |
-| a sender reads every member's list before each send | only a rotating device reads lists; a starter needs the group's announcement |
+| a sender reads every member's list before each send | only a rotating device reads lists; a starter needs the group's announcement; device keys are vouched for one at a time by labels |
 | a new member reads from the next key a writer makes | a new member reads the thread from its start once re-wrapped (§6) |
 | 8572 / 8571 / 8573 / 8574 / 8575 / 28572 / 8576 | unchanged |
 
@@ -396,53 +442,47 @@ reactions; `kind`, `thread`, `hosts`, `answers_sent_at`, `withdrawn_at` added).
 
 ## 15. Still open
 
-1. **History for a co-host added later**: §6 re-wraps the thread key, so a new co-host reads the
-   whole thread from the start, automatically. EV-67a said nothing is shared automatically. To
-   confirm.
-2. **Hosts' device keys shown to participants**: `GET /groups/<hosts>/key` gives a participant the
-   hosts' 8570 lists (device public keys and how many), needed to check the announcement and for
-   the "no key yet" fallback. Format 3 never showed a correspondent's devices (ENC-26 shows only a
-   count on screen; the keys were already readable on the members relay by any member).
-3. **Rollback**: the belfry can serve an older announcement (never a forged one); the 37-day
-   staleness rule bounds it to keys at most that old, which may include a removed device.
-   Shorter schedule = smaller window, more rotations.
+1. **Rollback**: the belfry can serve an older announcement (never a forged one); the 37-day
+   label rule bounds it to keys at most that old, which may include a removed device. Shorter =
+   smaller window, more rotations.
+2. **Older events wait**: a participant of an event with no hosts key yet holds their answers
+   until a host opens an app that knows this contract (§4).
+3. **A host who only uses the website** can't make or rotate the hosts' group key (it needs the
+   members' lists). Later: the belfry could serve a group's members' lists to a member's website
+   session (members may read them; never to participants).
 
 ## 16. Risks, and the build order
 
 **Technical risks**
 
-- **Announcement forgery.** Needs a device on a member's belfry-signed list and the member on the
-  relay-signed 39002. The belfry holds both signing keys, so a dishonest belfry can forge by adding
-  a device to a member's list: visible on that member's devices (ENC-34), the same limit as format
-  3. A stale announcement can be served (§15 Q3). Not possible: an announcement by the belfry's
-  own key, by a non-member, or by the participant.
-- **Two devices rotating at once.** Same `n`: lowest id wins, deterministic for every reader;
-  the random wait makes it rare; the loser re-wraps its threads for the winner. Two different
-  `n + 1` built on different `prev`s cannot both chain: the one on the reader's known chain wins,
-  the other is reported (as forks of lists, ENC-34).
-- **A participant starts before the hosts group has a key.** The fallback wraps the thread key to
-  each host device from the lists (§6); the first host device online makes `G` and re-wraps every
-  such thread for it. A host who adds a device before `G` exists reads those threads only after
-  the re-wrap.
-- **A thread whose starter's own device list is not readable yet** (a pending applicant just after
-  the code): the app waits for its own device on `GET /me/devices` (at most 60 s, as §3 of
-  encrypted.md) before wrapping for its own devices; its current device is always wrapped.
+- **Announcement forgery.** Needs a device the belfry vouches for (its label) of a member of the
+  group. A dishonest belfry can make one only by putting a device of its own on a member's list,
+  visible on that member's devices (ENC-34): the same limit as format 3. It can serve an older
+  announcement (§15 Q1). It cannot sign one as the groups key, and a non-member or the
+  participant cannot make one.
+- **Two devices rotating at once.** Same `n`: lowest id wins for every reader; different `prev`s:
+  the one chaining to what the reader holds wins, the other is reported; the random wait makes it
+  rare; the loser re-wraps its threads for the winner.
+- **A participant starts before the hosts group has a key.** The participant's app holds the
+  thread key and the answers; the belfry asks the hosts; new events have a key from creation. A
+  known wait for older events only.
+- **A thread whose starter's own list is not readable yet** (a pending applicant just after the
+  code): the app waits for its own device on `GET /me/devices` (at most 60 s) before wrapping for
+  its own devices; its current device is always wrapped.
 - **Website as a device**: its keys live in the community's own website code (accepted).
-- **The groups relay serves a private group's 39000 to any relay member**: the group ids and names
+- **The groups relay serves a private group's 39000 to any relay member**: ids and names
   ("Hosts", "Application") show; nothing about the event or the person.
 
-**Recommended build order**
+**Build order**
 
-1. Shared vectors first (N-0): `vectors/group-key.json` (announcement checks, chains, ties,
-   staleness, entries vs lists), `vectors/thread-key.json` (envelope with `g:` entries, fallback
-   device entries, re-wrap, thread-key change), `vectors/forms.json` (30168 → fields, scope,
-   1069 merge, "hasn't answered"). Written by the web core, checked by the server's port
-   (`enc.py`) and later the phones.
-2. Server: records without answers, the two groups and their sync, `/groups/<g>/key`,
-   `/me/devices`, site group events, site sessions and pending applicants as devices, withdraw,
-   `/decide` from site sessions, mails and push. Deployed with everything inert for apps that
-   don't know it (no group is made before an event has a question or an application).
-3. Web core + web chat: group keys, threads, applying, the hosts' list, the question editor.
-4. The website (OSV / votc): the same core as a library.
-5. Phones (Android, then iOS, on the owner's word).
-6. Later: ordinary private groups on group keys, then DMs (§12).
+1. Shared vectors (N-0): `vectors/groupkeys.json` (labels, announcement checks, chains, ties,
+   staleness, thread envelopes with `g:` entries, re-wrap, thread-key change) and
+   `vectors/forms.json` (30168 → fields, scope, 1069 replacement, "hasn't answered"). Written by
+   the web core, checked by the server and later the phones.
+2. Server (this branch): records without answers, the hosts group and the thread groups and their
+   sync, `POST /events/<d>/hosts-group`, `GET /groups/<g>/key`, `GET /devices/proof`, `GET
+   /me/devices`, site group events, site sessions and pending applicants as devices, withdraw,
+   `/decide` from site sessions. Inert until an event has a question or an application, or a
+   host's app asks for the hosts group.
+3. Web core + web chat. 4. The websites. 5. Phones (owner's word). 6. Later: ordinary private
+   groups on group keys, then DMs.

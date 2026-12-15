@@ -194,9 +194,9 @@ Teaching page: the "How encryption works" explainer (private preview).
 - **ENC-63** [all] Every private group of devices has one current shared keypair, its group key,
   wrapped for every device of every member. It rotates at every change of its members' devices
   and on a schedule (30 days), and any member's device in any app may rotate it. Its current
-  public half is always findable, with proof: announced by the device that made it, checked
-  against the belfry-signed device lists and the relay-signed member list; never signed or held
-  by the belfry. Owner, 2026-12-15: "Each member device has its own nsec/npub pair, but there
+  public half is always findable, with proof: announced by the device that made it, vouched for
+  by a belfry-signed label naming that one device as a member's (never anyone's device list:
+  ENC-26); never signed or held by the belfry. Owner, 2026-12-15: "Each member device has its own nsec/npub pair, but there
   should be mostly only one shared nsec/npub per group of devices that rotates at every change in
   the list of devices or on a schedule. In any case, the idea is that it's always clear what's the
   latest npub of the group so anyone can start a new thread with the group". Applies to an

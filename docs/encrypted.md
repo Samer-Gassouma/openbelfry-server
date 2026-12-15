@@ -861,8 +861,10 @@ Owner, 2026-12-15, ENC-61, ENC-63, ENC-64, EV-84. Detail and wire: docs/event-ap
   the account.
 - **Group key** (ENC-63): one current keypair per private group of devices, in the group
   envelope (8571) with `["role","group"]`, a counter `n` + `prev`, a `declare` signed by the
-  making device and a `proof` (the relay-signed 39002, the belfry-signed 8570s), so anyone checks
-  it; rotated by any member's device on every device or member change and every 30 days.
+  making device and `["proof", <label>]`: a NIP-32 label (1985, `belfry/device`) signed by the
+  belfry key naming that one device as a member's, so anyone checks it without anyone's device
+  list; rotated by any member's device on every device or member change and every 30 days. Every
+  8572 in a thread or group carries the label of its writing device.
 - **Thread key** (ENC-64): made by whoever starts a thread; its 8571 (`["role","thread"]`) holds
   one entry `g:<group public key>` opened with the group's secret plus one per starter device;
   the thread's 8572s use it; every member writes with it (replaces §17.8 for threads).

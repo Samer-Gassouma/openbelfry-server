@@ -148,10 +148,11 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   secret. The belfry carries them and can never read them. The hosts' group is not deleted
   after the event. People can apply until the event ends, and perhaps up to two days after.
 - **EV-67a** [all] (owner, 2026-12-15, to the lead) The private answers are encrypted for the
-  group chat of the event's hosts. A co-host who is a guest is a co-host like any other and reads
-  them. A co-host added later sees earlier answers only when a host shares them (as earlier
-  messages are shared); nothing is shared automatically. Starting point: Friedger's proposal
-  docs/hosts-answers.md (open-belfry/server PR #2). Contract and build to come.
+  group of the event's hosts. A co-host who is a guest is a co-host like any other and reads
+  them. **A co-host added later reads the whole thread** (changed 2026-12-15 with the owner's
+  answer 5: "an existing host can also re-encrypt for the new co-host"; any host's device does it
+  when the hosts' group key changes). Before: "earlier answers only when a host shares them".
+  → docs/event-applications.md §6
 - **EV-67b** [all] (owner, 2026-12-15, to the lead) An application can be updated by its author:
   new versions are accepted until the event ends. After applying, the person gets one e-mail
   with the weeks/tickets and the PUBLIC answers only (the belfry never reads the private ones),
