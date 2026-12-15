@@ -37,6 +37,9 @@ from .sealed import is_key, pubkey_of, sign, valid_event, with_id
 log = logging.getLogger(__name__)
 
 LIST, KEY, MSG, PACK, ASK, ANSWER = 8570, 8571, 8572, 8573, 8574, 8575
+TYPING = 28572
+TYPING_RUMOR = 20100
+RECEIPT_RUMOR = 8576
 SEAL = 13
 MAX_LIST = 20
 MAX_PEOPLE_DEVICES = 100
@@ -49,6 +52,7 @@ FUTURE = 900
 SKEW = 300
 SERVICE = "service"
 SILENT = ["silent", "1"]
+RECEIPT = ["receipt", "1"]
 
 _N = re.compile(r"^[1-9][0-9]{0,8}$")
 
@@ -524,18 +528,51 @@ def _seal_for(device: bytes, r: dict, K: str, f: Fixed | None, i: int = 0) -> di
 
 
 def people_message(
-    device: bytes, rumor: dict, K: str, people: list[str], me: str, f: Fixed | None = None
+    device: bytes,
+    rumor: dict,
+    K: str,
+    people: list[str],
+    me: str,
+    f: Fixed | None = None,
+    *,
+    receipt: bool = False,
+    kind: int = MSG,
 ) -> list[dict[str, Any]]:
-    """§6 people: one 8572 per person (the sender's own copy silent)."""
+    """§6 people: one 8572 (or 28572 for typing) per person (sender's own copy silent; receipts add silent+receipt)."""
     r = with_id(rumor)
     seal = _json(_seal_for(device, r, K, f, 0))
     out = []
     for i, a in enumerate(people):
         once = (f.one_time if f and f.one_time else None) or _secrets.token_bytes(32)
-        tags = [["p", a], ["d", alias(K, a)], *([list(SILENT)] if a == me else [])]
+        tags = [["p", a], ["d", alias(K, a)], *([list(SILENT)] if a == me or receipt else []), *([list(RECEIPT)] if receipt else [])]
         content = nip44_encrypt(_conv(once, K), seal, _nonce(f, 100 + i))
-        out.append(_signed(once, MSG, _at(f), tags, content, f))
+        out.append(_signed(once, kind, _at(f), tags, content, f))
     return out
+
+
+def people_typing(
+    device: bytes,
+    rumor: dict,
+    K: str,
+    others: list[str],
+    me: str,
+    f: Fixed | None = None,
+) -> list[dict[str, Any]]:
+    """docs/typing.md §7: one 28572 per OTHER participant (none to self)."""
+    targets = [a for a in others if a != me]
+    return people_message(device, rumor, K, targets, me, f, kind=TYPING)
+
+
+def people_receipt(
+    device: bytes,
+    rumor: dict,
+    K: str,
+    people: list[str],
+    me: str,
+    f: Fixed | None = None,
+) -> list[dict[str, Any]]:
+    """docs/receipts.md §3: one silent+receipt 8572 per participant (sender's own copy included)."""
+    return people_message(device, rumor, K, people, me, f, receipt=True, kind=MSG)
 
 
 def group_message(
@@ -545,20 +582,34 @@ def group_message(
     group: str,
     f: Fixed | None = None,
     mentions: Iterable[str] = (),
+    *,
+    receipt: bool = False,
+    kind: int = MSG,
 ) -> dict[str, Any]:
-    """§6 group: one unsigned 8572 (h, d = K, p per mention)."""
+    """§6 group: one unsigned 8572 (or 28572 for typing) with h, d = K, p per mention."""
     r = with_id(rumor)
     ps: list[str] = []
     for p in mentions:
         if is_key(p) and p not in ps:
             ps.append(p)
-    tags = [["h", group], ["d", K], *[["p", p] for p in ps]]
+    tags = [["h", group], ["d", K], *[["p", p] for p in ps], *([list(SILENT), list(RECEIPT)] if receipt else [])]
     return {
-        "kind": MSG,
+        "kind": kind,
         "created_at": _at(f),
         "tags": tags,
         "content": _json(_seal_for(device, r, K, f, 0)),
     }
+
+
+def group_typing(
+    device: bytes,
+    rumor: dict,
+    K: str,
+    group: str,
+    f: Fixed | None = None,
+) -> dict[str, Any]:
+    """docs/typing.md §7: one unsigned 28572 for a private group (signed by the sender's account)."""
+    return group_message(device, rumor, K, group, f, kind=TYPING)
 
 
 def _open_seal(k: str, seal_json: str) -> tuple[dict, dict]:
@@ -578,7 +629,7 @@ def _open_seal(k: str, seal_json: str) -> tuple[dict, dict]:
 
 
 def open_people_message(k: str, msg: Any) -> tuple[dict, dict]:
-    if not valid_event(msg) or msg["kind"] != MSG:
+    if not valid_event(msg) or msg["kind"] not in (MSG, TYPING):
         raise ValueError("not a message")
     try:
         seal_json = nip44_decrypt(_conv(bytes.fromhex(k), msg["pubkey"]), msg["content"])
@@ -588,7 +639,7 @@ def open_people_message(k: str, msg: Any) -> tuple[dict, dict]:
 
 
 def open_group_message(k: str, msg: Any) -> tuple[dict, dict]:
-    if not valid_event(msg) or msg["kind"] != MSG:
+    if not valid_event(msg) or msg["kind"] not in (MSG, TYPING):
         raise ValueError("not a message")
     return _open_seal(k, msg["content"])
 

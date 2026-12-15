@@ -329,3 +329,57 @@ def test_a_person_with_no_list_or_no_device_is_held():
     )
     with pytest.raises(enc.Held):
         enc.people_events(None, sk("belfry"), r, [K["other"]], chains([*lists, empty]))
+
+
+def test_people_and_group_typing_and_receipt_helpers():
+    lists = PK["accept"][0]["lists"]
+    tr = enc.with_id(
+        {
+            "kind": enc.TYPING_RUMOR,
+            "pubkey": K["sam"],
+            "created_at": 3300,
+            "tags": [["p", K["lina"]]],
+            "content": "",
+        }
+    )
+    evs = enc.people_typing(sk("d2"), tr, PM["K"], [K["sam"], K["lina"]], K["sam"], fixed("t1", 3300))
+    assert len(evs) == 1, "one 28572 per other participant, none to self"
+    assert evs[0]["kind"] == enc.TYPING
+    assert evs[0]["tags"] == [["p", K["lina"]], ["d", enc.alias(PM["K"], K["lina"])]]
+    seal, opened = enc.open_people_message(PM["k"], evs[0])
+    assert opened == tr
+    assert enc.accept_people_message(evs[0], seal, opened, PM["key_people"], chains(lists)(K["sam"])) == "ok"
+
+    rr = enc.with_id(
+        {
+            "kind": enc.RECEIPT_RUMOR,
+            "pubkey": K["sam"],
+            "created_at": 3305,
+            "tags": [["p", K["lina"]], ["delivered", "3300"], ["read", "3300"]],
+            "content": "",
+        }
+    )
+    revs = enc.people_receipt(sk("d2"), rr, PM["K"], [K["sam"], K["lina"]], K["sam"], fixed("r1", 3305))
+    assert len(revs) == 2
+    for ev in revs:
+        assert ev["kind"] == enc.MSG
+        assert ev["tags"][-2:] == [["silent", "1"], ["receipt", "1"]]
+    _, ropened = enc.open_people_message(PM["k"], revs[1])
+    assert ropened == rr
+
+    gtr = enc.with_id(
+        {
+            "kind": enc.TYPING_RUMOR,
+            "pubkey": K["sam"],
+            "created_at": 3400,
+            "tags": [["h", GM["group"]]],
+            "content": "",
+        }
+    )
+    gtpl = enc.group_typing(sk("d2"), gtr, GM["K"], GM["group"], fixed("gt1", 3400))
+    assert gtpl["kind"] == enc.TYPING
+    assert gtpl["tags"] == [["h", GM["group"]], ["d", GM["K"]]]
+    gsigned = sign(sk("sam"), gtpl, AUX)
+    gseal, gopened = enc.open_group_message(GM["k"], gsigned)
+    assert gopened == gtr
+    assert enc.accept_group_message(gsigned, gseal, gopened, GM["group"], chain(V["signs_at"]["lists"])) == "ok"
