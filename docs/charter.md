@@ -21,7 +21,10 @@ tested against the apps' vector `tests/data/charter.json` (from belfry-ios `vect
   text time (else stale: asked again, a new reaction).
   **Before 2026-12-15** a tick was the person's own 2101 `done` / `undone` (latest per author
   wins). Readers keep counting those as before; for one person the newest of their 2101 and
-  their reaction decides. Writers send only the reaction from now on.
+  their reaction decides. Writers send only the reaction from now on, with one exception: when
+  someone's only tick is an old 2101 `done`, taking it back is a 2101 `undone` (there is no
+  reaction to delete). The reaction's target is its LAST `e` tag (NIP-25); a kind 5 unticks only
+  with `k` 7 or no `k`. Shared cases: `tests/data/charter.json` `reaction_cases` (from iOS).
 - **Order**: `order` ascending (none last), then the 2100's `created_at`, then id.
 
 ## For people who can't read the group
