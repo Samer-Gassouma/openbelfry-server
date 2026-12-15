@@ -824,6 +824,9 @@ conversation:
 - Apps: the conversation header shows the count of open to-dos and their state, and pulls down
   to the to-do list, the same rows as a channel's (one shape, UI-79). Activity lines in the feed
   follow CH-85.
-- Readers that don't know it drop it quietly (§30). Shared cases: `vectors/dm-todos.json`
-  (written by the web), extending `personal-todos.json`.
+- Readers that don't know it drop it quietly (§30). Shared cases: `vectors/dm-todos.json` on
+  open-belfry/chat main 08cf133 (sha256 29ee93de…4df76), extending `personal-todos.json`.
+  Rulings: `p` is exactly the conversation's people (missing or extra → dropped; a people
+  conversation is defined by its `p` set); unclaim / unassign clear the assignee only when it is
+  that person; apps compare kept / dropped, not the drop reason's words.
 
