@@ -296,7 +296,7 @@ def _plain(e: dict[str, Any]) -> str:
 def issues_url(svc: Services) -> str:
     from . import followers
 
-    return f"https://{followers.domain(svc)}/issues"
+    return f"https://{svc.settings.nip05_domain or followers.domain(svc)}/issues"
 
 
 def issues_channel(svc: Services) -> str:

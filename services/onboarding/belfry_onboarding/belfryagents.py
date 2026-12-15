@@ -296,7 +296,7 @@ def defaults(svc: Services, kind: str, steward_name: str) -> dict[str, str]:
             name=name or "an agent",
             first=first,
             community=community,
-            issues=f"https://{followers.domain(svc)}/issues",
+            issues=f"https://{svc.settings.nip05_domain or followers.domain(svc)}/issues",
         ),
     }
 
