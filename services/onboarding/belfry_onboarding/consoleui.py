@@ -216,13 +216,14 @@ box-sizing:border-box;border-top:1px solid var(--k-line);background:var(--k-col)
 .lhead{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
 .lhead > div{flex:1;min-width:0}.lhead .btn{flex:none;white-space:nowrap}
 .lcol > .swrow,.lcol > form.swrow{border-bottom:0;padding:14px 0 2px}
-.lhead h1{margin:2px 0 6px;font:700 28px/1.15 var(--font-sans);letter-spacing:-.01em;color:var(--k-ink)}
+.lhead{align-items:center}
+.lhead h1{margin:2px 0 2px;font:700 28px/1.15 var(--font-sans);letter-spacing:-.01em;color:var(--k-ink)}
 .lhead p{margin:0;font-size:15px;color:var(--k-mut)}
 .tick-c{width:28px;height:28px;border-radius:14px;flex:none;display:grid;place-items:center;box-sizing:border-box;border:1.5px solid var(--k-fb);background:var(--k-field);color:var(--k-mut)}
 .tick-c.done{border:0;background:var(--k-acc);color:var(--k-on)}
 .progress-k{height:6px;border-radius:3px;background:var(--k-soft);overflow:hidden;margin:14px 0 8px}
 .progress-k i{display:block;height:100%;background:var(--k-acc);border-radius:3px}
-.lsub{margin:0;font-size:15px;color:var(--k-mut)}
+.lsub{margin:4px 0 0;font-size:15px;color:var(--k-mut)}
 .lfoot{margin:22px 0 0;font-size:13px;line-height:1.5;color:var(--k-mut)}
 .lfoot a{color:inherit}
 .lcap{margin:22px 0 8px;font:600 12px/1.3 var(--font-sans);letter-spacing:.06em;text-transform:uppercase;color:var(--k-lab)}
@@ -328,8 +329,8 @@ def cols(list_html: str, column_html: str = "") -> str:
 
 
 def list_head(title: str, sub: str = "", action: str = "") -> str:
-    p = f"<p>{sub}</p>" if sub else ""
-    return f'<div class="lhead"><div><h1>{E(title)}</h1>{p}</div>{action}</div>'
+    p = f'<p class="lsub">{sub}</p>' if sub else ""
+    return f'<div class="lhead"><div><h1>{E(title)}</h1></div>{action}</div>{p}'
 
 
 def add_button(href: str, label: str) -> str:
