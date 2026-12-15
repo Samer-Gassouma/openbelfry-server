@@ -1098,6 +1098,13 @@ def public_json(svc: Services, ev: Event, viewer: str | None) -> dict[str, Any]:
     ppl = people(svc, ev)
     tks = tickets(svc, ev)
     host_names = names(svc, sorted(ev.hosts))
+    try:
+        from . import villagers
+
+        host_slugs = villagers.page_slugs(svc, set(ev.hosts) | set(shown_hosts(svc, ev)), viewer)
+    except Exception as exc:  # noqa: BLE001 — names without links then
+        log.info("events: host links not read: %s", type(exc).__name__)
+        host_slugs = {}
     inside = bool(viewer) and (
         viewer in ev.hosts
         or viewer in ppl.holders
@@ -1158,9 +1165,15 @@ def public_json(svc: Services, ev: Event, viewer: str | None) -> dict[str, Any]:
         "status": ev.status,
         "status_reason": ev.status_reason,
         # everyone who may run it (permissions); a name is empty when there is no profile
-        "hosts": [{"pubkey": h, "name": _known(host_names, h)} for h in sorted(ev.hosts)],
+        "hosts": [
+            {"pubkey": h, "name": _known(host_names, h), "slug": host_slugs.get(h)}
+            for h in sorted(ev.hosts)
+        ],
         # who to SHOW as hosting it: the creator and co-hosts, no service keys
-        "hosted_by": [{"pubkey": h, "name": _known(host_names, h)} for h in shown_hosts(svc, ev)],
+        "hosted_by": [
+            {"pubkey": h, "name": _known(host_names, h), "slug": host_slugs.get(h)}
+            for h in shown_hosts(svc, ev)
+        ],
         "tickets": [
             {
                 **t.public(ppl.taken(t.d)),

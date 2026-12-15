@@ -194,6 +194,7 @@ def test_an_agent_is_never_shown_as_a_host(rsvc, cw):
     with TestClient(create_app(rsvc)) as c:
         got = call(c, bea, "GET", f"/{D}").json()
         assert [h["pubkey"] for h in got["hosted_by"]] == [pk(bea)]
+        assert all("slug" in h for h in got["hosted_by"] + got["hosts"])
         assert pk(bot) in {h["pubkey"] for h in got["hosts"]}
     # an agent nobody owns and no co-host: nobody is named (never the agent)
     owners.clear()
@@ -224,3 +225,26 @@ def test_an_admins_agent_gives_an_event_a_plain_address(rsvc, cw):
             assert r.status_code == 403 and r.json()["error"] == "admins_only"
     finally:
         apps._admin_keys.update(at=0.0, keys=set())
+
+
+def test_host_links_follow_the_profile_rule(monkeypatch):
+    """hosted_by / hosts carry the slug only when the viewer may open that profile page
+    (villagers.answer's rule), so a website never links to a 403 (2026-12-15, osv)."""
+    from belfry_onboarding import eventchat, villagers
+
+    people = {"a": {"slug": "ann"}, "b": {"slug": "bob"}, "c": {"slug": "cam"}, "d": {}}
+    levels = {1: "public", 2: "listed", 3: "private"}
+    accts = {"a": {"partner": 1}, "b": {"partner": 2}, "c": {"partner": 3}}
+    monkeypatch.setattr(eventchat, "people", lambda svc, keys: people)
+    monkeypatch.setattr(villagers, "_account_of_key", lambda svc, k: accts.get(k))
+    monkeypatch.setattr(villagers, "_contact", lambda svc, partner: partner)
+    monkeypatch.setattr(villagers, "visibility_of", lambda row: levels[row])
+    keys = {"a", "b", "c", "d"}
+    for viewer, villager, want in (
+        (None, False, {"a": "ann", "b": "bob", "c": None, "d": None}),
+        ({"partner": 3}, False, {"a": "ann", "b": "bob", "c": "cam", "d": None}),
+        ({"partner": 9}, True, {"a": "ann", "b": "bob", "c": "cam", "d": None}),
+    ):
+        monkeypatch.setattr(villagers, "caller", lambda svc, key, v=viewer: v)
+        monkeypatch.setattr(villagers, "is_villager", lambda svc, acct, x=villager: x)
+        assert villagers.page_slugs(None, keys, "k") == want

@@ -140,6 +140,9 @@ everything about the event: which version is the event (the newest by a host), s
 tickets and their deletions, `PUT /<d>/slug`, `/decide`, `/group-roles`, `/group-meta`,
 co-host links and invitations, meeting guests, `may_check_in` (hosts, co-hosts and stewards;
 not a belfry admin who doesn't host), and the API's `hosts`, `hosted_by`, `me.host`, `me.roles`.
+Each entry of `hosts` and `hosted_by` is `{"pubkey", "name", "slug"}`; `slug` is the person's
+profile page (`/villagers/<slug>`) only when the caller may open it (the rule of
+`GET /villagers/<slug>`), else null, so a page never links to a 403 (2026-12-15).
 Any host (the creator or a co-host) changes any co-host's role, removal included; the creator
 can't be made member / steward or removed (409 `always_admin`), so an event always keeps a host.
 The apps' "Remove as co-host" sets role `member` (still attending: ticket / RSVP and the chat

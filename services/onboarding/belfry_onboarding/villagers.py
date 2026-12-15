@@ -430,6 +430,35 @@ def answer(svc: Services, slug: str, key: str | None) -> dict[str, Any]:
     return profile(svc, acct, slug.lower(), viewer, partial=not full)
 
 
+def page_slugs(svc: Services, keys: set[str], key: str | None) -> dict[str, str | None]:
+    """The profile-page slug of each key as the signed-in KEY (or nobody) may open it, else
+    None: the same rule as ``answer``, so a page never links to a 403 (2026-12-15, osv)."""
+    from . import eventchat
+
+    if not keys:
+        return {}
+    found = eventchat.people(svc, keys)
+    viewer = caller(svc, key)
+    villager = is_villager(svc, viewer)
+    out: dict[str, str | None] = {}
+    for k in keys:
+        slug = (found.get(k) or {}).get("slug")
+        if not slug or villager:
+            out[k] = slug or None
+            continue
+        try:
+            acct = _account_of_key(svc, k)
+        except Exception:  # noqa: BLE001 — no link then
+            acct = None
+        if acct is None:
+            out[k] = None
+            continue
+        mine = viewer is not None and viewer["partner"] == acct["partner"]
+        level = visibility_of(_contact(svc, acct["partner"]))
+        out[k] = slug if (mine or level in ("public", "listed")) else None
+    return out
+
+
 # ── the public list ─────────────────────────────────────────────────────────────────────────
 def _latest(found: list[dict[str, Any]], kind: int) -> dict[str, dict[str, Any]]:
     """The newest event of KIND per author, its content as a dict."""
