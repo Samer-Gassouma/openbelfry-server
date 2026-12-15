@@ -1012,15 +1012,29 @@ def _scroll_tables(body: str) -> str:
 
 
 def frame(
-    title: str, current: str, who: dict[str, Any] | None, body: str, panels: bool = False
+    title: str,
+    current: str,
+    who: dict[str, Any] | None,
+    body: str,
+    panels: bool = False,
+    layout: str = "",
 ) -> str:
     """A console page. Signed-in people get the side menu (a drawer on phones); visitors the bar
     with Sign in. Fixed text, the settings and the viewer only: nothing from the URL. PANELS: the
-    page draws its own panels (cardsconsole.py), so it is not put inside one."""
-    from . import theme
+    page draws its own panels (cardsconsole.py), so it is not put inside one. LAYOUT ``cols``:
+    a list column and the column opened to its right (consoleui.cols), over the drawing."""
+    from . import consoleui, theme
     from .claim import TEST_NOTICE
 
-    inner = body if current == "/" or panels else f'<div class="panel">{_scroll_tables(body)}</div>'
+    inner = (
+        body
+        if current == "/" or panels or layout == "cols"
+        else f'<div class="panel">{_scroll_tables(body)}</div>'
+    )
+    page_cls = "page"
+    if layout == "cols":
+        page_cls = "page kcols" + (" open" if 'class="rcol"' in body else "")
+    style = STYLE + HOME_STYLE + SHELL_STYLE + consoleui.STYLE + consoleui.brand_style()
     t = theme.current()
     links = "".join(f'<a href="{E(h)}">{E(text)}</a>' for h, text in t.links)
     # the console has no footer on a belfry of its own; a community's theme folder may bring one
@@ -1031,7 +1045,7 @@ def frame(
     )
     if who is None:
         page_ = f'<div class="shell anon"><div class="content"><div class="page">{topbar(None)}{inner}</div>{foot}</div></div>'
-        return theme.frame(title, STYLE + HOME_STYLE + SHELL_STYLE + page_, TEST_NOTICE, bare=True)
+        return theme.frame(title, style + page_, TEST_NOTICE, bare=True)
     shown = title if current != "/" else "Home"
     page_ = f"""<div class="shell">
 <input type="checkbox" id="nav-open" class="nav-toggle" tabindex="-1" aria-hidden="true">
@@ -1041,8 +1055,8 @@ def frame(
 <header class="mbar"><label for="nav-open" class="icon-btn menu-btn" role="button" tabindex="0"
 aria-label="Open the menu" aria-controls="side" aria-expanded="false">{icon("menu")}</label>
 {logo_img(cls="mlogo")}<b>{E(shown)}</b></header>
-<div class="page">{inner}</div>{foot}</div></div>{SHELL_SCRIPT}"""
-    return theme.frame(title, STYLE + HOME_STYLE + SHELL_STYLE + page_, TEST_NOTICE, bare=True)
+<div class="{page_cls}">{inner}</div>{"" if layout == "cols" else foot}</div></div>{SHELL_SCRIPT}{consoleui.SCRIPT}"""
+    return theme.frame(title, style + page_, TEST_NOTICE, bare=True)
 
 
 def mail_state(s: Any) -> tuple[str, str]:

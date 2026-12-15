@@ -32,11 +32,13 @@ from starlette.concurrency import run_in_threadpool
 
 from . import belfryagents as ba
 from . import console, flash, personas
+from . import consoleui as ui
 from .core import Services, m2o_id
 
 log = logging.getLogger(__name__)
 
 PATH = "/agents"
+NEW = f"{PATH}/new"
 OPENROUTER_KEYS = "https://openrouter.ai/keys"
 
 # the extra icons these boards draw (stroke icons, like console.ICONS)
@@ -51,6 +53,8 @@ ICONS = {
     "person": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     "shield": '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/>',
     "bot": console.ICONS["agents"],
+    "globe": console.ICONS["website"],
+    "help": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
     "check": '<path d="m5 12 5 5 9-10"/>',
     "plus": console.ICONS["plus"],
     "close": console.ICONS["close"],
@@ -67,18 +71,15 @@ def icon(name: str, size: int = 18) -> str:
     )
 
 
-STYLE = """<style>
+# the windows of the Welcome page (welcomepage.py); the console's pages use consoleui's columns
+STYLE = (
+    ui.TOKENS
+    + ui.TOGGLE_STYLE
+    + """<style>
 .ag{max-width:880px}
 .ag-head{display:flex;align-items:flex-start;gap:16px;justify-content:space-between;flex-wrap:wrap}
 .ag-head h1{margin:0 0 4px}.ag-head p{margin:0;color:var(--fg-muted)}
 .ag-tools{display:flex;gap:10px;align-items:center}
-.sw{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:.92rem;cursor:pointer;
-background:none;border:0;color:var(--fg);padding:6px 4px}
-.sw .tr{width:38px;height:22px;border-radius:11px;background:var(--border);position:relative;flex:none}
-.sw .tr::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:8px;
-background:#fff;transition:left .15s}
-.sw[aria-checked=true] .tr{background:var(--accent)}.sw[aria-checked=true] .tr::after{left:19px}
-.sw[disabled]{opacity:.45;cursor:not-allowed}
 .ag h2.cap{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-muted);
 margin:26px 0 8px;font-family:var(--font-sans)}
 .ag-list{border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden}
@@ -160,6 +161,7 @@ padding:4px 10px;font-size:.9rem;cursor:pointer}
 .ag-actions form{margin:0}
 .ag-danger{color:#c62828}
 </style>"""
+)
 
 
 def _json_script(element_id: str, data: Any) -> str:
@@ -504,11 +506,30 @@ def _whose(svc: Services, agent: dict[str, Any]) -> str:
 
 
 def _state(agent: dict[str, Any]) -> str:
+    """The status of an agent the belfry runs, as the list's chip."""
     if agent.get("state") == "running":
-        return '<span class="st run">Running</span>'
+        if agent.get("persona"):
+            return ui.chip("Persona", "dash")
+        return ui.chip("Running", "ok")
     if agent.get("why"):
-        return f'<span class="st bad">{E(ba.WHY.get(agent["why"], "Paused"))}</span>'
-    return '<span class="st">Paused</span>'
+        return ui.chip(ba.WHY.get(agent["why"], "Paused"), "bad")
+    return ui.chip("Paused")
+
+
+# the tile of each kind of agent (boards console_new-agents*): its icon and colour
+TYPE_TILE = {
+    "webmaster": ("globe", "tone-0"),
+    "support": ("help", "tone-1"),
+    "personal": ("person", "tone-3"),
+    "persona": ("ghost", "ghost"),
+    "custom": ("bot", "tone-4"),
+}
+
+
+def _tile(kind: str, picture: str = "") -> str:
+    ic, cls = TYPE_TILE.get(kind, ("bot", "tone-2"))
+    inner = f'<img src="{E(picture)}" alt="">' if picture else icon(ic, 18)
+    return f'<span class="ltile {cls}" aria-hidden="true">{inner}</span>'
 
 
 def elsewhere(svc: Services) -> list[dict[str, Any]]:
@@ -556,7 +577,8 @@ def _elsewhere_channels(svc: Services, keys: list[str]) -> dict[str, list[str]]:
     return out
 
 
-def page_html(svc: Services, who: dict[str, Any], msg: str = "", err: str = "") -> str:
+def list_html(svc: Services, who: dict[str, Any], current: str = "") -> str:
+    """The list column: Add an agent, Show personas, the requests, then the agents."""
     show = personas.steward_shows(svc, int(who["partner"]))
     names = dict(ba.channels(svc))
     waiting = svc.odoo.agent_requests("pending")
@@ -566,123 +588,281 @@ def page_html(svc: Services, who: dict[str, Any], msg: str = "", err: str = "") 
     if not show:
         run = [a for a in run if not a.get("persona")]
     away = elsewhere(svc)
-    away_chans = _elsewhere_channels(svc, [a["pubkey"] for a in away])
     csrf = E(who.get("csrf") or "")
-    note = (f'<p class="ok" role="status">{E(msg)}</p>' if msg else "") + (
-        f'<p class="bad" role="alert">{E(err)}</p>' if err else ""
-    )
     toggle = (
-        f'<form method="post" action="/agents/personas"><input type="hidden" name="csrf" '
-        f'value="{csrf}"><input type="hidden" name="show" value="{"" if show else "1"}">'
-        f'<button class="sw" type="submit" role="switch" aria-checked="{"true" if show else "false"}"'
-        f'><span class="tr"></span>Show personas</button></form>'
+        f'<form method="post" action="/agents/personas" class="swrow"><input type="hidden" '
+        f'name="csrf" value="{csrf}"><input type="hidden" name="show" value="{"" if show else "1"}">'
+        '<span><b>Show personas</b></span><button class="sw" type="submit" role="switch" '
+        f'aria-checked="{"true" if show else "false"}" aria-label="Show personas">'
+        '<span class="tr"></span></button></form>'
     )
-    add = (
-        '<button type="button" class="btn ag-add-wide" data-open="agent-win">Add an agent</button>'
-        '<button type="button" class="icon-plain ag-add-mini" data-open="agent-win" '
-        f'aria-label="Add an agent">{icon("plus", 22)}</button>'
+    head = ui.list_head(
+        "Agents", "Helpers that answer in your channels.", ui.add_button(NEW, "Add an agent")
     )
-    head = f"""<div class="ag-head"><div><h1>Agents</h1><p>Helpers that answer in your channels.
-Each says it is an agent, and whose.</p></div><div class="ag-tools">{toggle}{add}</div></div>"""
     if not waiting and not run and not away and not hidden:
-        body = f"""{head}{note}<div class="ag-list ag-empty"><h2>No agents yet</h2>
-<p class="muted">Create one the belfry runs for you, or invite one you already run.</p>
-<p><button type="button" class="btn" data-open="agent-win">Add an agent</button></p></div>"""
-        return f'<div class="ag">{body}</div>'
+        return f"""{head}{toggle}<div class="ag-empty"><h2>No agents yet</h2>
+<p>Create one the belfry runs for you, or invite one you already run.</p>
+<p><a class="btn" href="{NEW}">Add an agent</a></p></div>"""
     reqs = ""
     if waiting:
         rows = []
         for r in waiting:
             owner, _since = _admin_name(svc, r.get("route") or "")
-            whose = f"{owner}'s agent" if owner else "An agent"
-            asks = f"Asks to join as {owner}'s agent." if owner else "Asks to join as your agent."
+            asks = f"Asks to join as {owner}'s agent" if owner else "Asks to join as your agent"
+            href = f"{PATH}/requests/{int(r['id'])}"
             rows.append(
-                f'<a class="ag-row" href="/agents/requests/{int(r["id"])}"><span class="ag-pic">'
-                f'{_initial(r.get("name") or "")}</span><span class="ag-main"><b>'
-                f'{E(r.get("name") or "An agent")}</b><span class="st wait">Waiting for approval'
-                f'</span><p>{E(asks)}</p><span class="ag-meta"><span>{E(whose)}</span>'
-                f"<span>Runs elsewhere</span><span>Asked {E(_when(r.get('create_date') or ''))}"
-                f'</span></span></span><span class="ag-chev">{icon("chev")}</span></a>'
+                ui.lrow(
+                    href,
+                    _tile("request"),
+                    r.get("name") or "An agent",
+                    asks,
+                    ui.chip("Waiting", "wait"),
+                    current == href,
+                )
             )
-        reqs = (
-            f'<h2 class="cap">Asking to join · {len(waiting)}</h2>'
-            f'<div class="ag-list">{"".join(rows)}</div>'
-        )
+        reqs = f'<p class="lcap">Asking to join · {len(waiting)}</p><div class="lrows">{"".join(rows)}</div>'
     rows = []
     for a in run:
-        ghost = " ghost" if a.get("persona") else ""
-        mark = '<span class="persona">Persona</span>' if a.get("persona") else ""
-        pic = f'<img src="{E(a["picture"])}" alt="">' if a.get("picture") else _initial(a["name"])
-        desc = f"<p>{E(a.get('description') or '')}</p>" if a.get("description") else ""
+        href = f"{PATH}/run/{int(a['pass_id'])}"
+        sub = a.get("description") or _listens_text(svc, a, names)
         rows.append(
-            f'<a class="ag-row" href="/agents/run/{int(a["pass_id"])}"><span class="ag-pic{ghost}">'
-            f'{pic}</span><span class="ag-main"><b>{E(a["name"])}</b>{mark}{_state(a)}{desc}'
-            f'<span class="ag-meta"><span>{E(_whose(svc, a))}</span><span>Runs on this belfry'
-            f"</span><span>{E(_listens_text(svc, a, names))}</span></span></span>"
-            f'<span class="ag-chev">{icon("chev")}</span></a>'
+            ui.lrow(
+                href,
+                _tile(
+                    "persona" if a.get("persona") else a.get("type") or "", a.get("picture") or ""
+                ),
+                a["name"],
+                sub,
+                _state(a),
+                current == href,
+            )
         )
+    away_chans = _elsewhere_channels(svc, [a["pubkey"] for a in away])
     for a in away:
         chans = " ".join(
             "#" + names.get(c, c) for c in sorted(set(away_chans.get(a["pubkey"], [])))
         )
         owner = f"{a['owner']}'s agent" if a["owner"] else "A member's agent"
-        rows.append(
-            f'<div class="ag-row"><span class="ag-pic">{_initial(a["name"])}</span>'
-            f'<span class="ag-main"><b>{E(a["name"])}</b><span class="st run">Running</span>'
-            f'<span class="ag-meta"><span>{E(owner)}</span><span>Runs elsewhere</span>'
-            f"{f'<span>{E(chans)}</span>' if chans else ''}</span></span></div>"
-        )
+        sub = f"{owner} · runs elsewhere" + (f" · {chans}" if chans else "")
+        rows.append(ui.lrow("", _tile("away"), a["name"], sub, ui.chip("Running", "ok")))
     community = (svc.settings.community_name or "").strip() or "this belfry"
-    count = len(run) + len(away)
-    hidden_line = (
-        (
-            '<div class="ag-hidden">1 persona hidden. Turn on Show personas to see it.</div>'
+    hidden_line = ""
+    if hidden:
+        hidden_line = (
+            '<p class="help ag-hidden">1 persona hidden. Turn on Show personas to see it.</p>'
             if hidden == 1
-            else f'<div class="ag-hidden">{hidden} personas hidden. Turn on Show personas to '
-            "see them.</div>"
+            else f'<p class="help ag-hidden">{hidden} personas hidden. Turn on Show personas to '
+            "see them.</p>"
         )
-        if hidden
+    on = (
+        f'<p class="lcap">On {E(community)} · {len(run) + len(away)}</p>{hidden_line}'
+        f'<div class="lrows">{"".join(rows)}</div>'
+    )
+    return f"{head}{toggle}{reqs}{on}"
+
+
+def page_html(svc: Services, who: dict[str, Any], msg: str = "", err: str = "") -> str:
+    """The Agents page with no column open."""
+    return ui.cols(ui.notes(msg, err) + list_html(svc, who))
+
+
+# ── the columns ──────────────────────────────────────────────────────────────────────────────
+TYPE_TAG = {"*": "Everywhere you are", "website": "#website", "support": "#support"}
+
+
+def new_column(picked: str = "") -> str:
+    """Step 1 of 2: what it does (board console_new-agents-create-1). A plain GET form: Next
+    opens step 2 for the kind picked."""
+    cards = ""
+    for k, t in ba.TYPES.items():
+        tag = TYPE_TAG.get(t["listens"], "Stewards who opt in" if k == "persona" else "")
+        tag_html = f'<span class="tag">{E(tag)}</span>' if tag else ""
+        cards += (
+            f'<label class="opt-card"><input type="radio" name="type" value="{k}"'
+            f'{" checked" if k == picked else ""} required><span class="dot"></span>{_tile(k)}'
+            f"<span><b>{E(t['label'])}</b><small>{E(t['about'])}</small>{tag_html}</span></label>"
+        )
+    body = f"""<form id="ag-pick" method="get" action="{NEW}"><div class="choice">{cards}</div></form>
+<p class="help ag-elsewhere">An agent you already run elsewhere? <a href="{NEW}?type=prompt">Copy a
+prompt for it</a>: it asks to join and you let it in.</p>"""
+    foot = '<span class="end"><button class="btn" type="submit" form="ag-pick">Next</button></span>'
+    return ui.column(
+        "Create a new agent", "Step 1 of 2 · What it does", body, close=PATH, foot=foot
+    )
+
+
+def prompt_column(svc: Services) -> str:
+    """For an agent run elsewhere: the prompt to give it."""
+    prompt = console.agent_prompt(svc.settings)
+    body = f"""<p class="intro">Give this to your agent. It asks to join; you let it in as your own
+personal agent.</p>{ui.label("The prompt", "ag-prompt-copy")}
+<textarea id="ag-prompt-copy" readonly rows="4">{E(prompt)}</textarea>
+<p class="help">Its request shows here, under Asking to join.</p>"""
+    foot = (
+        '<span class="end"><button class="btn" type="button" data-copy-from="ag-prompt-copy">'
+        "Copy</button></span>"
+    )
+    return ui.column(
+        "Copy a prompt", "For an agent you run elsewhere", body, close=PATH, back=NEW, foot=foot
+    )
+
+
+def _field_err(field: str, err_field: str, message: str) -> tuple[str, str]:
+    """(attributes, error line) for a field: red when the answer named it."""
+    if field != err_field or not message:
+        return "", ""
+    return ' aria-invalid="true"', ui.error(message)
+
+
+def settings_form_column(
+    svc: Services,
+    who: dict[str, Any],
+    kind: str,
+    values: dict[str, Any] | None = None,
+    err_field: str = "",
+    err: str = "",
+) -> str:
+    """Step 2 of 2: the settings (boards console_new-agents-create-2, -creating). Posts to
+    ``/agents/new``; an answer that refuses comes back here with what was typed and the field
+    in red."""
+    t = ba.TYPES[kind]
+    data = {**ba.defaults(svc, kind, who.get("name") or ""), **(values or {})}
+    chans = ba.channels(svc)
+    saved = bool(ba.saved_key(svc, int(who["partner"])))
+    all_ = t["listens"] == ba.EVERYWHERE
+    picked = data.get("channels")
+    if not isinstance(picked, list):
+        picked = [t["listens"]]
+    message = err if err_field else ""
+    general = err if not err_field else ""
+    a_name, e_name = _field_err("name", err_field, message)
+    a_desc, e_desc = _field_err("description", err_field, message)
+    a_prompt, e_prompt = _field_err("prompt", err_field, message)
+    _a, e_chans = _field_err("channels", err_field, message)
+    a_key, e_key = _field_err("key", err_field, message)
+    _a, e_model = _field_err("model", err_field, message)
+    if all_:
+        listens = (
+            '<p class="help">All channels you are in.</p>'
+            '<input type="hidden" name="channels" value="*">'
+        )
+    else:
+        boxes = "".join(
+            f'<label><input type="checkbox" name="channels" value="{E(cid)}"'
+            f"{' checked' if cid in picked else ''}>#{E(name)}</label>"
+            for cid, name in chans
+        )
+        listens = f'<div class="chipbox" role="group" aria-label="Listens to">{boxes}</div>'
+    persona_note = (
+        ui.help_("Members never see a persona. Stewards see it with Show personas on.")
+        if kind == "persona"
         else ""
     )
-    on = (
-        f'<h2 class="cap">On {E(community)} · {count}</h2>'
-        f'<div class="ag-list">{hidden_line}{"".join(rows)}</div>'
+    support = ""
+    if kind == "support" and "support" not in dict(chans):
+        support = """<p class="help">There is no #support channel yet.</p>
+<p><button class="btn ghost small" type="submit" form="ag-support">Create #support</button></p>"""
+    opts = "".join(
+        f'<option value="{E(m)}"{" selected" if m == (data.get("model") or svc.settings.agents_model) else ""}>'
+        f"{E(ba.model_name(m))}{' · suggested' if m == svc.settings.agents_model else ''}</option>"
+        for m in ba.models(svc.settings)
     )
-    return f'<div class="ag">{head}{note}{reqs}{on}</div>'
+    choice = data.get("key_choice") or ("saved" if saved else "own")
+    if saved:
+        key_part = f"""{ui.label("OpenRouter API key", "ag-keychoice", right='<button type="button" class="lnk" data-other-key>Use a different key</button>')}
+<select id="ag-keychoice" name="key_choice"><option value="saved"{" selected" if choice == "saved" else ""}>Your saved key</option>
+<option value="own"{" selected" if choice == "own" else ""}>A different key, for this agent only</option></select>
+<p class="help">The key you saved with your first agent.</p>
+<div class="ag-own">{ui.label("The other key", "ag-key")}
+<input id="ag-key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key"{a_key}>{e_key}</div>"""
+    else:
+        key_part = f"""{ui.label("OpenRouter API key", "ag-key", right=f'<a href="{OPENROUTER_KEYS}" target="_blank" rel="noopener">Get a key</a>')}
+<input type="hidden" name="key_choice" value="own">
+<input id="ag-key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key"{a_key}>{e_key}
+<p class="help">The key is yours: OpenRouter bills you for what the agent uses. It is kept on the
+belfry and never shown again.</p>
+{ui.swrow("Save it for my next agents", "Each new agent can use it, or its own key.", ui.toggle("save_key", data.get("save_key", True) is not False, "Save it for my next agents"))}"""
+    private = (
+        ui.cap("Access")
+        + ui.swrow(
+            "Private messages",
+            "Not yet: off for every agent for now.",
+            ui.toggle("private", False, "Read my private messages and private groups", True),
+        )
+        if all_
+        else ""
+    )
+    csrf = E(who.get("csrf") or "")
+    body = f"""{ui.notes("", general)}<form id="ag-create" method="post" action="{NEW}" class="cform">
+<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="type" value="{kind}">
+<p class="needed">All fields are needed unless marked optional.</p>
+{ui.cap("About it")}
+{ui.label("Name", "ag-name")}<input id="ag-name" name="name" maxlength="{ba.NAME_MAX}" value="{E(str(data.get("name") or ""))}"{a_name}>{e_name}
+{ui.label("Description", "ag-desc", optional=True)}<input id="ag-desc" name="description" maxlength="{ba.DESCRIPTION_MAX}" value="{E(str(data.get("description") or ""))}" placeholder="What it does, in one line"{a_desc}>{e_desc}
+{ui.cap("What it does")}
+{ui.label("Initial prompt", "ag-prompt")}<textarea id="ag-prompt" name="prompt" maxlength="{ba.PROMPT_MAX}" rows="4" placeholder="Tell it who it is and what to do…"{a_prompt}>{E(str(data.get("prompt") or ""))}</textarea>
+{e_prompt or ui.help_("Its first instructions. You can change them later.")}
+{ui.label("Listens to")}{listens}{e_chans}{persona_note}{support}
+{ui.cap("Model and key")}
+{ui.label("Model", "ag-model")}<select id="ag-model" name="model">{opts}</select>{e_model}
+{key_part}{private}</form>
+<form id="ag-support" method="post" action="/agents/support-channel/form" hidden><input type="hidden" name="csrf" value="{csrf}"></form>"""
+    foot = (
+        f'<a class="btn ghost" href="{NEW}?picked={kind}">Back</a><span class="end">'
+        '<button class="btn" type="submit" form="ag-create" data-busy-label="Creating…">'
+        "Create the agent</button></span>"
+    )
+    return ui.column(
+        f"Create a new agent · {t['label']}",
+        "Step 2 of 2 · Settings",
+        body,
+        close=PATH,
+        back=f"{NEW}?picked={kind}",
+        foot=foot,
+    )
 
 
-def request_html(svc: Services, who: dict[str, Any], r: dict[str, Any]) -> str:
+def request_column(svc: Services, who: dict[str, Any], r: dict[str, Any]) -> str:
     owner, since = _admin_name(svc, r.get("route") or "")
     asks = f"Asks to join as {owner}'s agent" if owner else "Asks to join as your agent"
     csrf = E(who.get("csrf") or "")
-    says = f'<h2 class="cap">What it says</h2><p>"{E(r["about"])}"</p>' if r.get("about") else ""
+    says = (
+        (ui.cap("What it says") + f'<p class="intro">"{E(r["about"])}"</p>')
+        if r.get("about")
+        else ""
+    )
     whose = (
-        f'<h2 class="cap">Whose</h2><p>{E(owner)}'
+        ui.cap("Whose")
+        + f'<p class="intro">{E(owner)}'
         + (f" · member since {E(since)}" if since else "")
         + "</p>"
         if owner
         else ""
     )
-    forms = ""
+    body = (
+        f'<p class="intro">{E(asks)}. It runs elsewhere; it asked {E(_when(r.get("create_date") or ""))}.</p>'
+        f"{says}{whose}"
+    )
+    foot = ""
     if r.get("state") == "pending":
-        forms = "".join(
-            f'<form method="post" action="/agents/{int(r["id"])}/{action}">'
-            f'<input type="hidden" name="csrf" value="{csrf}">'
-            f'<button class="{cls}" type="submit">{label}</button></form>'
-            for action, cls, label in (
-                ("approve", "btn", "Approve"),
-                ("decline", "btn ghost", "Decline"),
-            )
+        rid = int(r["id"])
+        body += "".join(
+            f'<form id="rq-{action}" method="post" action="/agents/{rid}/{action}">'
+            f'<input type="hidden" name="csrf" value="{csrf}"></form>'
+            for action in ("approve", "decline")
         )
-    return f"""<div class="ag"><p><a href="/agents">{icon("back")} Agents</a></p>
-<div class="ag-head"><div><h1>{E(r.get("name") or "An agent")}</h1>
-<p>{E(asks)} · runs elsewhere · asked {E(_when(r.get("create_date") or ""))}</p></div></div>
-{says}{whose}<div class="ag-actions">{forms}</div></div>"""
+        foot = (
+            '<button class="btn ghost" type="submit" form="rq-decline">Decline</button>'
+            '<span class="end"><button class="btn" type="submit" form="rq-approve">Approve'
+            "</button></span>"
+        )
+    return ui.column(r.get("name") or "An agent", "Asks to join", body, close=PATH, foot=foot)
 
 
-def settings_html(
+def settings_column(
     svc: Services, who: dict[str, Any], a: dict[str, Any], msg: str = "", err: str = ""
 ) -> str:
+    """One agent the belfry runs: its settings, Pause / Resume, Remove."""
     csrf = E(who.get("csrf") or "")
     names = ba.channels(svc)
     creator = ba.owner_partner_name(svc, a) or "a steward"
@@ -692,21 +872,16 @@ def settings_html(
         if a.get("type") in ba.BELFRYS or a.get("persona")
         else f"{whose} · runs on this belfry"
     )
-    note = (f'<p class="ok" role="status">{E(msg)}</p>' if msg else "") + (
-        f'<p class="bad" role="alert">{E(err)}</p>' if err else ""
-    )
+    pid = int(a["pass_id"])
     if ba.EVERYWHERE in (a.get("channels") or []):
-        chans = f"<p>All {E(ba.first_name(creator))}'s channels</p>"
+        chans = f'<p class="help">All {E(ba.first_name(creator))}\'s channels.</p>'
     else:
-        chans = (
-            '<div class="chips">'
-            + "".join(
-                f'<label class="chip"><input type="checkbox" name="channels" value="{E(cid)}"'
-                f"{' checked' if cid in a.get('channels', []) else ''}> #{E(name)}</label>"
-                for cid, name in names
-            )
-            + "</div>"
+        boxes = "".join(
+            f'<label><input type="checkbox" name="channels" value="{E(cid)}"'
+            f"{' checked' if cid in a.get('channels', []) else ''}>#{E(name)}</label>"
+            for cid, name in names
         )
+        chans = f'<div class="chipbox" role="group" aria-label="Listens to">{boxes}</div>'
     opts = "".join(
         f'<option value="{E(m)}"{" selected" if m == a.get("model") else ""}>'
         f"{E(ba.model_name(m))}{' · suggested' if m == svc.settings.agents_model else ''}</option>"
@@ -714,47 +889,76 @@ def settings_html(
     )
     saved = bool(ba.saved_key(svc, int(a.get("owner") or 0)))
     mine = a.get("key") == "own"
-    key_part = f"""<label class="radio"><input type="radio" name="key_choice" value="saved"{"" if mine else " checked"}
-{"" if saved else " disabled"}> Your saved key</label>
-<label class="radio"><input type="radio" name="key_choice" value="own"{" checked" if mine else ""}> Use a
-different key{" (" + E(ba.key_hint(ba.key_of(svc, a))) + ")" if mine else ""}</label>
-<input type="password" name="key" autocomplete="off" spellcheck="false"
-aria-label="A different OpenRouter key">"""
+    hint = f" ({E(ba.key_hint(ba.key_of(svc, a)))})" if mine else ""
+    key_part = f"""{ui.label("OpenRouter API key", "as-keychoice")}
+<select id="as-keychoice" name="key_choice"><option value="saved"{"" if mine else " selected"}{"" if saved else " disabled"}>Your saved key</option>
+<option value="own"{" selected" if mine else ""}>A different key{hint}</option></select>
+<div class="ag-own">{ui.label("The other key", "as-key", optional=mine)}
+<input id="as-key" type="password" name="key" autocomplete="off" spellcheck="false" placeholder="{"Leave empty to keep it" if mine else "Paste the key"}"></div>
+<p class="help">Kept on the belfry and never shown again.</p>"""
     running = a.get("state") == "running"
-    pause = f"""<form method="post" action="/agents/run/{int(a["pass_id"])}/{"pause" if running else "resume"}">
-<input type="hidden" name="csrf" value="{csrf}"><button type="submit" class="btn ghost">
-{"Pause" if running else "Resume"}</button></form>"""
-    return f"""<div class="ag"><p><a href="/agents">{icon("back")} Agents</a></p>
-<div class="ag-head"><div><h1>{E(a["name"])}{_state(a)}</h1><p>{E(sub)}</p></div></div>{note}
-<form class="ag-form" method="post" action="/agents/run/{int(a["pass_id"])}/save">
+    body = f"""{ui.notes(msg, err)}<p class="intro">{E(sub)}</p>
+<form id="as-form" class="cform" method="post" action="{PATH}/run/{pid}/save" data-track>
 <input type="hidden" name="csrf" value="{csrf}">
-<label for="as-name">Name</label><input id="as-name" name="name" maxlength="{ba.NAME_MAX}"
-value="{E(a["name"])}" required>
-<label for="as-desc">Description</label><input id="as-desc" name="description"
-maxlength="{ba.DESCRIPTION_MAX}" value="{E(a.get("description") or "")}">
-<label for="as-prompt">Initial prompt <small>its first instructions; you can change them
-later</small></label><textarea id="as-prompt" name="prompt" maxlength="{ba.PROMPT_MAX}">
-{E(a.get("prompt") or "")}</textarea>
-<label>Listens to</label>{chans}
-<label for="as-model">Model</label><select id="as-model" name="model">{opts}</select>
-<label>OpenRouter API key</label>{key_part}
-<div class="ag-actions"><button type="submit" class="btn">Save</button></div></form>
-<div class="ag-actions">{pause}<button type="button" class="btn ghost ag-danger"
-data-open="remove-win">Remove</button></div>
-<dialog class="win" id="remove-win" aria-labelledby="rm-title"><div class="wh"><h2 id="rm-title">
-Remove {E(a["name"])}?</h2></div><div class="wb"><p>It stops answering and leaves its channels. Its
-messages stay. Its key is deleted from the belfry.</p>
-<form method="post" action="/agents/run/{int(a["pass_id"])}/remove" class="foot">
-<input type="hidden" name="csrf" value="{csrf}">
-<button type="button" class="btn ghost" data-close>Cancel</button>
-<button type="submit" class="btn ag-danger">Remove</button></form></div></dialog>
-<script>(function(){{var d=document.getElementById('remove-win');
-document.querySelector('[data-open=remove-win]').addEventListener('click',function(){{d.showModal();}});
-d.querySelector('[data-close]').addEventListener('click',function(){{d.close();}});}})();</script></div>"""
+{ui.cap("About it")}
+{ui.label("Name", "as-name")}<input id="as-name" name="name" maxlength="{ba.NAME_MAX}" value="{E(a["name"])}" required>
+{ui.label("Description", "as-desc", optional=True)}<input id="as-desc" name="description" maxlength="{ba.DESCRIPTION_MAX}" value="{E(a.get("description") or "")}">
+{ui.cap("What it does")}
+{ui.label("Initial prompt", "as-prompt")}<textarea id="as-prompt" name="prompt" rows="5" maxlength="{ba.PROMPT_MAX}">{E(a.get("prompt") or "")}</textarea>
+{ui.help_("Its instructions. A change applies to its next answer.")}
+{ui.label("Listens to")}{chans}
+{ui.cap("Model and key")}
+{ui.label("Model", "as-model")}<select id="as-model" name="model">{opts}</select>
+{key_part}</form>
+{ui.cap("State")}
+<form method="post" action="{PATH}/run/{pid}/{"pause" if running else "resume"}" class="swrow">
+<input type="hidden" name="csrf" value="{csrf}"><span><b>{"Running" if running else "Paused"}</b>
+<small>{"It answers in its channels." if running else "It does not answer until you resume it."}</small></span>
+<button type="submit" class="btn ghost small">{"Pause" if running else "Resume"}</button></form>
+{ui.cap("Leave")}
+<details class="ag-remove"><summary class="swrow"><span><b>Remove {E(a["name"])}</b>
+<small>It stops answering and leaves its channels.</small></span><span class="btn danger small">Remove</span></summary>
+<div class="note-soft"><p><b>Remove {E(a["name"])}?</b> It stops answering and leaves its channels.
+Its messages stay. Its key is deleted from the belfry.</p>
+<form method="post" action="{PATH}/run/{pid}/remove"><input type="hidden" name="csrf" value="{csrf}">
+<button type="submit" class="btn danger small" data-busy-label="Removing…">Remove</button></form></div></details>"""
+    return ui.column(
+        a["name"],
+        ("Running" if running else "Paused") + " · " + ("Persona" if a.get("persona") else whose),
+        body,
+        close=PATH,
+        foot=ui.save_foot("as-form"),
+    )
+
+
+COLUMN_STYLE = """<style>
+.ag-empty{text-align:center;padding:40px 8px}.ag-empty h2{margin:0 0 6px;font-size:18px}
+.ag-empty p{color:var(--k-mut)}
+.ag-hidden{margin:0 0 6px}
+.ag-elsewhere{margin-top:18px}
+.cform:has(select[name=key_choice] option[value=saved]:checked) .ag-own{display:none}
+details.ag-remove > summary{list-style:none;cursor:pointer;border-bottom:0}
+details.ag-remove > summary::-webkit-details-marker{display:none}
+details.ag-remove[open] > summary .btn{visibility:hidden}
+.ag-remove .note-soft p{margin:0 0 12px}
+</style><script>
+(function(){
+document.querySelectorAll('[data-other-key]').forEach(function(b){b.addEventListener('click',function(){
+var s=document.querySelector('select[name=key_choice]');if(!s)return;s.value='own';
+s.dispatchEvent(new Event('change',{bubbles:true}));var k=document.querySelector('.ag-own input');if(k)k.focus();});});
+document.querySelectorAll('[data-copy-from]').forEach(function(b){b.addEventListener('click',function(){
+var t=document.getElementById(b.getAttribute('data-copy-from'));if(!t)return;
+navigator.clipboard.writeText(t.value).then(function(){var w=b.textContent;b.textContent='Copied';
+setTimeout(function(){b.textContent=w;},1500);});});});
+})();
+</script>"""
 
 
 # fixed words for the flash (flash.py)
 SAVED = "Saved."
+# the fields of step 2 an answer may name (the rest show at the top)
+FIELDS = ("name", "description", "prompt", "channels", "model", "key")
+CREATED = "Created. It answers in its channels now."
 PAUSED = "Paused."
 RESUMED = "Running again."
 REMOVED = "Removed."
@@ -829,12 +1033,15 @@ def register(app: FastAPI) -> None:
     def page(request: Request, who: dict[str, Any], title: str, body: str, status: int = 200):
         return flash.clear(
             HTMLResponse(
-                console.frame(title, PATH, who, body),
+                console.frame(title, PATH, who, body, layout="cols"),
                 status_code=status,
                 headers={"Cache-Control": "no-store"},
             ),
             request,
         )
+
+    def plain(who: dict[str, Any], body: str, status: int = 200) -> HTMLResponse:
+        return HTMLResponse(console.frame("Agents", PATH, who, body), status_code=status)
 
     async def gate(request: Request, here: str) -> tuple[dict[str, Any] | None, Response | None]:
         s = svc(request)
@@ -842,12 +1049,26 @@ def register(app: FastAPI) -> None:
         if who is None:
             return None, flash.redirect(s, f"/login?to={PATH}")
         if not who["admin"]:
-            body = "<h1>Agents</h1><p>Only the belfry's stewards see this page.</p>"
-            return None, HTMLResponse(console.frame("Agents", PATH, who, body), status_code=403)
+            return None, plain(
+                who, "<h1>Agents</h1><p>Only the belfry's stewards see this page.</p>", 403
+            )
         if not ba.own(s):
             body = "<h1>Agents</h1><p>Agents need the belfry's own register (REGISTER=belfry).</p>"
-            return None, HTMLResponse(console.frame("Agents", PATH, who, body))
+            return None, plain(who, body)
         return who, None
+
+    async def with_column(
+        request: Request,
+        who: dict[str, Any],
+        here: str,
+        column: str,
+        title: str = "Agents",
+        status: int = 200,
+    ):
+        """The list with the column COLUMN open to its right."""
+        s = svc(request)
+        lst = await run_in_threadpool(list_html, s, who, here)
+        return page(request, who, title, COLUMN_STYLE + ui.cols(lst, column), status)
 
     @app.get("/console/agents", response_class=HTMLResponse)
     async def agents_page(request: Request) -> Response:
@@ -857,8 +1078,74 @@ def register(app: FastAPI) -> None:
         s = svc(request)
         msg, err = flash.peek(request, s)
         body = await run_in_threadpool(page_html, s, who, msg, err)
-        extra = await run_in_threadpool(windows, s, who, ("agent",))
-        return page(request, who, "Agents", STYLE + body + extra)
+        return page(request, who, "Agents", COLUMN_STYLE + body)
+
+    @app.get("/console/agents/new", response_class=HTMLResponse)
+    async def new_page(request: Request, type: str = "", picked: str = "") -> Response:
+        """Step 1 (no type, or ?picked= to come back to it), the prompt (?type=prompt) or step 2
+        (?type=<kind>). The kind only picks fixed words; nothing of it is shown."""
+        who, stop = await gate(request, PATH)
+        if stop is not None:
+            return stop
+        s = svc(request)
+        if type == "prompt":
+            column = await run_in_threadpool(prompt_column, s)
+        elif type in ba.TYPES:
+            column = await run_in_threadpool(settings_form_column, s, who, type)
+        else:
+            column = new_column(picked if picked in ba.TYPES else "")
+        return await with_column(request, who, NEW, column)
+
+    @app.post("/console/agents/new", response_class=HTMLResponse)
+    async def new_create(request: Request) -> Response:
+        """Step 2's Create, as a plain form. Refused: step 2 again with what was typed."""
+        s = svc(request)
+        form = await request.form()
+        who = await steward(request, str(form.get("csrf") or ""))
+        if who is None:
+            return flash.redirect(s, PATH, err=NOT_ADMIN)
+        kind = str(form.get("type") or "")
+        if kind not in ba.TYPES:
+            return flash.redirect(s, NEW)
+        data: dict[str, Any] = {
+            k: form.get(k) for k in ("name", "description", "prompt", "model", "key", "key_choice")
+        }
+        data["type"] = kind
+        data["channels"] = [c for c in form.getlist("channels") if isinstance(c, str)]
+        if ba.TYPES[kind]["listens"] == ba.EVERYWHERE:
+            data["channels"] = [ba.EVERYWHERE]
+        data["save_key"] = form.get("save_key") == "1"
+        typed = {k: v for k, v in data.items() if k != "key"}
+        if kind == "support" and "support" not in dict(ba.channels(s)):
+            column = await run_in_threadpool(
+                settings_form_column, s, who, kind, typed, "", ba.MESSAGES["no_support"]
+            )
+            return await with_column(request, who, NEW, column, status=409)
+        by = await run_in_threadpool(console.partner_pubkey, s, who["partner"])
+        try:
+            agent = await run_in_threadpool(
+                ba.create, s, int(who["partner"]), who.get("name") or "", by, data
+            )
+        except ba.AgentError as exc:
+            field = exc.field if exc.field in FIELDS else ""
+            column = await run_in_threadpool(
+                settings_form_column, s, who, kind, typed, field, _form_error(exc)
+            )
+            return await with_column(request, who, NEW, column, status=exc.status)
+        return flash.redirect(s, f"{PATH}/run/{int(agent['pass_id'])}", msg=CREATED)
+
+    @app.post("/console/agents/support-channel/form")
+    async def support_channel_form(request: Request, csrf: str = Form("")) -> Response:
+        s = svc(request)
+        who = await steward(request, csrf)
+        if who is None:
+            return flash.redirect(s, PATH, err=NOT_ADMIN)
+        try:
+            await run_in_threadpool(make_support, s)
+        except Exception as exc:  # noqa: BLE001 — fixed words
+            log.warning("agents: #support not made: %s", type(exc).__name__)
+            return flash.redirect(s, f"{NEW}?type=support", err="That did not work. Try again.")
+        return flash.redirect(s, f"{NEW}?type=support")
 
     @app.get("/console/agents/requests/{rid}", response_class=HTMLResponse)
     async def request_page(request: Request, rid: int) -> Response:
@@ -869,8 +1156,8 @@ def register(app: FastAPI) -> None:
         r = next((x for x in s.odoo.agent_requests() if int(x["id"]) == int(rid)), None)
         if r is None:
             return flash.redirect(s, PATH, err="That request is gone.")
-        body = await run_in_threadpool(request_html, s, who, r)
-        return page(request, who, "Agents", STYLE + body)
+        column = await run_in_threadpool(request_column, s, who, r)
+        return await with_column(request, who, f"{PATH}/requests/{int(rid)}", column)
 
     @app.get("/console/agents/run/{pass_id}", response_class=HTMLResponse)
     async def settings_page(request: Request, pass_id: int) -> Response:
@@ -882,8 +1169,8 @@ def register(app: FastAPI) -> None:
         if a is None or not a.get("state"):
             return flash.redirect(s, PATH, err=GONE)
         msg, err = flash.peek(request, s)
-        body = await run_in_threadpool(settings_html, s, who, a, msg, err)
-        return page(request, who, a["name"], STYLE + body)
+        column = await run_in_threadpool(settings_column, s, who, a, msg, err)
+        return await with_column(request, who, f"{PATH}/run/{int(pass_id)}", column, a["name"])
 
     @app.post("/console/agents/run/{pass_id}/save")
     async def settings_save(request: Request, pass_id: int) -> Response:

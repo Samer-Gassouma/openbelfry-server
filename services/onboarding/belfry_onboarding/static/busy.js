@@ -11,7 +11,11 @@
   document.head.appendChild(style);
   function free(form) {
     form.removeAttribute('data-busy');
-    form.querySelectorAll('[aria-busy=true]').forEach(function (b) { b.removeAttribute('aria-busy'); });
+    document.querySelectorAll('[aria-busy=true]').forEach(function (b) {
+      if (b.form !== form && b !== form) return;
+      b.removeAttribute('aria-busy');
+      if (b.hasAttribute('data-label')) { b.textContent = b.getAttribute('data-label'); b.removeAttribute('data-label'); }
+    });
   }
   document.addEventListener('submit', function (e) {
     var form = e.target;
@@ -22,7 +26,12 @@
       if (e.defaultPrevented) return;
       form.setAttribute('data-busy', '');
       var hit = e.submitter || form.querySelector('button:not([type=button]),input[type=submit]');
-      if (hit) hit.setAttribute('aria-busy', 'true');
+      if (hit) {
+        hit.setAttribute('aria-busy', 'true');
+        // "Saving…", "Creating…": the button's own words while it works (consoleui.save_foot)
+        var busy = hit.getAttribute('data-busy-label');
+        if (busy && !hit.hasAttribute('data-label')) { hit.setAttribute('data-label', hit.textContent); hit.textContent = busy; }
+      }
       setTimeout(function () { free(form); }, 20000);
     }, 0);
   }, true);

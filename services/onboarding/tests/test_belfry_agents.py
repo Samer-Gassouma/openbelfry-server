@@ -129,9 +129,50 @@ def test_the_empty_page_and_a_steward_only(world):
         page = c.get("/agents").text
         assert "No agents yet" in page and "Add an agent" in page
         assert "Create one the belfry runs for you, or invite one you already run." in page
-        assert 'id="agent-win"' in page and "Show personas" in page
+        # Add an agent opens a column at the right of the list, never a window (console_new-*)
+        assert 'href="/agents/new"' in page and "Show personas" in page and "<dialog" not in page
+        step1 = c.get("/agents/new").text
+        assert "Step 1 of 2 · What it does" in step1 and 'class="rcol"' in step1
+        assert 'name="type" value="persona"' in step1 and "No agents yet" in step1
+        step2 = c.get("/agents/new?type=support").text
+        assert "Create a new agent · Support" in step2 and "Step 2 of 2 · Settings" in step2
+        assert "All fields are needed unless marked optional." in step2
+        assert 'data-busy-label="Creating…"' in step2
+        # a kind that doesn't exist is step 1 again, its name shown nowhere
+        assert "Step 1 of 2" in c.get("/agents/new?type=%3Cb%3Ex").text
         c.cookies.clear()
         assert c.get("/agents", follow_redirects=False).status_code == 303
+
+
+def test_step_2_is_a_plain_form_and_a_refusal_keeps_what_was_typed(world):
+    rsvc, key, ada, groups, published, checked = world
+    form = {
+        "csrf": "tok",
+        "type": "support",
+        "name": "Riverside Help",
+        "description": "Answers questions.",
+        "prompt": "Be very kind, always.",
+        "channels": ["support"],
+        "model": "anthropic/claude-haiku-4.5",
+        "key_choice": "own",
+        "key": "sk-or-v1-" + "z" * 40,
+        "save_key": "1",
+    }
+    with client(rsvc, ada) as c:
+        r = c.post("/agents/new", data=form)
+        assert r.status_code == 422 and not belfryagents.all_agents(rsvc)
+        # the column again, the prompt as typed, the key field in red, the key never echoed
+        assert "Be very kind, always." in r.text and 'aria-invalid="true"' in r.text
+        assert "OpenRouter refused this key. Check it, or make a new one." in r.text
+        assert "z" * 40 not in r.text
+        r = c.post("/agents/new", data={**form, "csrf": "no"}, follow_redirects=False)
+        assert r.status_code == 303 and not belfryagents.all_agents(rsvc)
+        r = c.post("/agents/new", data={**form, "key": KEY}, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        [agent] = belfryagents.all_agents(rsvc)
+        assert r.headers["location"].endswith(f"/agents/run/{agent['pass_id']}")
+        assert flash_of(r) == "Created. It answers in its channels now."
+        assert belfryagents.saved_key(rsvc, ada) == KEY and KEY not in r.text
 
 
 def test_a_steward_makes_an_agent_with_a_key_checked_first(world):
@@ -194,9 +235,13 @@ def test_the_list_the_settings_and_remove(world):
         [agent] = belfryagents.all_agents(rsvc)
         page = c.get("/agents").text
         assert "On Riverside Commons · 1" in page and "Riverside Help" in page
-        assert "Running" in page and "The belfry&#x27;s agent" in page
-        assert "Runs on this belfry" in page and "#support" in page
+        assert "Running" in page and f'href="/agents/run/{agent["pass_id"]}"' in page
         assert agent["pubkey"] not in page and "npub1" not in page
+        # the agent opens in the column to the right of the list
+        opened = c.get(f"/agents/run/{agent['pass_id']}").text
+        assert 'class="rcol"' in opened and "On Riverside Commons · 1" in opened
+        assert "The belfry&#x27;s agent" in opened and "runs on this belfry" in opened
+        assert "#support" in opened and agent["pubkey"] not in opened
         # the second agent uses the saved key: no key asked, none checked
         n = len(checked)
         r = make(c, type="custom", name="Lou", channels=["general"], key_choice="saved", key="")
@@ -272,8 +317,9 @@ def test_personas_are_hidden_unless_a_steward_turns_them_on(world, monkeypatch):
         r = c.post("/agents/personas", data={"csrf": "tok", "show": "1"}, follow_redirects=False)
         page = c.get("/agents").text
         assert f'href="/agents/run/{ghost["pass_id"]}"' in page
-        assert '<span class="persona">Persona</span>' in page and "Stewards who opt in" in page
-        assert "The stewards&#x27; agent" in page and "persona hidden" not in page
+        assert '<span class="chip-s dash">Persona</span>' in page and "persona hidden" not in page
+        opened = c.get(f"/agents/run/{ghost['pass_id']}").text
+        assert "The stewards&#x27; agent" in opened
         # belfry.json names the personas for the apps
     assert personas.is_persona(rsvc, ghost["pubkey"])
     with TestClient(create_app(rsvc)) as c:
