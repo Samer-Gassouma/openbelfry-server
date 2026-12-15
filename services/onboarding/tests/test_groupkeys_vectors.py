@@ -17,7 +17,7 @@ from belfry_onboarding.sealed import sign
 
 DATA = Path(__file__).parent / "data"
 SHAS = {
-    "groupkeys.json": "2beaa459504e2cb6f0a8efc0d549bfa7107aa223c2d4424f804cab583faace2a",
+    "groupkeys.json": "858875d2d2ebb98bdbc541af85c8c43bd977405ffd3fc12e75c8d2aa6902a8c9",
     "forms.json": "156ff43e5de9bb03b592016c234208634a3552d6c67d11fb9684d3f70ce32c20",
 }
 
@@ -39,8 +39,16 @@ def secret(name: str) -> bytes:
 def trust(case: dict | None = None) -> groupkeys.Trust:
     members = groupkeys.members_of(G["members"]["hosts"], G["relay"], G["hosts_group"])
     assert members is not None
-    known = (case or {}).get("known_list_n") or {}
-    return groupkeys.Trust(G["belfry"], members, lambda a: known.get(a))
+    flat = (case or {}).get("known_list_n") or {}
+    dated = (case or {}).get("known_lists") or {}
+
+    def known(account: str, at: int) -> int | None:
+        if account in dated:
+            ns = [n for n, when in dated[account] if when <= at]
+            return max(ns) if ns else None
+        return flat.get(account)
+
+    return groupkeys.Trust(G["belfry"], members, known)
 
 
 def test_the_vectors_are_the_pinned_copies():
@@ -71,7 +79,7 @@ def test_announcement_checks(case):
         assert got == case["expect"]
         return
     assert isinstance(got, dict)
-    want = dict(case["parsed"])
+    want = dict(case.get("parsed") or {})
     assert {k: got.get(k) for k in want} == want
 
 

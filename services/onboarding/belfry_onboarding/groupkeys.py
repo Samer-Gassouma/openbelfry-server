@@ -123,7 +123,7 @@ class Trust:
         self,
         belfry: str,
         members: set[str],
-        known_list_n: Callable[[str], int | None] | None = None,
+        known_list_n: Callable[[str, int], int | None] | None = None,
     ):
         self.belfry, self.members, self.known_list_n = belfry, members, known_list_n
 
@@ -144,7 +144,9 @@ def check_proof(
         return "proof_group"
     if p["at"] > at + FUTURE or at - p["at"] > STALE:
         return "proof_old"
-    known = t.known_list_n(account) if t.known_list_n else None
+    # behind only against the newest list of that account dated at or before AT (a later list
+    # never makes an older message unreadable)
+    known = t.known_list_n(account, at) if t.known_list_n else None
     if known is not None and p["list_n"] < known:
         return "proof_behind"
     if account not in t.members:

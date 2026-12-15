@@ -429,9 +429,12 @@ def _trust(svc: Services, group: str) -> Any:
     from . import groupkeys
     from .homepage import belfry_pubkey
 
-    def known(account: str) -> int | None:
+    def known(account: str, at: int) -> int | None:
+        # the belfry keeps only the newest list: it counts when it is dated at or before AT
         lst = current_list(svc, account)
-        return int(lst["n"]) if lst else None
+        if not lst or int(lst.get("at") or 0) > at:
+            return None
+        return int(lst["n"])
 
     return groupkeys.Trust(belfry_pubkey(svc.settings), members_of(svc, group), known)
 
@@ -468,8 +471,8 @@ def _one(e: dict[str, Any], name: str) -> list[str]:
     return [t[1] for t in e.get("tags", []) if len(t) > 1 and t[0] == name]
 
 
-def current_key(svc: Services, group: str) -> tuple[dict[str, Any], dict[str, Any], bool] | None:
-    """(the current announcement, a fresh label for its maker, stale) of GROUP, or None: every
+def current_key(svc: Services, group: str) -> tuple[dict[str, Any], bool] | None:
+    """(the current announcement, stale) of GROUP, or None: every
     announcement on the relay checked as any reader checks it (groupkeys.check_announcement),
     the current one picked as a reader holding none picks it (groupkeys.current_group_key), and
     only announcements whose maker is still on its account's current list (the belfry never
@@ -479,7 +482,7 @@ def current_key(svc: Services, group: str) -> tuple[dict[str, Any], dict[str, An
     now = _now()
     found = events.groups(svc, [{"kinds": [ENVELOPE], "#h": [group]}], seconds=0)
     trust = _trust(svc, group)
-    valid, raw, lists = [], {}, {}
+    valid, raw = [], {}
     for e in found:
         a = groupkeys.check_announcement(e, group, trust, now)
         if not isinstance(a, dict):
@@ -489,12 +492,11 @@ def current_key(svc: Services, group: str) -> tuple[dict[str, Any], dict[str, An
         if n_list is None:
             continue
         valid.append(a)
-        raw[a["id"]], lists[a["id"]] = e, n_list
+        raw[a["id"]] = e
     a = groupkeys.current_group_key(valid)
     if a is None:
         return None
-    fresh = label(svc, a["account"], a["maker"], lists[a["id"]], group)
-    return raw[a["id"]], fresh, groupkeys.is_stale(a, now)
+    return raw[a["id"]], groupkeys.is_stale(a, now)
 
 
 def _participant_of(svc: Services, d: str, account: str) -> bool:
@@ -518,9 +520,11 @@ def group_key(svc: Services, account: str, group: str) -> dict[str, Any]:
     if got is None:
         ask_hosts(svc, row["d"])
         return {"no_key": True}
-    if got[2]:
+    if got[1]:
         ask_hosts(svc, row["d"])  # stale: a host's device rotates it
-    return {"announcement": got[0], "proof": got[1], "stale": got[2]}
+    # readers check the label the announcement carries; no fresh label here (it would be
+    # dated after the declare it proves)
+    return {"announcement": got[0], "stale": got[1]}
 
 
 def ask_hosts(svc: Services, d: str) -> bool:

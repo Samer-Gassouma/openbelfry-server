@@ -164,7 +164,10 @@ content: ""
   `declare` of an announcement, the `maker` of a thread envelope, the seal of a message); `p` is
   the account that signed the outer event and a member of the group per the relay's 39002 /
   39001; `h` == the group; the label's `list` n is not older than the newest list of that account
-  the reader knows (else `proof_behind`).
+  the reader knows **dated at or before the event the label proves** (else `proof_behind`; a
+  later list never makes an older message unreadable). `GET /groups/<g>/key` serves the
+  announcement only: readers check the label it carries (a fresh label would be dated after
+  the declare it proves).
 - **A label's age** is measured from the date of the event it proves (the `declare`'s date for an
   announcement, the envelope's or the message's own date): the label is at most **37 days**
   before it and at most **15 minutes** after it (else `proof_old`). Verdict codes as in
@@ -522,7 +525,7 @@ uses it. It is removed, not kept beside this one.
 **Build order**
 
 1. Shared vectors (N-0), **final** on open-belfry/chat main 6e45711: `vectors/groupkeys.json`
-   (sha256 2beaa459…face2a: labels, announcement checks, chains, ties, staleness, held and
+   (sha256 858875d2…a8c9: labels, announcement checks, chains, ties, staleness, held and
    held-wrapped thread envelopes, re-wrap, thread-key change) and `vectors/forms.json` (sha256
    156ff43e…ce32c20: 30168 → fields, scope, 1069 replacement, "hasn't answered"). Written by the
    web core (groupkeys.ts, forms.ts). The server keeps pinned copies in

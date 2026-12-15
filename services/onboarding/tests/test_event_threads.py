@@ -250,7 +250,7 @@ def test_no_key_yet_asks_the_hosts_once_a_day(tsvc, world, keycast):
         assert v1(c, bea, "GET", f"/groups/{out['thread']}/key").status_code == 404
 
 
-def test_the_current_key_is_served_with_a_fresh_label_never_a_list(tsvc, world, keycast):
+def test_the_current_key_is_served_with_its_own_label_never_a_list(tsvc, world, keycast):
     ada, bea, _eve = setup(tsvc, world)
     phone, laptop = PrivateKey(), PrivateKey()
     on_list(tsvc, ada, phone)
@@ -263,8 +263,9 @@ def test_the_current_key_is_served_with_a_fresh_label_never_a_list(tsvc, world, 
         world.grp.events.append(announcement(tsvc, hosts, ada, laptop, n=2, prev=first["id"]))
         got = v1(c, bea, "GET", f"/groups/{hosts}/key").json()
         assert got["announcement"]["id"] == first["id"] and got["stale"] is False
-        lab = got["proof"]
-        assert lab["pubkey"] == pk(BELFRY) and "lists" not in json.dumps(got)
+        assert "proof" not in got and "lists" not in json.dumps(got)
+        lab = json.loads(next(t[1] for t in got["announcement"]["tags"] if t[0] == "proof"))
+        assert lab["pubkey"] == pk(BELFRY)
         assert ["device", pk(phone)] in lab["tags"] and ["h", hosts] in lab["tags"]
         assert ["list", pk(ada), "1"] in lab["tags"]
         # what a reader checks, the belfry checks too
