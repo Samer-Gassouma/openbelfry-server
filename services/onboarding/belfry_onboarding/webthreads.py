@@ -725,7 +725,10 @@ def list_page(
     proposals = site.get("posts") == "proposal"
     requests = site.get("posts") == "request"
     public = site["list"] == "public"
-    head = f'<div class="wt-head"><h1>{E(site["name"])}</h1>'
+    title = site["name"]
+    if title == site["channel"]:  # a channel named by its id ("issues"): a page title says Issues
+        title = title[:1].upper() + title[1:]
+    head = f'<div class="wt-head"><h1>{E(title)}</h1>'
     if site["about"]:
         head += f"<p>{followers.text_html(site['about'])}</p>"
     head += "</div>"
