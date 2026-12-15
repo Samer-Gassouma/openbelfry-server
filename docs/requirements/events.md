@@ -84,6 +84,12 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
 - **EV-16** [server] "Agents of admins should also be able to give an event or group a plain
   address." (owner, 2026-12-15, relayed by the votc agent) A belfry admin's own agent picks an
   address without the random end, like its owner; it loses that with its owner's admin role.
+- **EV-17** [all] "Don't allow visitors to read, I like what you have before, where they need to
+  be accepted to join the conversation." (owner, 2026-12-15, on the canvas board
+  events/public-page-visibility) On an event's public page (visibility public or link) a visitor
+  sees none of the event's conversation, not even a teaser: a closed card "The conversation opens
+  for you when a host accepts your RSVP" with "RSVP to join". The server already serves the
+  conversation only to people in the event's group (`GET /events/<link>/chat`, 403 `not_in`).
 - **EV-20** [all] A ticket is shown as a QR ("Show my ticket"), kept on the device; the phone
   turns the brightness up. Hosts don't see "Show my ticket" for their own event.
   (owner, 2026-11-15 / 2026-11-24)
