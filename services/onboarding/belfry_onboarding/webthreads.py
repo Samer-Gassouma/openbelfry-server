@@ -488,7 +488,7 @@ def _root_of(e: dict[str, Any]) -> str:
 def _who(svc: Services, events: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """(names, roles) of the authors: admin / member / agent / guest; the groups key is whoever
     its mail-from says (from outside)."""
-    from . import apps, mentions, whois
+    from . import apps, mentions, personas, whois
 
     keys = {e["pubkey"] for e in events}
     names = mentions._names(svc, keys)
@@ -498,8 +498,13 @@ def _who(svc: Services, events: list[dict]) -> tuple[dict[str, str], dict[str, s
     except Exception:  # noqa: BLE001
         kinds = {}
     admins = set(apps.admin_pubkeys(svc))
+    try:
+        ghosts = personas.keys(svc)
+    except Exception:  # noqa: BLE001
+        ghosts = frozenset()
     for k in keys:
-        roles[k] = "admin" if k in admins else kinds.get(k, "")
+        # a persona files issues as a tester (agentrunner TOOL_ISSUE): said, never hidden here
+        roles[k] = "persona" if k in ghosts else ("admin" if k in admins else kinds.get(k, ""))
     return names, roles
 
 
@@ -574,6 +579,7 @@ STYLE = """<style>
 .wt-role{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;border:1px solid var(--border,#e4e4e7);margin-left:4px;vertical-align:1px;text-transform:lowercase}
 .wt-role.admin{background:#09090b;color:#fff;border-color:#09090b}.wt-role.member{background:#dcfce7;border-color:#bbf7d0;color:#166534}
 .wt-role.external{background:#fef3c7;border-color:#fde68a;color:#92400e}
+.wt-role.persona{background:#e0e7ff;border-color:#c7d2fe;color:#3730a3}
 .wt-c{border:1px solid var(--border,#e4e4e7);border-radius:10px;margin:0 0 12px}
 .wt-c .h{padding:8px 12px;border-bottom:1px solid var(--border,#e4e4e7);font-size:14px;background:var(--surface,#fafafa);border-radius:10px 10px 0 0}
 .wt-c .b{padding:10px 12px;overflow-wrap:anywhere}
@@ -586,11 +592,30 @@ STYLE = """<style>
 .wt-tabs a[aria-current]{color:inherit;font-weight:600}
 .wt-state{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:99px;margin-right:8px;vertical-align:2px}
 .wt-state.open{background:#dcfce7;color:#166534}.wt-state.closed{background:#ede9fe;color:#5b21b6}
+.wt-top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin:0 0 18px}
+.wt-top .wt-head{flex:1 1 320px}.wt-top h1{margin:0}.wt-top .btn{white-space:nowrap;margin-top:6px}
+.wt-box{border:1px solid var(--border,#e4e4e7);border-radius:12px;overflow:hidden;margin:0 0 28px}
+.wt-bar{display:flex;gap:18px;padding:12px 16px;background:var(--surface,#fafafa);border-bottom:1px solid var(--border,#e4e4e7);font-size:14px}
+.wt-bar a{display:inline-flex;gap:6px;align-items:center;text-decoration:none;color:var(--muted,#71717a)}
+.wt-bar a[aria-current]{color:inherit;font-weight:600}
+.wt-rows{list-style:none;margin:0;padding:0}
+.wt-rows li{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:14px 16px;border-top:1px solid var(--border,#e4e4e7)}
+.wt-rows li:first-child{border-top:0}.wt-rows li:hover{background:var(--surface,#fafafa)}
+.wt-rows .t{font-weight:600;font-size:16px;text-decoration:none;color:inherit;overflow-wrap:anywhere}
+.wt-rows .t:hover{text-decoration:underline}
+.wt-ico{width:16px;height:16px;margin-top:3px}.wt-ico.open{color:#16a34a}.wt-ico.closed{color:#7c3aed}
+.wt-n{font-size:13px;color:var(--muted,#71717a);white-space:nowrap;display:inline-flex;gap:4px;align-items:flex-start;padding-top:3px}
+.wt-empty{padding:28px 16px;text-align:center;color:var(--muted,#71717a)}
+@media (prefers-color-scheme:dark){.wt-role.member{background:#14532d;border-color:#166534;color:#dcfce7}.wt-role.admin{background:#fafafa;color:#09090b;border-color:#fafafa}.wt-role.external{background:#78350f;border-color:#92400e;color:#fef3c7}}
 </style>"""
+
+ICON_OPEN = '<svg class="wt-ico open" viewBox="0 0 16 16" aria-label="Open"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>'
+ICON_CLOSED = '<svg class="wt-ico closed" viewBox="0 0 16 16" aria-label="Closed"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 8.2l2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>'
+ICON_REPLIES = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 3h11v7.5h-6L4.5 13v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>'
 
 
 def _role(role: str) -> str:
-    label = {"external": "from outside"}.get(role, role)
+    label = {"external": "from outside", "persona": "test persona"}.get(role, role)
     return f'<span class="wt-role {E(role)}">{E(label)}</span>' if role else ""
 
 
@@ -598,6 +623,20 @@ def _ago(ts: int) -> str:
     import datetime as dt
 
     return dt.datetime.fromtimestamp(ts, dt.UTC).strftime("%-d %b %Y")
+
+
+def _when(ts: int) -> str:
+    """How long ago, as the list says it ("opened 2 h ago"); a date after a month."""
+    d = int(time.time()) - ts
+    if d < 3600:
+        return "just now" if d < 120 else f"{d // 60} min ago"
+    if d < 86400:
+        return f"{d // 3600} h ago"
+    if d < 2 * 86400:
+        return "yesterday"
+    if d < 30 * 86400:
+        return f"{d // 86400} days ago"
+    return "on " + _ago(ts)
 
 
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
@@ -683,14 +722,21 @@ def list_page(
     sign in and post from the chat; anyone else posts as a guest with a name and an e-mail."""
     from . import followers
 
+    proposals = site.get("posts") == "proposal"
+    requests = site.get("posts") == "request"
+    public = site["list"] == "public"
     head = f'<div class="wt-head"><h1>{E(site["name"])}</h1>'
     if site["about"]:
         head += f"<p>{followers.text_html(site['about'])}</p>"
     head += "</div>"
-    body = head
-    proposals = site.get("posts") == "proposal"
-    requests = site.get("posts") == "request"
-    public = site["list"] == "public"
+    new_word = "New request" if requests else "New issue"
+    button = (
+        f'<a class="btn" href="#new">{new_word}</a>'
+        if public and not proposals and site.get("posts") in ("", None, "request")
+        else ""
+    )
+    # like GitHub issues and OSV's /requests: title and button on top, then one box
+    body = f'<div class="wt-top">{head}{button}</div>'
     signin = (
         f'<p class="wt-note wt-signin">Have an account here? <a href="{E(_chat_link(svc, site["channel"]))}">Sign in</a>'
         " and post from the chat. No account? Post as a guest: your name and e-mail are enough.</p>"
@@ -707,6 +753,11 @@ def list_page(
         # only what was posted while the channel was public (never retroactive)
         roots = [edited(e, edits, site, False) for e in roots if public_at(site, e["created_at"])]
         replies = [r for r in replies if public_at(site, r["created_at"])]
+        # each thread's number, in the order they were made (the requests channel keeps its own)
+        numbers = {
+            e["id"]: i + 1
+            for i, e in enumerate(sorted(roots, key=lambda e: (e["created_at"], e["id"])))
+        }
         count: dict[str, int] = {}
         last: dict[str, int] = {}
         for r in replies:
@@ -727,33 +778,26 @@ def list_page(
         for e in shown:
             who, role = _author(svc, e, names, roles)
             n = count.get(e["id"], 0)
-            mark = (
-                ""
-                if proposals
-                else (
-                    '<span class="wt-state closed">Closed</span>'
-                    if states.get(e["id"]) == "closed"
-                    else '<span class="wt-state open">Open</span>'
-                )
-            )
+            icon = ICON_CLOSED if states.get(e["id"]) == "closed" else ICON_OPEN
+            replies_n = f'<span class="wt-n">{ICON_REPLIES}{n}</span>' if n else "<span></span>"
             items.append(
-                f'<li>{mark}<a href="/{E(slug)}/{E(e["id"])}">{E(_title(e))}</a>'
-                f'<div class="wt-meta">{E(who)}{_role(role)} · {_ago(e["created_at"])}'
-                f"{f' · {n} {chr(0x1F4AC)}' if n else ''}</div></li>"
+                f"<li>{icon}<div>"
+                f'<a class="t" href="/{E(slug)}/{E(e["id"])}">{E(_title(e))}</a>'
+                f'<div class="wt-meta">#{numbers.get(e["id"], "")} opened {_when(e["created_at"])}'
+                f" by {E(who)}{_role(role)}</div></div>{replies_n}</li>"
             )
-        word = "Proposals" if proposals else ("Requests" if requests else "Issues")
-        if not proposals and public:
-            body += f'<p><a class="btn" href="#new">{"Make a request" if requests else "Open an issue"}</a></p>'
         if not public:
             body += '<p class="wt-note">These were posted while the channel was public.</p>'
-        tabs = ""
+        bar = ""
         if not proposals:
-            tabs = (
-                '<nav class="wt-tabs">'
-                f'<a href="/{E(slug)}"{" aria-current=page" if state == "open" else ""}>Open <b>{len(opened)}</b></a>'
-                f'<a href="/{E(slug)}?state=closed"{" aria-current=page" if state == "closed" else ""}>Closed <b>{len(closed)}</b></a>'
+            bar = (
+                '<nav class="wt-bar">'
+                f'<a href="/{E(slug)}"{" aria-current=page" if state == "open" else ""}>{ICON_OPEN} Open <b>{len(opened)}</b></a>'
+                f'<a href="/{E(slug)}?state=closed"{" aria-current=page" if state == "closed" else ""}>{ICON_CLOSED} Closed <b>{len(closed)}</b></a>'
                 "</nav>"
             )
+        else:
+            bar = f'<nav class="wt-bar"><a aria-current=page>Proposals <b>{len(roots)}</b></a></nav>'
         empty = (
             "No proposals yet."
             if proposals
@@ -763,11 +807,11 @@ def list_page(
                 else ("Nothing open: be the first." if public else "Nothing open.")
             )
         )
-        body += f"<h2>{word}</h2>{tabs}" + (
-            f'<ul class="wt-list">{"".join(items)}</ul>' if items else f"<p>{empty}</p>"
-        )
-    elif not public and not proposals:
-        pass
+        body += f'<div class="wt-box">{bar}' + (
+            f'<ul class="wt-rows">{"".join(items)}</ul>'
+            if items
+            else f'<p class="wt-empty">{empty}</p>'
+        ) + "</div>"
     if public and site.get("posts") in ("", None, "request"):
         body += signin + _form(
             slug, error, values, "Make a request" if requests else "Open an issue"

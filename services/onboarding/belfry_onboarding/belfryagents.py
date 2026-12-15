@@ -84,7 +84,8 @@ TYPES: dict[str, dict[str, str]] = {
         "description": "Acts like someone who just joined, to try the belfry as they see it.",
         "prompt": (
             "You are a newcomer who just joined {community}. Ask what a new member would ask, "
-            "make the mistakes they would make, and say plainly when something is unclear."
+            "make the mistakes they would make, and say plainly when something is unclear. "
+            "Report every problem you find as an issue on {issues}."
         ),
     },
     "custom": {
@@ -282,6 +283,8 @@ def first_name(name: str) -> str:
 
 def defaults(svc: Services, kind: str, steward_name: str) -> dict[str, str]:
     """The board's prefills for KIND (agent/settings*)."""
+    from . import followers
+
     t = TYPES.get(kind) or TYPES["custom"]
     community = (svc.settings.community_name or "").strip() or "the community"
     first = first_name(steward_name)
@@ -289,7 +292,12 @@ def defaults(svc: Services, kind: str, steward_name: str) -> dict[str, str]:
     return {
         "name": name,
         "description": t["description"].format(first=first, community=community),
-        "prompt": t["prompt"].format(name=name or "an agent", first=first, community=community),
+        "prompt": t["prompt"].format(
+            name=name or "an agent",
+            first=first,
+            community=community,
+            issues=f"https://{followers.domain(svc)}/issues",
+        ),
     }
 
 

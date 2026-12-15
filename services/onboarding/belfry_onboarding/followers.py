@@ -152,6 +152,13 @@ DEFAULTS: list[dict[str, Any]] = [
         "web": {"on": True, "slug": "events", "visibility": "public", "posts": "event"},
     },
     {
+        # every belfry has a public /issues (Xavier, 2026-12-15: "a default /issues that looks a
+        # lot like opensourcevillage.org/requests"); personas report what they find there
+        "id": "issues",
+        "about": "What doesn't work or is missing at {domain}. Anyone can open an issue; members answer.",
+        "web": {"on": True, "slug": "issues", "visibility": "public"},
+    },
+    {
         "id": "proposals",
         "about": "Proposals members discuss and vote on. Members only.",
         "web": {"on": False, "slug": "proposals", "visibility": "members", "posts": "proposal"},
@@ -161,7 +168,7 @@ DEFAULTS: list[dict[str, Any]] = [
 # fairground, scriptorium, assembly", i.e. #events, #website, #proposals). Belfries that have the
 # others keep them (and their descriptions and web settings stay up to date below); an admin can
 # delete them when empty or archive them (checkin.delete_group, /group-meta archived).
-MADE = {GENERAL}
+MADE = {GENERAL, "issues"}
 # descriptions an earlier version wrote: replaced by today's when nobody changed them since
 _OLD_ABOUT = {
     "proposals": "Proposals for {domain}: one per thread, discussed and voted on.",
@@ -185,6 +192,13 @@ def _web_setting(relay: Any, sign: Any, cid: str, conf: dict[str, Any]) -> None:
         ),
         sign,
     )
+
+
+def _slug_taken(svc: Services, slug: str) -> bool:
+    from . import webthreads
+
+    taken = slug in webthreads.sites(svc, fresh=True)
+    return taken or not webthreads._cache.get("ok", True)  # unread: never make a second one
 
 
 def ensure_channels(svc: Services) -> dict[str, Any]:
@@ -224,6 +238,8 @@ def ensure_channels(svc: Services) -> dict[str, Any]:
             continue
         if cid not in MADE:  # kept up to date where it exists, never made any more
             continue
+        if ch.get("web") and _slug_taken(svc, ch["web"]["slug"]):
+            continue  # another channel has that page already (openbelfry.org's #issues)
         _publish(relay, sign, 9007, [["h", cid]])
         _publish(
             relay,

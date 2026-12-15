@@ -171,7 +171,7 @@ def test_a_public_page_where_anyone_opens_a_thread(world):
         # the list: the thread, its author from outside
         page = c.get("/ideas").text
         assert "A tool library" in page and "from outside" in page
-        assert "Open <b>1</b>" in page and "wt-state open" in page
+        assert "Open <b>1</b>" in page and 'class="wt-ico open"' in page and "#1 opened" in page
         # a member closes it in the chat: under Closed now
         relay.events.append(
             {
@@ -238,7 +238,7 @@ def test_externals_see_only_their_own_thread_when_the_list_is_private(world):
     with TestClient(create_app(svc), base_url="https://belfry.test") as c:
         page = c.get("/ideas").text
         # the requests template: the form first, nobody's list
-        assert "Only they read what you send" in page and "Issues</h2>" not in page
+        assert "Only they read what you send" in page and 'class="wt-box"' not in page
         assert page.index("Send a request") < page.index("</form>")
         c.post(
             "/ideas",
@@ -377,7 +377,7 @@ def test_default_channels(world, monkeypatch):
     monkeypatch.setattr(followers, "_relay", lambda svc: (relay, lambda t: relay.sign(t)))
     relay.events = [e for e in relay.events if e["kind"] != 39000]
     made = followers.ensure_channels(svc)["made"]
-    assert made == ["general"]
+    assert made == ["general", "issues"]  # 2026-12-15: every belfry has a public /issues
     assert not [
         e
         for e in relay.events
@@ -398,7 +398,8 @@ def test_default_channels(world, monkeypatch):
                 "content": "",
             }
         )
-    assert webthreads.sites(svc, fresh=True) == {}  # /events is the events page, proposals members'
+    found = webthreads.sites(svc, fresh=True)  # /events is the events page, proposals members'
+    assert list(found) == ["issues"] and found["issues"]["list"] == "public"
     assert followers.ensure_channels(svc)["made"] == []  # once
 
 
@@ -434,14 +435,14 @@ def test_requests_channel_of_an_earlier_default_keeps_working(world, monkeypatch
                 }
             )
     before = len(relay.events)
-    assert followers.ensure_channels(svc)["made"] == []
-    assert len(relay.events) == before  # nothing changed, nothing removed
+    assert followers.ensure_channels(svc)["made"] == ["issues"]  # only the new default
+    assert not [e for e in relay.events[before:] if ["h", "requests"] in e["tags"]]
     found = webthreads.sites(svc, fresh=True)
-    assert sorted(found) == ["requests"]
+    assert sorted(found) == ["issues", "requests"]
     assert found["requests"]["posts"] == "request" and found["requests"]["list"] == "public"
     with TestClient(create_app(svc), base_url="https://belfry.test") as c:
         page = c.get("/requests").text
-        assert "Make a request" in page and "Requests</h2>" in page
+        assert "Make a request" in page and "New request" in page and "wt-box" in page
         r = c.post(
             "/requests",
             data={
@@ -637,3 +638,21 @@ def test_a_page_on_the_website_is_taken_only_on_the_belfrys_own_domain(world, ca
         assert page("https://belfry.test/in-kind/", at + 2)["page"] == "https://belfry.test/in-kind"
         r = c.get("/ideas")
         assert "Open an issue" not in r.text and "wt-head" not in r.text  # the website's now
+
+
+def test_issues_is_made_only_where_no_channel_has_the_page(world, monkeypatch):
+    """openbelfry.org had its own #issues (another id) on /issues: no second one is made."""
+    svc, relay = world
+    monkeypatch.setattr(followers, "_relay", lambda svc: (relay, lambda t: relay.sign(t)))
+    relay.events.append(
+        {
+            "id": "web-old-issues",
+            "kind": 30078,
+            "pubkey": GK,
+            "created_at": 3,
+            "content": json.dumps({"on": True, "slug": "issues", "visibility": "public"}),
+            "tags": [["d", "belfry:web:issues-5fce"], ["h", "issues-5fce"], ["t", "belfry-web"]],
+        }
+    )
+    made = followers.ensure_channels(svc)["made"]
+    assert "issues" not in made

@@ -452,3 +452,22 @@ def test_who_an_agent_answers():
     }
     assert agentrunner.for_agent(custom, in_thread, ["r"], set())
     assert not agentrunner.for_agent(custom, in_thread, [], set())
+
+
+def test_a_persona_reports_an_issue_in_the_issues_channel(monkeypatch):
+    """Xavier, 2026-12-15: personas report their issues on <domain>/issues."""
+    sent = []
+
+    class R:
+        def publish(self, e, sign):
+            sent.append(e)
+
+    monkeypatch.setattr(agentrunner, "issues_channel", lambda svc: "issues")
+    agent = {"persona": True, "pubkey": "a" * 64}
+    e = {"id": "1" * 64, "pubkey": "b" * 64, "kind": 9, "tags": [["h", "general"]]}
+    ok = agentrunner.tool(
+        None, R(), lambda t: t, agent, e, "report_issue", {"title": " Can't  RSVP ", "text": "x"}
+    )
+    assert ok and sent[0]["kind"] == 9 and ["h", "issues"] in sent[0]["tags"]
+    assert sent[0]["content"].startswith("**Can't RSVP**")
+    assert not agentrunner.tool(None, R(), lambda t: t, {"persona": False}, e, "report_issue", {"title": "t"})

@@ -43,7 +43,10 @@ KIND_NOTES = {
     "personal": "You answer for the steward who made you, as their assistant.",
     "persona": (
         "You are a persona: a test member only stewards see. You may RSVP, apply to events "
-        "and answer co-host invitations with your tools."
+        "and answer co-host invitations with your tools. When something doesn't work, is "
+        "confusing or is missing, report it with the report_issue tool: it opens an issue on "
+        "the belfry's public issues page ({issues}). One issue per problem, a short title, then "
+        "what you did, what you expected and what happened."
     ),
     "custom": "",
 }
@@ -72,7 +75,20 @@ TOOL_REACT = {
         },
     },
 }
+TOOL_ISSUE = {
+    "type": "function",
+    "function": {
+        "name": "report_issue",
+        "description": "Open an issue on the belfry's issues page: a problem you found.",
+        "parameters": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "text": {"type": "string"}},
+            "required": ["title", "text"],
+        },
+    },
+}
 PERSONA_TOOLS = [
+    TOOL_ISSUE,
     {
         "type": "function",
         "function": {
@@ -277,9 +293,27 @@ def _plain(e: dict[str, Any]) -> str:
     return re.sub(r"nostr:npub1[02-9ac-hj-np-z]{58}", "@someone", e.get("content") or "")[:4000]
 
 
+def issues_url(svc: Services) -> str:
+    from . import followers
+
+    return f"https://{followers.domain(svc)}/issues"
+
+
+def issues_channel(svc: Services) -> str:
+    """The channel behind <domain>/issues (followers.DEFAULTS makes ``issues``; an older belfry
+    may have another channel on that page)."""
+    from . import webthreads
+
+    site = webthreads.sites(svc).get("issues")
+    return site["channel"] if site else "issues"
+
+
 def instructions(svc: Services, agent: dict[str, Any]) -> str:
     community = (svc.settings.community_name or "").strip() or "this community"
-    parts = [PREFACE.format(community=community), KIND_NOTES.get(agent.get("type") or "", "")]
+    note = KIND_NOTES.get(agent.get("type") or "", "")
+    if "{issues}" in note:
+        note = note.format(issues=issues_url(svc))
+    parts = [PREFACE.format(community=community), note]
     if agent.get("prompt"):
         parts.append(agent["prompt"])
     return "\n\n".join(p for p in parts if p)
@@ -389,6 +423,14 @@ def tool(
             return False
         tags = [["e", e["id"]], ["p", author], ["k", str(e.get("kind"))], ["h", group]]
         _publish(relay, sign, 7, tags, emoji)
+        return True
+    if agent.get("persona") and name == "report_issue":
+        title = " ".join(str(args.get("title") or "").split())[:120]
+        text = str(args.get("text") or "").strip()[:4000]
+        if not title:
+            return False
+        # a root message in the issues channel: the page's title is its bold first line
+        _publish(relay, sign, 9, [["h", issues_channel(svc)]], f"**{title}**\n\n{text}".strip())
         return True
     if agent.get("persona") and name in ("rsvp", "apply", "answer_cohost"):
         return persona_tool(svc, agent, name, args)

@@ -14,8 +14,15 @@ Nothing in this chapter is built unless a line says so; the contract will be `do
 - **CHG-1** [server] Every belfry has a public page `/issues` by default: the equivalent of
   GitHub issues, without ticketing. "Make a public website /issues as a default equivalent of
   opensourcevillage.org (without ticketing, more like a GitHub issues equivalent)" (owner,
-  2026-12-07) Today: a public channel's page with the issues template exists
-  (`webthreads.py`); no belfry gets the channel or the page by default.
+  2026-12-07) Built 2026-12-15: every belfry gets a public channel `issues` with its page at
+  `/issues` (followers.DEFAULTS; not made where another channel already has that page). The page
+  looks like opensourcevillage.org/requests without its theme: title and "New issue" on top, one
+  box with Open / Closed counts, rows with a state icon, title, "#n opened … by Name role" and
+  the number of replies (owner, 2026-12-15: "a default /issues that looks a lot like
+  opensourcevillage.org/requests but without the OSV theme").
+- **CHG-1a** [server] A persona reports the problems it finds as issues on `/issues` (its tool
+  `report_issue`, a root message in the issues channel); the page marks its author "test persona"
+  (owner, 2026-12-15: "In the default prompt for personas, they should report their issues there").
 - **CHG-2** [all] The page is only a web interface to let anyone post an issue in the `issues`
   channel; it replaces nothing. Members and agents keep working in the channel, and any agent
   is free to do what it wants with a new issue, such as turning it into a to-do. "Doesn't
