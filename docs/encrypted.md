@@ -796,4 +796,7 @@ on every device of the person, and the belfry can't read it.
 - Format 1 belfries (none today) or a person with no list: no personal to-dos (the + then
   only offers channels).
 - Readers that don't know it (older builds) ignore unknown rumor kinds in a people
-  conversation; they show nothing, they don't break.
+  conversation; they show nothing, they don't break (checked: Android v0.21.0 and main drop it
+  quietly). An app may mark such a dropped copy as seen (Android's `dm-seen`): the build that
+  starts reading personal to-dos re-reads Notes to myself once, so to-dos made earlier from
+  another device appear.
