@@ -1,20 +1,18 @@
-"""Applications to an event: records of the belfry, a thread between the applicant and the
-event's hosts (docs/event-applications.md, EV-73 … EV-78).
+"""Applications to an event: records of the belfry (docs/event-applications.md, EV-73 … EV-86).
 
-An application is no longer a join request (9021) in the event's group: it is a row of the
-events store (``events.sqlite``), with its comments and reactions, served through the API
-below. Only the applicant and the event's hosts (creator + co-hosts by role) read it. Not end
-to end encrypted: the belfry reads it, as the public requests.
+An application is a row of the events store (``events.sqlite``): who applied, to which ticket,
+the state, the charter agreements accepted, when. Nothing they or the hosts say is kept here:
+answers and messages go, end-to-end encrypted, in the participant's thread with the hosts
+(eventthreads.py). Only the applicant and the event's hosts read a record.
 
-- ``GET  /api/events/<link>/application`` (the applicant), ``…/application/comments``,
-  ``…/application/react``;
-- ``GET  /api/me/applications`` (every application of the account);
-- ``GET  /api/events/<link>/applications`` (hosts), ``…/applications/<id>``,
-  ``…/applications/<id>/comments``, ``…/applications/<id>/react``;
-- deciding stays ``POST /api/events/<d>/decide`` (events.decide calls ``decide`` here).
+- ``GET /api/events/<link>/application`` (the applicant), ``GET /api/me/applications``;
+- ``GET /api/events/<link>/applications`` (hosts), ``…/applications/<id>``;
+- deciding stays ``POST /api/events/<d>/decide`` (events.decide calls ``decide`` here);
+- sent / withdraw, the groups and the keys: eventthreads.py.
 
-Nobody is named by a key in what the applicant reads; hosts get the applicant's ``pubkey``
-(what ``/decide`` takes). Nothing logs an address.
+Only on a belfry with its own register and format 3 (``events.threads_here``); elsewhere an
+application is a join request (9021) in the event's group, as before. Hosts get the applicant's
+``pubkey`` (what ``/decide`` takes). Nothing logs an address.
 """
 
 from __future__ import annotations
@@ -39,13 +37,8 @@ API = "/api/events"
 MINE = "/api/me/applications"
 NO_STORE = {"Cache-Control": "no-store"}
 ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
-ANSWER_MAX = 2000
-TEXT_MAX = 8000
-STORED = ("pending", "approved", "declined")
+ANSWER_MAX = 2000  # the content of an old join request (9021) shown under ``earlier``
 STATES = ("pending", "approved", "paid", "in", "declined", "withdrawn")
-COMMENTS = events.Limiter(30, 3600)  # per person, an hour
-REACTIONS = events.Limiter(60, 3600)
-MAIL_EVERY = 3600  # one comment mail per application and person an hour at most
 
 
 def _id(prefix: str) -> str:
@@ -82,30 +75,27 @@ def record(
     ev: events.Event,
     t: events.Ticket,
     pubkey: str,
-    answer: str,
     waitlist: bool,
     agreed: list[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """PUBKEY's application for T. → (the row, what happened: ``new`` | ``again`` (declined
-    before, pending again) | ``updated`` (pending: its ticket / answer / agreed changed) |
+    before, pending again) | ``updated`` (pending: its ticket / waitlist / agreed changed) |
     ``same`` | ``already`` (approved or further: nothing changed)). AGREED: the charter's
     agreements accepted (ids that exist now); None leaves what is stored."""
     st = events.store(svc)
     now = _now()
-    answer = answer.strip()[:ANSWER_MAX]
     with st._lock:
         row = find(svc, ev.d, pubkey)
         if row is None:
             app_id = _id("ap_")
             st.run(
-                "INSERT INTO applications (id, d, pubkey, ticket, answer, waitlist, state, "
-                "created, updated, agreed) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                "INSERT INTO applications (id, d, pubkey, ticket, waitlist, state, "
+                "created, updated, agreed) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                 (
                     app_id,
                     ev.d,
                     pubkey,
                     t.d,
-                    answer,
                     int(waitlist),
                     now,
                     now,
@@ -119,19 +109,19 @@ def record(
         wanted = kept if agreed is None else list(agreed)
         if row["state"] in ("declined", "withdrawn"):
             st.run(
-                "UPDATE applications SET state = 'pending', ticket = ?, answer = ?, waitlist = ?,"
+                "UPDATE applications SET state = 'pending', ticket = ?, waitlist = ?,"
                 " agreed = ?, updated = ?, decided_by = NULL, decided_at = NULL,"
                 " withdrawn_at = NULL WHERE id = ?",
-                (t.d, answer, int(waitlist), json.dumps(wanted), now, row["id"]),
+                (t.d, int(waitlist), json.dumps(wanted), now, row["id"]),
             )
             return get(svc, row["id"]) or row, "again"
-        same = (row["ticket"], row["answer"], bool(row["waitlist"])) == (t.d, answer, waitlist)
+        same = (row["ticket"], bool(row["waitlist"])) == (t.d, waitlist)
         if same and wanted == kept:
             return row, "same"
         st.run(
-            "UPDATE applications SET ticket = ?, answer = ?, waitlist = ?, agreed = ?, "
-            "updated = ? WHERE id = ?",
-            (t.d, answer, int(waitlist), json.dumps(wanted), now, row["id"]),
+            "UPDATE applications SET ticket = ?, waitlist = ?, agreed = ?, updated = ? "
+            "WHERE id = ?",
+            (t.d, int(waitlist), json.dumps(wanted), now, row["id"]),
         )
         return get(svc, row["id"]) or row, "updated"
 
@@ -197,28 +187,8 @@ def checkout_account(svc: Services, key: str, ticket_d: str) -> dict[str, Any] |
     return None
 
 
-def comments_of(svc: Services, app_id: str) -> list[dict[str, Any]]:
-    return events.store(svc).rows(
-        "SELECT * FROM application_comments WHERE app = ? ORDER BY at, id", (app_id,)
-    )
-
-
-def reactions_of(svc: Services, app_id: str) -> list[dict[str, Any]]:
-    return events.store(svc).rows(
-        "SELECT * FROM application_reactions WHERE app = ? ORDER BY at", (app_id,)
-    )
-
-
-def _summary(rows: list[dict[str, Any]], me: str | None) -> list[dict[str, Any]]:
-    from .webrequests import _summary as summary
-
-    return summary([{**r, "id": ""} for r in rows], me)
-
-
 def _own(svc: Services) -> bool:
-    from . import invite
-
-    return invite.own(svc)
+    return events.threads_here(svc)
 
 
 # ── what someone reads ──────────────────────────────────────────────────────────────────────
@@ -285,17 +255,13 @@ def view(
     host: bool,
     ppl: events.People,
     tks: list[events.Ticket] | None = None,
-    full: bool = True,
 ) -> dict[str, Any]:
     """An application as VIEWER reads it (docs/event-applications.md §2)."""
     tks = tks if tks is not None else events.tickets(svc, ev)
     t = next((x for x in tks if x.d == row["ticket"]), None)
-    notes = comments_of(svc, row["id"])
-    reacts = reactions_of(svc, row["id"])
-    keys = {row["pubkey"], *(c["pubkey"] for c in notes)}
-    found = _people_named(svc, keys) if full else _people_named(svc, {row["pubkey"]})
+    found = _people_named(svc, {row["pubkey"]})
     state = state_of(svc, ev, row, ppl)
-    last = max([row["created"], row["updated"], row["decided_at"] or 0, *(c["at"] for c in notes)])
+    last = max([row["created"], row["updated"], row["decided_at"] or 0])
     out: dict[str, Any] = {
         "id": row["id"],
         "event": {
@@ -311,32 +277,13 @@ def view(
         },
         "waitlist": bool(row["waitlist"]),
         "state": state,
-        "answer": row["answer"],
         "agreed": agreed_view(svc, row),
         "created": row["created"],
         "updated": row["updated"],
         "decided_at": row["decided_at"],
         "last_activity": last,
         "person": _person(found, row["pubkey"]),
-        "reactions": _summary([r for r in reacts if not r["target"]], viewer),
     }
-    if full:
-        out["comments"] = [
-            {
-                "id": c["id"],
-                "author": {
-                    **_person(found, c["pubkey"]),
-                    "role": "applicant" if c["pubkey"] == row["pubkey"] else "host",
-                },
-                "at": c["at"],
-                "text": c["text"],
-                "mine": c["pubkey"] == viewer,
-                "reactions": _summary([r for r in reacts if r["target"] == c["id"]], viewer),
-            }
-            for c in notes
-        ]
-    else:
-        out["comment_count"] = len(notes)
     pay: dict[str, Any] = {}
     if t is not None and state == "approved":
         try:
@@ -488,55 +435,9 @@ def tell_hosts_new(svc: Services, ev: events.Event, row: dict[str, Any], t: even
     name = _name(svc, row["pubkey"])
     what = "joined the waitlist of" if row["waitlist"] else "applied to"
     lines = [f"{name} {what} {ev.title}.", f"Ticket: {t.title}."]
-    if row["answer"]:
-        lines.append(row["answer"][:1000])
-    lines.append("Open the event's applications to answer.")
+    lines.append("Their answers to your questions are in the encrypted conversation with them.")
     _hosts_mail(svc, ev, f"{name} {what} {ev.title}", lines)
     _push(svc, ev, sorted(ev.hosts), f"{name} {what} {ev.title}", t.title)
-
-
-def _comment_mail(
-    svc: Services, ev: events.Event, row: dict[str, Any], author: str, text: str
-) -> None:
-    from . import sitenotify
-
-    st = events.store(svc)
-    name = _name(svc, author)
-    hour = _now() // MAIL_EVERY
-    if author == row["pubkey"]:
-        subject = f"{name} wrote about their application to {ev.title}"
-        lines = [f"{name} wrote about their application to {ev.title}:", text[:1500]]
-        for h in sorted(ev.hosts):
-            partner = _partner(svc, h)
-            if sitenotify.pref(svc, partner, "replies") == "off":
-                continue
-            email = events._email_of(svc, h, "")
-            if email and st.once(f"appmail:{row['id']}:{h}:{hour}"):
-                _mail(
-                    svc,
-                    email,
-                    subject,
-                    lines,
-                    (events.chat_url(svc, ev), "Open the applications"),
-                    partner,
-                )
-        _push(svc, ev, sorted(ev.hosts), subject, text[:200])
-        return
-    who = row["pubkey"]
-    partner = _partner(svc, who)
-    subject = f"{name} wrote about your application to {ev.title}"
-    if sitenotify.pref(svc, partner, "replies") != "off":
-        email = events._email_of(svc, who, ev.group)
-        if email and st.once(f"appmail:{row['id']}:{who}:{hour}"):
-            _mail(
-                svc,
-                email,
-                subject,
-                [f"{name} wrote about your application to {ev.title}:", text[:1500]],
-                (events.url_of(svc, ev), "My application"),
-                partner,
-            )
-    _push(svc, ev, [who], subject, text[:200])
 
 
 def _approved_mail(
@@ -638,90 +539,6 @@ def decide(
     return {"approved": True, "state": "in", "application": row["id"]}
 
 
-# ── the thread ──────────────────────────────────────────────────────────────────────────────
-def _text(data: dict[str, Any]) -> str:
-    text = data.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text.strip()) > TEXT_MAX:
-        raise ApiError(422, "invalid", f"text: 1 to {TEXT_MAX} characters.")
-    return text.strip()
-
-
-def comment(
-    svc: Services, ev: events.Event, row: dict[str, Any], author: str, data: dict[str, Any]
-) -> dict[str, Any]:
-    text = _text(data)
-    if not COMMENTS.allow("c:" + author):
-        raise ApiError(429, "too_many", "Too many comments for now. Try again later.")
-    cid = _id("c_")
-    now = _now()
-    events.store(svc).run(
-        "INSERT INTO application_comments (id, app, pubkey, text, at) VALUES (?, ?, ?, ?, ?)",
-        (cid, row["id"], author, text, now),
-    )
-    try:
-        _comment_mail(svc, ev, row, author, text)
-    except Exception as exc:  # noqa: BLE001 — the comment is kept; a mail is a mail
-        log.warning("events %s: a comment was not told: %s", ev.d, type(exc).__name__)
-    found = _people_named(svc, {author})
-    return {
-        "id": cid,
-        "author": {
-            **_person(found, author),
-            "role": "applicant" if author == row["pubkey"] else "host",
-        },
-        "at": now,
-        "text": text,
-        "mine": True,
-        "reactions": [],
-    }
-
-
-def react(svc: Services, row: dict[str, Any], who: str, data: dict[str, Any]) -> dict[str, Any]:
-    from .webrequests import emoji_of
-
-    raw = data.get("emoji")
-    if raw == "+":
-        raw = "👍"
-    elif raw == "-":
-        raw = "👎"
-    emoji = emoji_of(raw, one=True)
-    if emoji is None:
-        raise ApiError(422, "invalid", "emoji: one emoji.")
-    remove = data.get("remove", False)
-    if not isinstance(remove, bool):
-        raise ApiError(422, "invalid", "remove: true or false.")
-    target = data.get("comment") or ""
-    if not isinstance(target, str):
-        raise ApiError(422, "invalid", "comment: one of this application's comments.")
-    if target and not any(c["id"] == target for c in comments_of(svc, row["id"])):
-        raise ApiError(422, "invalid", "comment: one of this application's comments.")
-    st = events.store(svc)
-    key = (row["id"], target, who, emoji)
-    have = st.rows(
-        "SELECT 1 FROM application_reactions WHERE app = ? AND target = ? AND pubkey = ? "
-        "AND emoji = ?",
-        key,
-    )
-    if bool(have) == (not remove):
-        pass  # nothing changes: never counted
-    elif not REACTIONS.allow("r:" + who):
-        raise ApiError(429, "too_many", "Too many reactions for now. Try again later.")
-    elif remove:
-        st.run(
-            "DELETE FROM application_reactions WHERE app = ? AND target = ? AND pubkey = ? "
-            "AND emoji = ?",
-            key,
-        )
-    else:
-        st.run(
-            "INSERT OR IGNORE INTO application_reactions (app, target, pubkey, emoji, at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (*key, _now()),
-        )
-    rows = [r for r in reactions_of(svc, row["id"]) if r["target"] == target]
-    return {"reactions": _summary(rows, who)}
-
-
 # ── the API ─────────────────────────────────────────────────────────────────────────────────
 def _event(svc: Services, link: str) -> events.Event:
     ev, _moved = events.resolve(svc, link)
@@ -761,7 +578,7 @@ def mine_all(svc: Services, who: str) -> dict[str, Any]:
         ev = events.load(svc, row["d"])
         if ev is None:
             continue  # the event is gone
-        out.append(view(svc, ev, row, who, False, events.people(svc, ev), full=False))
+        out.append(view(svc, ev, row, who, False, events.people(svc, ev)))
     out.sort(key=lambda a: -a["last_activity"])
     return {"applications": out}
 
@@ -770,7 +587,7 @@ def host_list(svc: Services, link: str, who: str, state: str | None) -> dict[str
     ev, _ = _hosts(svc, link, who, None)
     ppl = events.people(svc, ev)
     tks = events.tickets(svc, ev)
-    rows = [view(svc, ev, r, who, True, ppl, tks, full=False) for r in of_event(svc, ev.d)]
+    rows = [view(svc, ev, r, who, True, ppl, tks) for r in of_event(svc, ev.d)]
     if state:
         rows = [r for r in rows if r["state"] == state]
     rows.sort(key=lambda a: -a["last_activity"])
@@ -796,43 +613,6 @@ def host_detail(svc: Services, link: str, who: str, app_id: str) -> dict[str, An
     return view(svc, ev, row, who, True, events.people(svc, ev))
 
 
-def _readable(svc: Services, ev: events.Event) -> None:
-    """The first version's readable thread is only for events whose applications are not
-    encrypted threads (eventthreads.py): 409 ``encrypted`` otherwise."""
-    from . import eventthreads
-
-    if eventthreads.threaded(svc, ev):
-        raise ApiError(409, "encrypted", "Write in the encrypted thread with the hosts.")
-
-
-def mine_comment(svc: Services, link: str, who: str, data: dict[str, Any]) -> dict[str, Any]:
-    ev, row = _mine(svc, link, who)
-    _readable(svc, ev)
-    return {"ok": True, "comment": comment(svc, ev, row, who, data)}
-
-
-def host_comment(
-    svc: Services, link: str, who: str, app_id: str, data: dict[str, Any]
-) -> dict[str, Any]:
-    ev, row = _hosts(svc, link, who, app_id)
-    _readable(svc, ev)
-    return {"ok": True, "comment": comment(svc, ev, row, who, data)}
-
-
-def mine_react(svc: Services, link: str, who: str, data: dict[str, Any]) -> dict[str, Any]:
-    ev, row = _mine(svc, link, who)
-    _readable(svc, ev)
-    return react(svc, row, who, data)
-
-
-def host_react(
-    svc: Services, link: str, who: str, app_id: str, data: dict[str, Any]
-) -> dict[str, Any]:
-    ev, row = _hosts(svc, link, who, app_id)
-    _readable(svc, ev)
-    return react(svc, row, who, data)
-
-
 def register(app: FastAPI) -> None:
     from . import sitesessions
     from .holder_invites import authenticate
@@ -840,7 +620,9 @@ def register(app: FastAPI) -> None:
     async def who(request: Request, body: bytes = b"") -> str:
         s: Services = request.app.state.services
         if not _own(s):
-            raise ApiError(409, "unsupported", "Applications need the belfry's own register.")
+            raise ApiError(
+                409, "unsupported", "Applications need the belfry's own register and format 3."
+            )
         auth = request.headers.get("authorization")
         if not auth:
             raise ApiError(401, "unauthorized", "Sign the request (NIP-98).")
@@ -858,15 +640,6 @@ def register(app: FastAPI) -> None:
         except Exception as exc:  # noqa: BLE001 — never a trace
             log.warning("eventapps: %s failed: %s", fn.__name__, type(exc).__name__, exc_info=True)
             raise ApiError(503, "unavailable", "That can't be done just now. Try again.") from exc
-
-    def body_of(raw: bytes) -> dict[str, Any]:
-        try:
-            data = json.loads(raw or b"{}")
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
-            raise ApiError(400, "invalid_json", "Send a JSON object.")
-        return data
 
     @app.get(API + "/{link}/application")
     async def application_mine(request: Request, link: str) -> JSONResponse:
@@ -896,35 +669,6 @@ def register(app: FastAPI) -> None:
         me = await who(request)
         out = await run(host_detail, request.app.state.services, link, me, app_id)
         return JSONResponse(out, headers=NO_STORE)
-
-    async def write(request: Request, fn: Any, *args: Any, status: int = 200) -> Any:
-        raw = await request.body()
-        me = await who(request, raw)
-        data = body_of(raw)
-        cid = retries.client_id(data)  # a retry is answered, not done twice (retries.py)
-
-        async def make() -> JSONResponse:
-            s = request.app.state.services
-            out = await run(fn, s, *args[:1], me, *args[1:], data)
-            return JSONResponse(out, status_code=status, headers=NO_STORE)
-
-        return await retries.once(request, me, cid, make)
-
-    @app.post(API + "/{link}/application/comments")
-    async def application_mine_comment(request: Request, link: str) -> JSONResponse:
-        return await write(request, mine_comment, link, status=201)
-
-    @app.post(API + "/{link}/application/react")
-    async def application_mine_react(request: Request, link: str) -> JSONResponse:
-        return await write(request, mine_react, link)
-
-    @app.post(API + "/{link}/applications/{app_id}/comments")
-    async def application_host_comment(request: Request, link: str, app_id: str) -> JSONResponse:
-        return await write(request, host_comment, link, app_id, status=201)
-
-    @app.post(API + "/{link}/applications/{app_id}/react")
-    async def application_host_react(request: Request, link: str, app_id: str) -> JSONResponse:
-        return await write(request, host_react, link, app_id)
 
 
 __all__ = ["register", "record", "decide", "approved_for", "me_fields", "find"]

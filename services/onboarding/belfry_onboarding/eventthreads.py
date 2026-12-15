@@ -24,10 +24,10 @@ Endpoints (belfry.<domain>/api/v1/…, NIP-98):
 - ``POST /events/<link>/application/withdraw`` the applicant withdraws (EV-83)
 - ``GET|POST /site/groups/<group>/events``     a website session in its own groups
 
-**Inert** until an event is *threaded*: the belfry's own register, format 3, and the event has
-a questions form (kind 30168, ``d`` = the event's id, by a current host) or a hosts group
-already (a host's app asked for it, ``POST /events/<d>/hosts-group``). An event that is not
-threaded keeps the first version's readable thread (eventapps.py) for the apps of today.
+Only on a belfry with its own register and format 3 (``possible``): there every application
+is a thread. Elsewhere (Odoo, format 1) applications stay join requests (9021) in the event's
+group. Website sessions count as devices, and a waiting applicant has a device list, only while
+the account is in a hosts or thread group (devices.py).
 """
 
 from __future__ import annotations
@@ -67,6 +67,7 @@ ASK_EVERY = 86400  # the hosts asked for a first key at most once a day per even
 SITE_KINDS = (ENVELOPE, MESSAGE, TYPING)
 SITE_CONTENT_MAX = 400_000
 SITE_LIMIT_MAX = 500
+SITE_WRITES_PER_HOUR = 30  # per account, like the event chat's posts
 NO_STORE = {"Cache-Control": "no-store"}
 HEX = re.compile(r"^[0-9a-f]{64}$")
 GROUP = re.compile(r"^pod-(hosts|apply)-[a-z0-9]{8}$")
@@ -174,17 +175,9 @@ def questions(svc: Services, ev: events.Event) -> dict[str, Any] | None:
     return groupkeys.current_form(found, ev.d, ev.hosts)
 
 
-def threaded(svc: Services, ev: events.Event) -> bool:
-    """Whether EV's applications are end-to-end encrypted threads (see the module's doc)."""
-    if not possible(svc):
-        return False
-    if hosts_group_id(svc, ev.d):
-        return True
-    try:
-        return questions(svc, ev) is not None
-    except Exception as exc:  # noqa: BLE001 — never decided on a failed read: not yet
-        log.info("eventthreads %s: questions not read: %s", ev.d, type(exc).__name__)
-        return False
+def threaded(svc: Services, ev: events.Event | None = None) -> bool:
+    """Whether applications are encrypted threads here (every event, ``possible``)."""
+    return possible(svc)
 
 
 # ── making the groups ───────────────────────────────────────────────────────────────────────
@@ -677,7 +670,7 @@ def site_write(svc: Services, acct: dict[str, Any], group: str, data: dict[str, 
     """``POST /site/groups/<group>/events``: the website's device-made content in the group
     event, signed as the account through the signer. The belfry checks the member and the kind,
     never the content."""
-    from . import followers, sitesessions
+    from . import followers, mail, sitesessions
 
     site_member(svc, acct, group)
     kind = data.get("kind")
@@ -694,6 +687,8 @@ def site_write(svc: Services, acct: dict[str, Any], group: str, data: dict[str, 
     if _one({"tags": tags}, "h") != [group] or len(_one({"tags": tags}, "d")) != 1:
         raise ApiError(422, "invalid", 'tags: one ["h", group] and one ["d", …].')
     sign = sitesessions.signer(svc, acct)  # 409 own_key, 503 signer
+    if mail._limited(f"site-group:{acct['partner']}", SITE_WRITES_PER_HOUR, 3600):
+        raise ApiError(429, "too_many", "Too many messages in a short time.")
     got = followers._relay(svc)
     if got is None:
         raise ApiError(503, "relay", "The groups relay can't be reached just now.")

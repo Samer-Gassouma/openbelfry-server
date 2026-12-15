@@ -367,13 +367,14 @@ acting as its account, unless said.
 `thread` and `hosts` (group ids) and `conversation_url` (`https://chat.<domain>/#/c/<thread>`).
 Hosts also get `pubkey`, `email_known`.
 
-**Gone**: from the first version `answer` storage, comments, reactions and their endpoints, tables
-and mails; from the second revision `POST /device-lists`, "only hosts make keys", "Sharing earlier
+**Gone** (never live): from the first version `answer` storage, comments, reactions and their
+endpoints, tables and mails; from the second revision `POST /device-lists`, "only hosts make keys", "Sharing earlier
 keys" (now §6's automatic re-wrap); from the third the `proof` with every member's list and the
 `no_key` fallback with the hosts' lists.
 
 **Errors**: **kept** plus 409 `managed`, 409 `already_in`, 422 `private_answers`, 403
-`not_allowed`, 403 `not_member`, 409 `unsupported`.
+`not_allowed`, 403 `not_member`, 409 `unsupported` (no own register or format 1), 429
+`too_many` (site group events).
 
 ## 10. Guests, website sessions, devices
 
@@ -456,24 +457,34 @@ the group key), then DMs (needs a personal group key per person: the larger chan
 **Kept**: 9021s in `ev-` groups and their pending passes stay; `/decide {"pubkey"}` answers them;
 `earlier` in the hosts' list; released apps that publish their own 9021 still make one. No thread.
 
-## 14. Migration, and what is threaded
+## 14. Where it runs, and migration
 
-The first version (a readable thread at the belfry: `answer`, comments, reactions, mails that
-quote them) **is live** on every belfry since 5c602c1, and the apps of today use it. So nothing of
-it is removed yet:
+The first readable version (5c602c1: `answer` stored at the belfry, comments, reactions, mails
+quoting them) **was never live**: it never reached main, no belfry ran it and no released app
+uses it. It is removed, not kept beside this one.
 
-- An event is **threaded** when the belfry runs its own register and format 3 **and** the event
-  has a questions form (a 30168 by a current host) or a hosts group (a host's app asked for it,
-  `POST /events/<d>/hosts-group`). Only then: groups are made, `/apply` refuses `answer` /
-  `request` (422 `private_answers`), comments and reactions answer 409 `encrypted`, and the record
-  carries `thread`, `hosts`, `conversation_url`.
-- Any other event keeps the first version unchanged. The first version's tables and endpoints are
-  removed once every app writes questions and threads (a later change, told before).
-- New columns on `applications` (added in place): `kind`, `answers_sent_at`, `withdrawn_at`; new
-  tables `event_groups`, `event_group_members` in `events.sqlite`.
+- **A belfry with its own register and format 3** (all five boxes): **every** application is a
+  record with a thread, with or without questions. Groups are made at the first application of
+  an event; `/apply`, the code form, `/apply/verify` and a website session's apply refuse
+  `answer` / `request` (422 `private_answers`); the record carries `thread`, `hosts`,
+  `conversation_url`. Nothing said is stored at the belfry: no answer column, no comments, no
+  reactions, no comment mails.
+- **A belfry on Odoo or at format 1**: the join request path of main, unchanged: someone new
+  proves their address (EV-70) and their identity signs a 9021 that the belfry hands to the
+  event's group (`request` in the body, its content the answer); a member publishes their own
+  9021 (`/apply` answers 409 `publish_yourself`); a website session's account signs it through
+  the signer; the hosts are mailed; `/decide {"pubkey"}` answers it. No record, no groups; the
+  record endpoints answer 409 `unsupported`.
+- **What lives on main stays**: 9021s already in `ev-` groups are listed under `earlier` and
+  answered by `/decide {"pubkey"}` (§13).
+- New columns on `applications` (added in place on boxes that had the table): `kind`,
+  `answers_sent_at`, `withdrawn_at`; new tables `event_groups`, `event_group_members` in
+  `events.sqlite`.
 - Website sessions count as devices, and an applicant whose only pass waits has a device list,
   **only while that account is in a hosts or thread group** (so no account's list changes before
   it takes part in an encrypted thread).
+- `POST /site/groups/<g>/events` is limited to 30 an hour per account (as the event chat), then
+  429 `too_many`.
 
 ## 15. Still open
 
@@ -520,7 +531,7 @@ it is removed yet:
 2. Server (this branch): records without answers, the hosts group and the thread groups and their
    sync, `POST /events/<d>/hosts-group`, `GET /groups/<g>/key`, `GET /devices/proof`, `GET
    /me/devices`, site group events, site sessions and pending applicants as devices, withdraw,
-   `/decide` from site sessions. Inert until an event has a question or an application, or a
-   host's app asks for the hosts group.
+   `/decide` from site sessions. On a belfry with its own register and format 3 every
+   application is threaded; elsewhere the join request (9021) path of main (§14).
 3. Web core + web chat. 4. The websites. 5. Phones (owner's word). 6. Later: ordinary private
    groups on group keys, then DMs.

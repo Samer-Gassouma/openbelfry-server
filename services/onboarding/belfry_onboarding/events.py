@@ -93,37 +93,18 @@ class Store:
             CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS params (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             -- applications to events (eventapps.py, docs/event-applications.md)
+            -- no answer, no comment: those are in the participant's encrypted thread
             CREATE TABLE IF NOT EXISTS applications (
                 id TEXT PRIMARY KEY, d TEXT NOT NULL, pubkey TEXT NOT NULL,
-                ticket TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '',
+                ticket TEXT NOT NULL,
                 waitlist INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
                 created INTEGER NOT NULL, updated INTEGER NOT NULL,
-                decided_by TEXT, decided_at INTEGER, agreed TEXT, UNIQUE (d, pubkey));
+                decided_by TEXT, decided_at INTEGER, agreed TEXT,
+                kind TEXT NOT NULL DEFAULT 'application', answers_sent_at INTEGER,
+                withdrawn_at INTEGER, UNIQUE (d, pubkey));
             CREATE INDEX IF NOT EXISTS applications_pubkey ON applications (pubkey);
-            CREATE TABLE IF NOT EXISTS application_comments (
-                id TEXT PRIMARY KEY, app TEXT NOT NULL, pubkey TEXT NOT NULL,
-                text TEXT NOT NULL, at INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS application_comments_app ON application_comments (app);
-            CREATE TABLE IF NOT EXISTS application_reactions (
-                app TEXT NOT NULL, target TEXT NOT NULL, pubkey TEXT NOT NULL,
-                emoji TEXT NOT NULL, at INTEGER NOT NULL,
-                PRIMARY KEY (app, target, pubkey, emoji));
             """
         )
-        # added 2026-12-15 to a table live boxes have already: the charter's agreements the
-        # applicant accepted (JSON list of 2100 ids)
-        cols = {r[1] for r in self._db.execute("PRAGMA table_info(applications)").fetchall()}
-        if "agreed" not in cols:
-            self._db.execute("ALTER TABLE applications ADD COLUMN agreed TEXT")
-        # added for applications as encrypted threads (eventthreads.py): when the participant's
-        # app said its answers were sent, when they withdrew, application or ticket holder
-        for col, decl in (
-            ("answers_sent_at", "INTEGER"),
-            ("withdrawn_at", "INTEGER"),
-            ("kind", "TEXT NOT NULL DEFAULT 'application'"),
-        ):
-            if col not in cols:
-                self._db.execute(f"ALTER TABLE applications ADD COLUMN {col} {decl}")
         from .eventthreads import SCHEMA as THREADS
 
         self._db.executescript(THREADS)
@@ -1608,26 +1589,22 @@ def _may_apply(
     return t, full, None, ppl
 
 
-def _answer_of(
-    svc: Services, ev: Event, caller: str, t: Ticket, data: dict[str, Any], waitlist: bool
-) -> str:
-    """The applicant's answer: ``answer``, or the content of the signed 9021 older clients send
-    in ``request`` (checked as before, never handed to the relay any more). "" when neither."""
-    from . import eventthreads
+def _no_answers(data: dict[str, Any]) -> None:
+    """Answers never reach the belfry (docs/event-applications.md §4): they go, encrypted, in
+    the participant's thread with the hosts. 422 ``private_answers`` for ``answer`` or
+    ``request`` in the body."""
     from .holder_invites import ApiError
 
-    if (data.get("answer") or data.get("request")) and eventthreads.threaded(svc, ev):
-        raise ApiError(
-            422, "private_answers", "Answers go in the encrypted thread with the hosts."
-        )
-    answer = data.get("answer")
-    if answer is not None:
-        if not isinstance(answer, str) or len(answer.strip()) > 2000:
-            raise ApiError(422, "invalid", "answer: at most 2000 characters.")
-        return answer.strip()
-    if data.get("request") is not None:
-        return str(check_request(ev, caller, t, data.get("request"), waitlist)["content"]).strip()
-    return ""
+    if data.get("answer") is not None or data.get("request") is not None:
+        raise ApiError(422, "private_answers", "Answers go in the encrypted thread with the hosts.")
+
+
+def threads_here(svc: Services) -> bool:
+    """Applications are recorded and threaded here: the belfry's own register and format 3.
+    Elsewhere (Odoo, format 1) they stay join requests (9021) in the event's group."""
+    from . import eventthreads
+
+    return eventthreads.possible(svc)
 
 
 def _agreed_of(svc: Services, data: dict[str, Any]) -> list[str] | None:
@@ -1658,7 +1635,6 @@ def _recorded(
     ev: Event,
     who: str,
     t: Ticket,
-    answer: str,
     waitlist: bool,
     agreed: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -1666,7 +1642,7 @@ def _recorded(
     a new one; nothing goes to the event's group."""
     from . import eventapps
 
-    row, happened = eventapps.record(svc, ev, t, who, answer, waitlist, agreed)
+    row, happened = eventapps.record(svc, ev, t, who, waitlist, agreed)
     if happened in ("new", "again"):
         try:
             eventapps.tell_hosts_new(svc, ev, row, t)
@@ -1680,9 +1656,8 @@ def _recorded(
     }
     from . import eventthreads
 
-    if eventthreads.threaded(svc, ev):
-        # an encrypted thread with the hosts (docs/event-applications.md §4)
-        out.update(eventthreads.after_record(svc, ev, who))
+    # the participant's encrypted thread with the hosts (docs/event-applications.md §4)
+    out.update(eventthreads.after_record(svc, ev, who))
     if happened in ("already", "same"):
         out["already"] = True  # asked before: nothing new, nobody told again
         out["state"] = row["state"]
@@ -1703,11 +1678,15 @@ def apply(
     svc: Services, ev: Event, caller: str, data: dict[str, Any], ip: str = ""
 ) -> dict[str, Any]:
     """An application (a ticket that needs one) or a place on the waitlist (a full one),
-    recorded at the belfry for the event's hosts (docs/event-applications.md). Someone with no
+    recorded at the belfry for the event's hosts, with an encrypted thread
+    (docs/event-applications.md; answers never in this call: 422 ``private_answers``). On Odoo
+    or at format 1 the join request (9021) path instead (``_apply_9021``, §14). Someone with no
     account (EV-70): a 6-digit code to the address they typed, ``{"state": "code_sent"}``, and
     nothing in the register; ``apply_verify`` makes their account once the code is right."""
     from .holder_invites import ApiError
 
+    if threads_here(svc):
+        _no_answers(data)
     t, waitlist, held, _ppl = _may_apply(svc, ev, caller, str(data.get("ticket") or ""))
     if held:
         return {"already": True, "ticket": held}
@@ -1736,14 +1715,14 @@ def apply(
             "name": name,
             "mail": {"title": ev.title, "waitlist": waitlist},
         }
-        if data.get("answer") is not None:
-            form["answer"] = _answer_of(svc, ev, caller, t, data, waitlist)
-        agreed = _agreed_of(svc, data)
-        if agreed is not None:
-            form["agreed"] = agreed
+        if threads_here(svc):
+            agreed = _agreed_of(svc, data)
+            if agreed is not None:
+                form["agreed"] = agreed
         applyverified._send(svc, email, caller, APPLY_CODE, form, ip)
         return {"state": "code_sent"}
-    answer = _answer_of(svc, ev, caller, t, data, waitlist)
+    if not threads_here(svc):
+        return _apply_9021(svc, ev, caller, t, data, waitlist, mine)
     agreed = _agreed_of(svc, data)
     _applicant_pass(svc, ev, caller, mine)
     email = str(data.get("email") or "").strip()[:254]
@@ -1751,7 +1730,63 @@ def apply(
         for p in passes_of(svc, caller):
             if p.get("guest_channel") == ev.group and not p.get("event_email"):
                 svc.odoo.write("belfry.pass", [p["id"]], {"event_email": email})
-    return _recorded(svc, ev, caller, t, answer, waitlist, agreed)
+    return _recorded(svc, ev, caller, t, waitlist, agreed)
+
+
+def _apply_9021(
+    svc: Services,
+    ev: Event,
+    caller: str,
+    t: Ticket,
+    data: dict[str, Any],
+    waitlist: bool,
+    mine: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """A belfry without threads (Odoo, format 1): the join request (9021) the person's own
+    identity signed, handed to the event's group, as before."""
+    from .holder_invites import ApiError
+
+    if is_member(svc, caller):
+        raise ApiError(409, "publish_yourself", "Members send their join request themselves.")
+    req = check_request(ev, caller, t, data.get("request"), waitlist)
+    if not any(p.get("guest_channel") == ev.group for p in mine):
+        if svc.odoo.event_guest_pass(caller, ev.group, ev.guest_until(), "pending") is None:
+            # their only passes wait for an answer (an applicant to another event)
+            svc.odoo.event_applicant_pass(caller, ev.group, ev.guest_until())
+    email = str(data.get("email") or "").strip()[:254]
+    if email and "@" in email:
+        for p in mine:
+            if p.get("guest_channel") == ev.group and not p.get("event_email"):
+                svc.odoo.write("belfry.pass", [p["id"]], {"event_email": email})
+    try:
+        forward(svc, req)
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        if "duplicate" not in msg:
+            log.warning("events %s: application not handed in: %s", ev.d, msg)
+            raise ApiError(503, "relay", "The event could not be reached. Try again.") from exc
+    _tell_hosts(svc, ev, caller, waitlist)
+    return {"applied": True, "waitlist": waitlist, "ticket": t.d}
+
+
+def _tell_hosts(svc: Services, ev: Event, who: str, waitlist: bool) -> None:
+    """A join request (9021) handed in: the hosts are mailed (belfries without threads)."""
+    from .mailer import Mailer
+
+    name = names(svc, [who]).get(who) or "Someone"
+    emails = [e for e in (_email_of(svc, h, "") for h in ev.hosts) if e]
+    if not emails:
+        return
+    what = "joined the waitlist of" if waitlist else "applied to"
+    try:
+        Mailer(svc.settings).send(
+            emails,
+            f"{name} {what} {ev.title}",
+            [f"{name} {what} {ev.title}.", "Open the event's guest list to answer."],
+            button=(chat_url(svc, ev), "Open the guest list"),
+        )
+    except Exception as exc:  # noqa: BLE001 — a mail; the chat shows it too
+        log.warning("events %s: hosts not mailed: %s", ev.d, exc)
 
 
 def _apply_code(svc: Services, ev: Event, email: str, key: str, code: str) -> dict[str, Any]:
@@ -1840,22 +1875,11 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
                 "ticket": t.d,
                 "saved": True,
             }
-            from . import eventthreads
-
-            if "answer" in form or eventthreads.threaded(svc, ev):
-                # the answer rode with the code (or the event takes its answers in the
-                # encrypted thread): the application is recorded now
+            if threads_here(svc):
+                # recorded now; the answers follow, encrypted, in the thread with the hosts
                 return {
                     **first,
-                    **_recorded(
-                        svc,
-                        ev,
-                        made["pubkey"],
-                        t,
-                        str(form.get("answer") or ""),
-                        waitlist,
-                        _form_agreed(form),
-                    ),
+                    **_recorded(svc, ev, made["pubkey"], t, waitlist, _form_agreed(form)),
                 }
             return {**first, "needs_request": True}
         pubkey, partner = str(account["pubkey"]), int(account["partner"])
@@ -1876,26 +1900,16 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
         out: dict[str, Any] = {**opened, "new": False, "saved": True}
         if held:
             return {**out, "already": True, "ticket": held}
-        from . import eventapps
-
         member = is_member(svc, pubkey)
         # a guest here: one more guest pass, this event's, waiting for the hosts
         _applicant_pass(svc, ev, pubkey, passes_of(svc, pubkey))
         out.update(waitlist=waitlist, ticket=t.d)
-        from . import eventthreads
-
-        if "answer" in form or eventthreads.threaded(svc, ev):
-            answer = str(form.get("answer") or "")
-            return {
-                **out,
-                **_recorded(svc, ev, pubkey, t, answer, waitlist, _form_agreed(form)),
-            }
-        row = eventapps.find(svc, ev.d, pubkey)
-        if row is not None and row["state"] != "declined":
-            return {**out, "applied": True, "application": row["id"]}
+        if threads_here(svc):
+            return {**out, **_recorded(svc, ev, pubkey, t, waitlist, _form_agreed(form))}
         if pubkey in ppl.applications:
             return {**out, "applied": True}
-        # their answer next, signed by the account: ``apply`` records it
+        # their own 9021 next, signed by the account: a guest's through ``apply``, a member's
+        # straight to the group (``apply`` answers 409 publish_yourself)
         return {**out, "needs_request": True, "member": member}
 
 
@@ -1918,24 +1932,64 @@ def site_apply(
     svc: Services, ev: Event, acct: dict[str, Any], data: dict[str, Any]
 ) -> dict[str, Any]:
     """An application from a website session (docs/website-accounts.md): ``{"ticket",
-    "answer"?}``, recorded for the account (docs/event-applications.md). Nothing is signed."""
-    from . import eventthreads
-    from .holder_invites import ApiError
-
+    "agreed"?}``, recorded for the account (docs/event-applications.md); the answers go in the
+    encrypted thread (422 ``private_answers``). A belfry without threads (format 1): the join
+    request as before (``_site_apply_9021``)."""
+    if not threads_here(svc):
+        return _site_apply_9021(svc, ev, acct, data)
+    _no_answers(data)
     caller = acct["pubkey"]
-    answer = data.get("answer", "")
-    if answer and eventthreads.threaded(svc, ev):
-        raise ApiError(
-            422, "private_answers", "Answers go in the encrypted thread with the hosts."
-        )
-    if not isinstance(answer, str) or len(answer.strip()) > 2000:
-        raise ApiError(422, "invalid", "answer: at most 2000 characters.")
     agreed = _agreed_of(svc, data)
     t, waitlist, held, _ppl = _may_apply(svc, ev, caller, str(data.get("ticket") or ""))
     if held:
         return {"already": True, "ticket": held}
     _applicant_pass(svc, ev, caller, passes_of(svc, caller))
-    return _recorded(svc, ev, caller, t, answer.strip(), waitlist, agreed)
+    return _recorded(svc, ev, caller, t, waitlist, agreed)
+
+
+def _site_apply_9021(
+    svc: Services, ev: Event, acct: dict[str, Any], data: dict[str, Any]
+) -> dict[str, Any]:
+    """An application from a website session (docs/website-accounts.md): ``{"ticket",
+    "answer"?}``. The account is known by its e-mail already, so no guest identity is made;
+    the signer signs the join request (a 9021) as the account, and the belfry hands it in,
+    as for anyone else's. 409 ``own_key`` for someone who holds their own key."""
+    from . import sitesessions
+    from .holder_invites import ApiError
+
+    caller = acct["pubkey"]
+    answer = data.get("answer", "")
+    if not isinstance(answer, str) or len(answer.strip()) > 2000:
+        raise ApiError(422, "invalid", "answer: at most 2000 characters.")
+    t, waitlist, held, ppl = _may_apply(svc, ev, caller, str(data.get("ticket") or ""))
+    if held:
+        return {"already": True, "ticket": held}
+    member = is_member(svc, caller)
+    if caller in ppl.applications:
+        return {"applied": True, "already": True, "waitlist": waitlist, "ticket": t.d}
+    sign = sitesessions.signer(svc, acct)  # 409 own_key, 503 signer
+    tags = [["h", ev.group], ["ticket", t.d], *([["waitlist"]] if waitlist else [])]
+    try:
+        req = sign(
+            {"kind": 9021, "created_at": int(time.time()), "content": answer.strip(), "tags": tags}
+        )
+        if req.get("pubkey") != caller:
+            raise RuntimeError("the signer signed for another key")
+    except ApiError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the signer
+        log.warning("events %s: a site application was not signed: %s", ev.d, type(exc).__name__)
+        raise ApiError(503, "signer", "The signer isn't answering: try again in a moment.") from exc
+    if not member and not any(p.get("guest_channel") == ev.group for p in passes_of(svc, caller)):
+        svc.odoo.event_guest_pass(caller, ev.group, ev.guest_until(), "pending")
+    try:
+        forward(svc, req)
+    except Exception as exc:  # noqa: BLE001
+        if "duplicate" not in str(exc):
+            log.warning("events %s: application not handed in: %s", ev.d, exc)
+            raise ApiError(503, "relay", "The event could not be reached. Try again.") from exc
+    _tell_hosts(svc, ev, caller, waitlist)
+    return {"applied": True, "waitlist": waitlist, "ticket": t.d}
 
 
 def _email_of(svc: Services, pubkey: str, group: str) -> str:
@@ -1976,14 +2030,14 @@ def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[
     # an application recorded at the belfry (docs/event-applications.md): by its id, or the
     # person's; else the old kind, a 9021 in the group, answered as before
     if data.get("application") is not None:
-        row = eventapps.get(svc, str(data["application"])) if invite_own(svc) else None
+        row = eventapps.get(svc, str(data["application"])) if threads_here(svc) else None
         if row is None or row["d"] != ev.d:
             raise ApiError(404, "unknown", "No such application.")
         return eventapps.decide(svc, ev, caller, row, data)
     who = str(data.get("pubkey") or "").lower()
     if not re.fullmatch(r"[0-9a-f]{64}", who):
         raise ApiError(422, "invalid", 'Send {"pubkey", "action": "approve" | "decline"}.')
-    row = eventapps.find(svc, ev.d, who) if invite_own(svc) else None
+    row = eventapps.find(svc, ev.d, who) if threads_here(svc) else None
     if row is not None:
         return eventapps.decide(svc, ev, caller, row, data)
     if action == "decline":

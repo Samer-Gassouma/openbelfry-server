@@ -741,6 +741,7 @@ def test_an_approved_application_is_paid_then_admitted(fair, keycast):
     from belfry_onboarding import eventapps
 
     rsvc, w, ada, _live, _t, _made = fair
+    rsvc.settings.encrypted_format = 3  # applications are records (and threads) at format 3
     tk(w, ada, "pro", "Pro", ["price", "50", "EUR"], ["closed"])
     sales.save_settings(rsvc, {"tickets": True})
     pro = f"{D}:pro"
@@ -755,7 +756,7 @@ def test_an_approved_application_is_paid_then_admitted(fair, keycast):
         ev = events.load(rsvc, D)
         t = next(x for x in events.tickets(rsvc, ev) if x.d == pro)
         assert ticketsales.sells(rsvc, ev, t, pk(ivy)) is True
-        row, _ = eventapps.record(rsvc, ev, t, pk(ivy), "I teach", False)
+        row, _ = eventapps.record(rsvc, ev, t, pk(ivy), False)
         got = eventapps.decide(rsvc, ev, pk(ada), row, {"action": "approve"})
         assert got["state"] == "approved" and admissions(w, pro) == []
         tkt = next(

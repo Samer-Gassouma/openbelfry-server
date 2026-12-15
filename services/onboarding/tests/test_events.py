@@ -395,29 +395,18 @@ def test_an_application_from_someone_new_and_the_hosts_answer(rsvc, world, keyca
             },
         )
         mailer.SENT.clear()
-        n = len(world.grp.events)
         r = call(c, gus, "POST", f"/{D}/apply", {"ticket": "sp", "request": req})
         assert r.status_code == 200 and r.json()["applied"] is True
-        app_id = r.json()["application"]
-        # recorded at the belfry for the hosts: nothing goes to the event's group (EV-73)
-        assert len(world.grp.events) == n
+        assert world.grp.events[-1]["id"] == req["id"]  # handed in as signed
         assert "applied to Garden day" in mailer.SENT[-1]["Subject"]  # the hosts are told
-        assert "Compost" in mailer.SENT[-1].get_body(("plain",)).get_content()
         j = call(c, gus, "GET", f"/{D}").json()
         assert j["me"]["applied"] is True and j["tickets"][0]["prompt"] == "What will you show?"
-        assert j["me"]["application"] == {
-            "id": app_id,
-            "state": "pending",
-            "ticket": f"{D}:sp",
-            "waitlist": False,
-        }
-        # the host approves a free ticket: the 9000 with the ticket; the watcher opens the
-        # pass and mails
-        r = call(c, ada, "POST", f"/{D}/decide", {"application": app_id, "action": "approve"})
-        assert r.json() == {"approved": True, "state": "in", "application": app_id}
-        put = world.grp.events[-1]
-        assert put["kind"] == 9000 and ["application", app_id] in put["tags"]
-        assert ["p", pk(gus), "member"] in put["tags"] and ["paid", "free"] in put["tags"]
+        # the host approves (a 9000 with the ticket): the watcher opens the pass and mails
+        world.put(
+            ada,
+            9000,
+            [["h", GROUP], ["p", pk(gus), "member"], ["ticket", f"{D}:sp"], ["e", req["id"]]],
+        )
         mailer.SENT.clear()
         done = events.watch(rsvc)
         assert done["going"] == 1
@@ -425,8 +414,7 @@ def test_an_application_from_someone_new_and_the_hosts_answer(rsvc, world, keyca
         assert mailer.SENT[-1]["To"] == "gus@example.org"
         assert "You're going to Garden day" in mailer.SENT[-1]["Subject"]
         assert events.watch(rsvc)["going"] == 0  # once
-        me = call(c, gus, "GET", f"/{D}").json()["me"]
-        assert me["ticket"] == f"{D}:sp" and me["application"]["state"] == "in"
+        assert call(c, gus, "GET", f"/{D}").json()["me"]["ticket"] == f"{D}:sp"
 
 
 def test_a_declined_application_and_a_members_own_request(rsvc, world, keycast):
@@ -435,52 +423,17 @@ def test_a_declined_application_and_a_members_own_request(rsvc, world, keycast):
     make_event(world, ada)
     ticket(world, ada, "sp", "Speaker", closed=True)
     with TestClient(create_app(rsvc)) as c:
-        n = len(world.grp.events)
-        # a member applies through the belfry too now (no 9021 of their own)
-        r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp", "answer": "I bring seeds"})
-        assert r.status_code == 200 and r.json()["applied"] is True
-        assert len(world.grp.events) == n
-        # someone new whose first call carried the answer: recorded once the code is right
-        key = PrivateKey()
-        r = call(
-            c,
-            key,
-            "POST",
-            f"/{D}/apply",
-            {"ticket": "sp", "name": "Ivy", "email": "ivy@example.org", "answer": "Hi"},
-        )
-        assert r.status_code == 202
-        code = mailer.SENT[-1]["Subject"][:6]
-        r = call(c, key, "POST", f"/{D}/apply/verify", {"email": "ivy@example.org", "code": code})
-        assert r.json()["applied"] is True and "needs_request" not in r.json()
-        ivy, app_id = r.json()["pubkey"], r.json()["application"]
-        assert len(world.grp.events) == n  # still nothing in the event's group
+        # a member publishes their own 9021 (they are on the relay)
+        r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp"})
+        assert r.status_code == 409 and r.json()["error"] == "publish_yourself"
+        r = apply_new(c, PrivateKey(), "sp", "Ivy", "ivy@example.org")
+        ivy = r.json()["pubkey"]
+        world.put(ada, 9001, [["h", GROUP], ["p", ivy]])
         mailer.SENT.clear()
-        r = call(c, ada, "POST", f"/{D}/decide", {"pubkey": ivy, "action": "decline"})
-        assert r.json() == {"declined": True, "state": "declined", "application": app_id}
-        assert len(world.grp.events) == n  # no 9001 either
+        assert events.watch(rsvc)["declined"] == 1
         assert mailer.SENT[-1]["To"] == "ivy@example.org"
         p = rsvc.odoo.search_read("belfry.pass", [["keycast_pubkey", "=", ivy]], ["state"])[0]
         assert p["state"] == "revoked"
-
-
-def test_an_application_of_the_old_kind_is_answered_as_before(rsvc, world, keycast):
-    """A 9021 in the event's group, sent before applications were recorded (EV-76)."""
-    ada = member(rsvc, "ada@belfry.test", "Ada")
-    bea = member(rsvc, "bea@belfry.test", "Bea")
-    make_event(world, ada)
-    ticket(world, ada, "sp", "Speaker", closed=True)
-    req = world.put(bea, 9021, [["h", GROUP], ["ticket", f"{D}:sp"]], "Old style")
-    with TestClient(create_app(rsvc)) as c:
-        assert call(c, bea, "GET", f"/{D}").json()["me"]["applied"] is True
-        listed = call(c, ada, "GET", f"/{D}/applications").json()
-        assert listed["applications"] == []
-        assert [x["pubkey"] for x in listed["earlier"]] == [pk(bea)]
-        assert listed["earlier"][0]["answer"] == "Old style"
-        r = call(c, ada, "POST", f"/{D}/decide", {"pubkey": pk(bea), "action": "approve"})
-        assert r.json()["approved"] is True
-        put = world.grp.events[-1]
-        assert put["kind"] == 9000 and ["e", req["id"]] in put["tags"]
 
 
 def test_the_waitlist_when_full(rsvc, world, keycast):
@@ -716,11 +669,10 @@ def test_a_priced_ticket_is_never_self_served(rsvc, world, keycast):
         r = call(c, PrivateKey(), "POST", f"/{D}/join", {"ticket": "std", "name": "Gus"})
         assert r.json()["error"] == "payment"
         assert len(world.grp.events) == n  # nobody got a ticket
-        # asking goes through the application path, recorded at the belfry
+        # asking goes through the application path: a member sends the request themselves
         r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "std"})
-        assert r.json()["applied"] is True
-        # the checkout does not sell it here (the switch is off): the host settles it, and the
-        # approval admits with the ticket marked paid (EV-21)
+        assert r.json()["error"] == "publish_yourself"
+        # the host settles it: the ticket says paid
         r = call(
             c,
             ada,
@@ -728,7 +680,7 @@ def test_a_priced_ticket_is_never_self_served(rsvc, world, keycast):
             f"/{D}/decide",
             {"pubkey": pk(bea), "action": "approve", "ticket": "std"},
         )
-        assert r.json()["approved"] is True and r.json()["state"] == "in"
+        assert r.json()["approved"] is True
         put = world.grp.events[-1]
         assert put["kind"] == 9000 and ["paid", "paid"] in put["tags"]
         assert call(c, bea, "POST", f"/{D}/join", {"ticket": "zero"}).json().get("already")

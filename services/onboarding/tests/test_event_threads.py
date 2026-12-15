@@ -130,13 +130,14 @@ def announcement(svc, group, account, device, n=1, prev=None, at=None):
 
 
 # ── inert unless the event has questions ────────────────────────────────────────────────────
-def test_an_event_without_questions_keeps_the_readable_thread(tsvc, world, keycast):
-    ada, bea, _eve = setup(tsvc, world, questions=False)
-    with TestClient(create_app(tsvc)) as c:
-        r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp", "answer": "Compost tea"})
-        assert r.status_code == 200 and "thread" not in r.json()
-        assert groups_made(world, "pod-") == []
-        assert call(c, bea, "GET", f"/{D}/application").json()["answer"] == "Compost tea"
+def test_format_1_keeps_the_join_request(rsvc, world, keycast):
+    """A belfry at format 1 (or on Odoo): an application stays a join request (9021) in the
+    event's group, no record, no group (test_events.py has the whole path)."""
+    ada, bea, _eve = setup(rsvc, world, questions=False)
+    with TestClient(create_app(rsvc)) as c:
+        r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp"})
+        assert r.status_code == 409 and r.json()["error"] == "publish_yourself"
+        assert groups_made(world, "pod-") == [] and eventapps.find(rsvc, D, pk(bea)) is None
 
 
 def test_format_1_is_never_threaded(rsvc, world, keycast):
@@ -167,13 +168,13 @@ def test_an_application_makes_the_hosts_group_and_the_thread(tsvc, world, keycas
         n = len(world.grp.events)
         again = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp"}).json()
         assert again["thread"] == out["thread"] and len(world.grp.events) == n
-        # the record names the thread; the old readable thread is closed for this event
+        # the record names the thread; there is no readable thread at the belfry
         mine = call(c, bea, "GET", f"/{D}/application").json()
         assert mine["thread"] == out["thread"] and mine["kind"] == "application"
         assert mine["conversation_url"].endswith(out["thread"])
         assert mine["answers_sent_at"] is None
         r = call(c, bea, "POST", f"/{D}/application/comments", {"text": "Hi"})
-        assert r.status_code == 409 and r.json()["error"] == "encrypted"
+        assert r.status_code in (404, 405)
         got = call(c, bea, "GET", f"/{D}").json()
         assert got["me"]["application"]["thread"] == out["thread"]
         q = got["questions"]
@@ -338,6 +339,10 @@ def test_a_website_session_reads_and_writes_its_groups(tsvc, world, keycast, mon
             ),
         )
         body = {"kind": 8572, "tags": [["h", out["thread"]], ["d", "cd" * 32]], "content": "x"}
+        from belfry_onboarding import mail
+
+        mail._counts.clear()
+        monkeypatch.setattr(eventthreads, "SITE_WRITES_PER_HOUR", 1)
         r = v1(c, site, "POST", f"/site/groups/{out['thread']}/events", body)
         assert r.status_code == 201, r.text
         [e] = published
@@ -350,27 +355,11 @@ def test_a_website_session_reads_and_writes_its_groups(tsvc, world, keycast, mon
         assert v1(c, site, "POST", f"/site/groups/{out['hosts']}/events", bad).status_code == 403
         r = v1(c, site, "POST", f"/site/groups/{out['thread']}/events", {**body, "kind": 9})
         assert r.status_code == 422
+        # 30 an hour per account (1 here): then 429
+        r = v1(c, site, "POST", f"/site/groups/{out['thread']}/events", body)
+        assert r.status_code == 429 and r.json()["error"] == "too_many"
         r = v1(c, eve, "GET", f"/site/groups/{out['thread']}/events")
         assert r.status_code == 401 and r.json()["error"] == "no_session"
-
-
-def test_a_host_decides_from_the_website(tsvc, world, keycast, monkeypatch):
-    from belfry_onboarding import sitesessions
-
-    ada, bea, _eve = setup(tsvc, world)
-    with TestClient(create_app(tsvc)) as c:
-        app_id = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp"}).json()["application"]
-        site_key = PrivateKey()
-        real = sitesessions.acting
-
-        def acting(svc, key):
-            if key == pk(site_key):
-                return pk(ada), {"pubkey": pk(ada), "partner": 1}
-            return real(svc, key)
-
-        monkeypatch.setattr(sitesessions, "acting", acting)
-        r = call(c, site_key, "POST", f"/{D}/decide", {"application": app_id, "action": "decline"})
-        assert r.status_code == 200 and r.json()["state"] == "declined"
 
 
 def test_website_sessions_are_devices_only_in_a_thread(tsvc, world, keycast, monkeypatch):
