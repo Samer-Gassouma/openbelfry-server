@@ -534,6 +534,15 @@ def create_app(services: Services | None = None) -> FastAPI:
         # publishes them with the site (skills/belfry-homepage); never sent to pass.<domain>
         if path.strip("/") in pages.PAGES:
             return await hp.serve(request)
+        # /apply is the website's when it has such a page (a community's own form); without
+        # one the belfry's own way to ask to join answers, as before (homes.py)
+        if path in ("/apply", "/apply/") and request.method in ("GET", "HEAD"):
+            own = await hp.serve(request)
+            if own.status_code != 404:
+                return own
+            return RedirectResponse(
+                homes.home(settings, "/apply", request.url.query), status_code=302
+            )
         from starlette.routing import Match
 
         # FastAPI's API explorer (/docs, /redoc, /openapi.json) is internal (the proxy hides it):

@@ -154,7 +154,7 @@ def test_with_a_homepage_each_page_goes_to_the_host_it_lives_on(apex, client, ro
         "/me?x=1": f"{old}/me?x=1",
         "/me/qr": f"{old}/me/qr",
         "/me/callback?code=1": f"{old}/me/callback?code=1",
-        "/apply": f"{old}/apply",
+        "/apply": f"{chat}apply",
         "/status/1": f"{old}/status/1",
         "/claim/abc": f"{old}/claim/abc",
         "/check/abc": f"{old}/check/abc",
@@ -372,3 +372,15 @@ def test_privacy_and_terms_on_the_apex_are_the_websites_own(apex, client, router
     router.get("https://site.example/terms").respond(404, html="nothing here")
     r = client.get("/terms", headers=APEX, follow_redirects=False)
     assert r.status_code == 404 and "location" not in r.headers
+
+
+def test_apply_on_the_apex_is_the_websites_when_it_has_one(apex, client, router):
+    use(client, apex, "https://site.example")
+    router.get("https://site.example/apply").respond(200, html="<h1>Apply for the summer</h1>")
+    r = client.get("/apply", headers=APEX, follow_redirects=False)
+    assert r.status_code == 200 and "Apply for the summer" in r.text
+    # a website without one: the belfry's own way to ask to join
+    router.get("https://site.example/apply").respond(404, html="nothing here")
+    r = client.get("/apply", headers=APEX, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].endswith("/apply")
+    assert "site.example" not in r.headers["location"]

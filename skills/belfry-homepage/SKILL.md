@@ -22,9 +22,9 @@ Whatever it is set to, the apex keeps:
 - Belfry's discovery files (`/.well-known/belfry.json`, `/.well-known/nostr.json`);
 - the short names (`/chat`, `/calendar`, `/apps`, …), which redirect to the apps.
 
-Belfry's own pages that used to answer on the apex (`/me`, `/apply`, `/claim/…`) redirect to
-`https://pass.<domain>`, and `https://pass.<domain>/` shows the join page. Link to it from the homepage
-("Join", "Member area").
+`/apply` is yours when your site has such a page (`apply.html` or `apply/index.html`): a
+community's own form to join. Without one, `/apply` sends people to the belfry's own way to ask
+to join (`https://chat.<domain>/apply`), so a "Join" link to `/apply` always works.
 
 The homepage runs on the apex's origin, so only point it at a site the community controls.
 
@@ -235,7 +235,7 @@ The belfry's own pages take these paths on the apex:
 - `/.well-known/belfry.json`, `/.well-known/nostr.json`
 - `/chat`, `/groups`, `/calendar`, `/programme`, `/vote`, `/people`, `/market`, `/photos`,
   `/wallet`, `/apps`, `/shop` (the short names)
-- the onboarding pages: `/me`, `/apply`, `/claim/…`, `/check/…`, `/door`, `/feedback`,
+- the onboarding pages: `/me`, `/claim/…`, `/check/…`, `/door`, `/feedback`,
   `/brand/…`, `/signin/…`, `/welcome/…`,
   `/proposals`, `/changelog`, `/monitor`, `/drop/…`, `/invite/…`, `/api/…` and every other path
   the onboarding service answers

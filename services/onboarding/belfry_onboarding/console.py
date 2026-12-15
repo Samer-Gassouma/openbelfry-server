@@ -1615,7 +1615,8 @@ it this:</p>
 community. <button class="linkish" type="button" id="ph-qr-btn" aria-expanded="false"
 aria-controls="ph-qr">Show QR code</button>
 <div id="ph-qr" hidden><div class="qr">{join_qr(start)}</div>
-<p class="muted small">Scan it with your phone to join {E(name)}.</p></div></li></ul></section>
+<p class="muted small">Scan it with your phone to join {E(name)}.</p></div></li>
+<li>Not a member yet? <a href="/apply">Apply to join</a></li></ul></section>
 <section id="ph-web" data-role="{E(console)}/home/role"><h2>How to update this website?</h2>
 <div id="ph-out"><p>Login and get the prompt to invite your agent to become your webmaster.</p>
 <div class="row"><a class="btn" href="{E(console)}/login?to=/home">Login to update this

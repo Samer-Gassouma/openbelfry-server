@@ -29,7 +29,11 @@ def test_test_run_notice_on_every_page(services, client):
     claim.TEST_NOTICE = "Test run: no real money."
     try:
         assert "Test run: no real money." in client.get("/").text
-        assert "Test run: no real money." in client.get("/help").text
+        # /help exists only where the first set-up's text pages do (pages.available)
+        from belfry_onboarding import stewards
+
+        if not stewards.own_mode(services.settings):
+            assert "Test run: no real money." in client.get("/help").text
     finally:
         claim.TEST_NOTICE = ""
 

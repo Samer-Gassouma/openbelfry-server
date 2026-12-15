@@ -62,10 +62,14 @@ def home(settings: Any, path: str, query: str = "") -> str:
         return f"{base}/api/v1/{path.removeprefix('/api/')}{q}"  # the API's address
     if any(_is(path, p) for p in SAME) or path.startswith("/api/v1/"):
         return base + path + q
+    domain = settings.nip05_domain
     if any(path.startswith(p) for p in CHAT):
-        domain = settings.nip05_domain
         if domain and not settings.osv_apps:
             return f"https://chat.{domain}/"
+    if path == "/apply" and domain and not settings.osv_apps:
+        # asking to join happens in the chat (name, e-mail, 6 digits); the website may have
+        # its own /apply page, which the apex serves before it asks here (app.py)
+        return f"https://chat.{domain}/apply{q}"
     return old  # the pass and the first deployment's pages: they live on pass.<domain>
 
 
