@@ -249,11 +249,31 @@ def _partner_of(svc: Any, account: str) -> int | None:
 
     rows = svc.odoo.search_read(
         "belfry.pass",
-        [["state", "=", "active"], ["keycast_pubkey", "=", account]],
-        ["partner_id"],
-        limit=1,
+        [["keycast_pubkey", "=", account]],
+        ["partner_id", "state", *_threads_fields(svc)],
     )
-    return m2o_id(rows[0].get("partner_id")) if rows else None
+    # an active pass, or the pending pass of someone who applied to an event (their thread
+    # with the hosts is encrypted for their devices: docs/event-applications.md §10)
+    alive = [r for r in rows if r.get("state") == "active"]
+    if not alive and any(_waiting(r) for r in rows) and _in_threads(svc, account):
+        alive = [r for r in rows if _waiting(r)]
+    return m2o_id(alive[0].get("partner_id")) if alive else None
+
+
+def _threads_fields(svc: Any) -> list[str]:
+    """``guest_event`` exists in the belfry's own register only (Odoo has no such field, and no
+    encrypted event threads either)."""
+    from . import invite
+
+    try:
+        return ["guest_event"] if invite.own(svc) else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _waiting(row: dict[str, Any]) -> bool:
+    """The pending pass of someone who applied to an event."""
+    return row.get("state") == "pending" and bool(row.get("guest_event"))
 
 
 def _when(value: Any) -> float:
@@ -315,12 +335,13 @@ def entries_for(svc: Any, account: str) -> list[tuple[str, ...]]:
     readers = [(k, "reader") for k in readers_of(svc, account)]
     if rows is None:
         return [(account, "self"), *readers]
+    rows = [*rows, *_site_rows(svc, account)]
     names = apps.chat_names(svc)
     chat = [
         (i, r)
         for i, r in enumerate(rows)
         if is_key(str(r.get("client_pubkey") or "").lower())
-        and discovery.chat_session(svc, r, names)
+        and (r.get("site") or discovery.chat_session(svc, r, names))
     ]
     # the oldest first (the signer's order breaks ties); a key twice counts once
     chat.sort(key=lambda ir: (_when(ir[1].get("created_at")), ir[0]))
@@ -354,6 +375,36 @@ def _runner_device(svc: Any, account: str) -> str | None:
     return pubkey_of(secret)
 
 
+def _site_rows(svc: Any, account: str) -> list[dict[str, Any]]:
+    """The account's live website sessions as device rows (docs/event-applications.md §10: a
+    website session's key is a device), next to its chat sessions. Only with the belfry's own
+    register and only for an account in an encrypted event thread: elsewhere a website session
+    stays what it was (a key that acts as its account through the belfry, no device)."""
+    site_list = getattr(svc.odoo, "site_list", None)
+    if not callable(site_list) or not _in_threads(svc, account):
+        return []
+    from . import sitesessions
+
+    partner = _partner_of(svc, account)
+    if not partner:
+        return []
+    live = time.time() - sitesessions.IDLE_DAYS * 86400
+    return [
+        {"client_pubkey": r["key"], "created_at": r["created"], "site": True}
+        for r in site_list(partner)
+        if r.get("used", 0) >= live and is_key(str(r.get("key") or ""))
+    ]
+
+
+def _in_threads(svc: Any, account: str) -> bool:
+    try:
+        from . import eventthreads
+
+        return eventthreads.in_any(svc, account)
+    except Exception:  # noqa: BLE001 — not now: the next check
+        return False
+
+
 READS_PARAM = "belfry.agent_reads."  # + the agent's key: "1" while its member lets it read (§11)
 
 
@@ -381,14 +432,23 @@ def readers_of(svc: Any, account: str) -> list[str]:
 
 
 def accounts(svc: Any) -> list[str]:
-    """Every key holding an active pass, but the service keys."""
-    rows = svc.odoo.search_read(
-        "belfry.pass",
-        [["state", "=", "active"], ["keycast_pubkey", "!=", False]],
-        ["keycast_pubkey"],
-    )
+    """Every key holding an active pass (or an event applicant's pending one), but the service
+    keys."""
+    rows = [
+        r
+        for r in svc.odoo.search_read(
+            "belfry.pass",
+            [["state", "in", ["active", "pending"]], ["keycast_pubkey", "!=", False]],
+            ["keycast_pubkey", "state", *_threads_fields(svc)],
+        )
+    ]
     skip = service_keys(svc)
-    found = {str(r["keycast_pubkey"]).lower() for r in rows if r.get("keycast_pubkey")}
+    active = {str(r["keycast_pubkey"]).lower() for r in rows if r.get("state") == "active"}
+    # an applicant whose only pass waits: only while they are in an encrypted event thread
+    waiting = {
+        str(r["keycast_pubkey"]).lower() for r in rows if _waiting(r)
+    } - active
+    found = active | {k for k in waiting if _in_threads(svc, k)}
     return sorted(k for k in found if is_key(k) and k not in skip)
 
 

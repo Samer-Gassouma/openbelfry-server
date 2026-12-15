@@ -181,8 +181,9 @@ def may_invite(svc: Services, pubkey: str, channel: str, steward: bool) -> bool:
     event, not for a closed group they are not in (inviting is running the group: the owner,
     2026-12-09). Guests can't (checked before). When the relay can't be asked, nobody may in a
     channel: a link into a closed group is not a thing to hand out on a guess."""
-    from . import apps, checkin, mail
+    from . import apps, checkin, eventthreads, mail
 
+    eventthreads.refuse_managed(svc, channel)  # an event's hosts / thread group: 409 managed
     admin = steward or pubkey in apps.admin_pubkeys(svc)
     if admin and checkin.is_event_group(channel):
         return True

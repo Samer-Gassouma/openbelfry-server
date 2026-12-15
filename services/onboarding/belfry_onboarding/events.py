@@ -115,6 +115,18 @@ class Store:
         cols = {r[1] for r in self._db.execute("PRAGMA table_info(applications)").fetchall()}
         if "agreed" not in cols:
             self._db.execute("ALTER TABLE applications ADD COLUMN agreed TEXT")
+        # added for applications as encrypted threads (eventthreads.py): when the participant's
+        # app said its answers were sent, when they withdrew, application or ticket holder
+        for col, decl in (
+            ("answers_sent_at", "INTEGER"),
+            ("withdrawn_at", "INTEGER"),
+            ("kind", "TEXT NOT NULL DEFAULT 'application'"),
+        ):
+            if col not in cols:
+                self._db.execute(f"ALTER TABLE applications ADD COLUMN {col} {decl}")
+        from .eventthreads import SCHEMA as THREADS
+
+        self._db.executescript(THREADS)
 
     def slug(self, slug: str) -> tuple[str, bool] | None:
         with self._lock:
@@ -1185,6 +1197,7 @@ def public_json(
     if me is not None:
         me["can_pay"] = any(v.get("can_pay") for v in sold.values())
     return {
+        "questions": _questions(svc, ev),
         "d": ev.d,
         "coord": ev.coord,
         "kind": ev.kind,
@@ -1391,8 +1404,22 @@ def _ticket_tags(ev: Event, pubkey: str, t: Ticket, extra: list[list[str]]) -> l
     ]
 
 
+def _questions(svc: Services, ev: Event) -> dict[str, Any] | None:
+    """The hosts' questions (docs/event-applications.md §11): the event's form as
+    groupkeys.current_form reads it, or None (no form, or not a belfry that runs them)."""
+    from . import eventthreads
+
+    if not eventthreads.possible(svc):
+        return None
+    try:
+        return eventthreads.questions(svc, ev)
+    except Exception as exc:  # noqa: BLE001 — the event still shows
+        log.info("events %s: questions not read: %s", ev.d, type(exc).__name__)
+        return None
+
+
 def new_guest(
-    svc: Services, ev: Event, name: str, email: str, client: str, state: str
+    svc: Services, ev: Event, name: str, email: str, client: str, state: str, session: bool = True
 ) -> dict[str, Any]:
     """A person with no account: their contact, a guest pass of the event's group (STATE), an
     account in the signer and a session bound to CLIENT (the key that signed the request).
@@ -1414,6 +1441,13 @@ def new_guest(
     row = svc.odoo.read_one("res.partner", pid, ["name"]) or {}
     partner = {"id": pid, "name": row.get("name") or name}
     pubkey, npub, ucan = core._ensure_keycast_user(svc, partner, f"guest-{pid}")
+    if not session:
+        # a website session (sitesessions.py) stands for the account: no signer session
+        if not made.get("again"):
+            svc.odoo.write("res.partner", [pid], {"belfry_npub": npub})
+        svc.odoo.write("belfry.pass", [made["pass_id"]], {"keycast_pubkey": pubkey})
+        again = bool(made.get("again"))
+        return {"pubkey": pubkey, "bunker_url": None, "again": again, "partner": pid}
     try:
         from . import apps as apps_mod
         from . import sessionnames
@@ -1574,11 +1608,18 @@ def _may_apply(
     return t, full, None, ppl
 
 
-def _answer_of(ev: Event, caller: str, t: Ticket, data: dict[str, Any], waitlist: bool) -> str:
+def _answer_of(
+    svc: Services, ev: Event, caller: str, t: Ticket, data: dict[str, Any], waitlist: bool
+) -> str:
     """The applicant's answer: ``answer``, or the content of the signed 9021 older clients send
     in ``request`` (checked as before, never handed to the relay any more). "" when neither."""
+    from . import eventthreads
     from .holder_invites import ApiError
 
+    if (data.get("answer") or data.get("request")) and eventthreads.threaded(svc, ev):
+        raise ApiError(
+            422, "private_answers", "Answers go in the encrypted thread with the hosts."
+        )
     answer = data.get("answer")
     if answer is not None:
         if not isinstance(answer, str) or len(answer.strip()) > 2000:
@@ -1637,6 +1678,11 @@ def _recorded(
         "waitlist": bool(row["waitlist"]),
         "ticket": row["ticket"],
     }
+    from . import eventthreads
+
+    if eventthreads.threaded(svc, ev):
+        # an encrypted thread with the hosts (docs/event-applications.md §4)
+        out.update(eventthreads.after_record(svc, ev, who))
     if happened in ("already", "same"):
         out["already"] = True  # asked before: nothing new, nobody told again
         out["state"] = row["state"]
@@ -1691,13 +1737,13 @@ def apply(
             "mail": {"title": ev.title, "waitlist": waitlist},
         }
         if data.get("answer") is not None:
-            form["answer"] = _answer_of(ev, caller, t, data, waitlist)
+            form["answer"] = _answer_of(svc, ev, caller, t, data, waitlist)
         agreed = _agreed_of(svc, data)
         if agreed is not None:
             form["agreed"] = agreed
         applyverified._send(svc, email, caller, APPLY_CODE, form, ip)
         return {"state": "code_sent"}
-    answer = _answer_of(ev, caller, t, data, waitlist)
+    answer = _answer_of(svc, ev, caller, t, data, waitlist)
     agreed = _agreed_of(svc, data)
     _applicant_pass(svc, ev, caller, mine)
     email = str(data.get("email") or "").strip()[:254]
@@ -1768,10 +1814,18 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
         account = None
         if not mine:
             account = applyverified._account(svc, email) or svc.odoo.event_applicant(email)
+        site = data.get("site") is True
+        if site:
+            from . import sitesessions
+
+            if not sitesessions.own(svc) or sitesessions.is_account_key(svc, caller):
+                raise ApiError(409, "key_taken", "This key is an account's own: make a new one.")
         if account is None:
             t, waitlist, _held, _ppl = _may_apply(svc, ev, caller, wanted)
             name = " ".join(str(form.get("name") or "").split())[:100] or "Guest"
-            made = new_guest(svc, ev, name, email, caller, "pending")
+            made = new_guest(svc, ev, name, email, caller, "pending", session=not site)
+            if site:
+                _site_session(svc, made["partner"], caller, data)
             # the address is proven: it is the contact's own (they sign in with it again)
             row = svc.odoo.read_one("res.partner", made["partner"], ["email"]) or {}
             taken = mine and (applyverified._account(svc, email) or svc.odoo.event_applicant(email))
@@ -1780,14 +1834,17 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
             log.info("events %s: a new applicant, address proven (key %s…)", ev.d, caller[:8])
             first = {
                 "pubkey": made["pubkey"],
-                "bunker_url": made["bunker_url"],
+                **({"site": True} if site else {"bunker_url": made["bunker_url"]}),
                 "new": True,
                 "waitlist": waitlist,
                 "ticket": t.d,
                 "saved": True,
             }
-            if "answer" in form:
-                # the answer rode with the code: the application is recorded now
+            from . import eventthreads
+
+            if "answer" in form or eventthreads.threaded(svc, ev):
+                # the answer rode with the code (or the event takes its answers in the
+                # encrypted thread): the application is recorded now
                 return {
                     **first,
                     **_recorded(
@@ -1795,7 +1852,7 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
                         ev,
                         made["pubkey"],
                         t,
-                        str(form["answer"]),
+                        str(form.get("answer") or ""),
                         waitlist,
                         _form_agreed(form),
                     ),
@@ -1803,7 +1860,12 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
             return {**first, "needs_request": True}
         pubkey, partner = str(account["pubkey"]), int(account["partner"])
         t, waitlist, held, ppl = _may_apply(svc, ev, pubkey, wanted)
-        opened = guests._sign_in_as(svc, partner, caller, client)
+        if site:
+            # the website's key becomes a site session of that account (never a signer one)
+            _site_session(svc, partner, caller, data)
+            opened: dict[str, Any] | None = {"site": True, "pubkey": pubkey}
+        else:
+            opened = guests._sign_in_as(svc, partner, caller, client)
         if not opened:
             exc = ApiError(
                 409, "own_key", "This address has an account with its own key: sign in with it."
@@ -1820,10 +1882,13 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
         # a guest here: one more guest pass, this event's, waiting for the hosts
         _applicant_pass(svc, ev, pubkey, passes_of(svc, pubkey))
         out.update(waitlist=waitlist, ticket=t.d)
-        if "answer" in form:
+        from . import eventthreads
+
+        if "answer" in form or eventthreads.threaded(svc, ev):
+            answer = str(form.get("answer") or "")
             return {
                 **out,
-                **_recorded(svc, ev, pubkey, t, str(form["answer"]), waitlist, _form_agreed(form)),
+                **_recorded(svc, ev, pubkey, t, answer, waitlist, _form_agreed(form)),
             }
         row = eventapps.find(svc, ev.d, pubkey)
         if row is not None and row["state"] != "declined":
@@ -1834,15 +1899,35 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
         return {**out, "needs_request": True, "member": member}
 
 
+def _site_session(svc: Services, partner: int, caller: str, data: dict[str, Any]) -> None:
+    """CALLER, the key that proved the code, becomes a website session of PARTNER
+    (sitesessions.py, docs/event-applications.md §4 ``"site": true``); its list follows."""
+    from . import device, devices, sitesessions
+
+    label = device.label(str(data.get("device") or "")) or "Browser"
+    svc.odoo.site_put(caller, partner, label[:60], int(time.time()), sitesessions.MAX_SESSIONS)
+    for p in svc.odoo.search_read(
+        "belfry.pass", [["partner_id", "=", partner]], ["keycast_pubkey"]
+    ):
+        if p.get("keycast_pubkey"):
+            devices.schedule(svc, str(p["keycast_pubkey"]))
+            break
+
+
 def site_apply(
     svc: Services, ev: Event, acct: dict[str, Any], data: dict[str, Any]
 ) -> dict[str, Any]:
     """An application from a website session (docs/website-accounts.md): ``{"ticket",
     "answer"?}``, recorded for the account (docs/event-applications.md). Nothing is signed."""
+    from . import eventthreads
     from .holder_invites import ApiError
 
     caller = acct["pubkey"]
     answer = data.get("answer", "")
+    if answer and eventthreads.threaded(svc, ev):
+        raise ApiError(
+            422, "private_answers", "Answers go in the encrypted thread with the hosts."
+        )
     if not isinstance(answer, str) or len(answer.strip()) > 2000:
         raise ApiError(422, "invalid", "answer: at most 2000 characters.")
     agreed = _agreed_of(svc, data)
@@ -2911,9 +2996,11 @@ def register(app: FastAPI) -> None:
     async def event_decide(request: Request, d: str) -> JSONResponse:
         """``{"pubkey", "action": "approve" | "decline", "ticket"?}`` by a host."""
         s, caller, data = await _signed(request, "POST", f"{API}/{d}/decide")
-        if (await _acting(s, caller))[1]:
-            # deciding needs a host's own key (an app), never a website session (EV-78)
-            raise ApiError(403, "use_app", "Answer applications in the app.")
+        acted, site = await _acting(s, caller)
+        if site:
+            # a host's website session decides as its account: the website is an app like
+            # any other (EV-84, docs/event-applications.md §8; it replaces EV-78's "use_app")
+            caller = str(acted)
         await retries.begin(request, caller, data)
         ev = await run_in_threadpool(load, s, d)
         if ev is None:

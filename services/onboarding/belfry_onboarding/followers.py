@@ -897,6 +897,7 @@ def membership_round(svc: Services) -> None:
 def tick(svc: Services) -> None:
     from .drops import ensure_profile
     from .events import watch as events_watch
+    from .eventthreads import round as event_threads
     from .joinrequests import ensure_quietly as ensure_joining
     from .mailcheck import tick as mailcheck
     from .mailopened import tick as mail_opened
@@ -912,6 +913,7 @@ def tick(svc: Services) -> None:
         morning,
         monday,
         events_watch,
+        event_threads,  # applications' encrypted threads: groups in step (eventthreads.py)
         membership_round,
         sales_tick,
         welcome_mails,

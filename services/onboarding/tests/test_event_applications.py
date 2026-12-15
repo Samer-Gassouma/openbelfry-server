@@ -203,7 +203,7 @@ def test_a_priced_ticket_approved_is_paid_before_anyone_is_let_in(
         assert call(c, bea, "GET", f"/{D}/application").json()["state"] == "in"
 
 
-def test_deciding_needs_a_hosts_own_key(rsvc, world, keycast, monkeypatch):
+def test_a_host_s_website_session_decides(rsvc, world, keycast, monkeypatch):
     from belfry_onboarding import sitesessions
 
     ada, bea, _eve = setup(rsvc, world)
@@ -218,8 +218,9 @@ def test_deciding_needs_a_hosts_own_key(rsvc, world, keycast, monkeypatch):
             return real(svc, key)
 
         monkeypatch.setattr(sitesessions, "acting", acting)
+        # the website is an app like any other (EV-84): a host's website session decides
         r = call(c, site_key, "POST", f"/{D}/decide", {"application": app_id, "action": "approve"})
-        assert r.status_code == 403 and r.json()["error"] == "use_app"
+        assert r.status_code == 200 and r.json()["application"] == app_id
         # a host's website session reads and writes in the thread
         assert call(c, site_key, "GET", f"/{D}/applications").status_code == 200
         r = call(c, site_key, "POST", f"/{D}/applications/{app_id}/comments", {"text": "Hi"})

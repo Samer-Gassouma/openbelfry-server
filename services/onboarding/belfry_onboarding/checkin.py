@@ -379,6 +379,9 @@ def set_role(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]
             "invalid",
             'Send {"channel", "pubkey", "role": "admin" | "steward" | "member" | "removed"}.',
         )
+    from . import eventthreads
+
+    eventthreads.refuse_managed(svc, group)  # an event's hosts / thread group: never by hand
     st = group_state(svc, group)
     event = is_event_group(group)
     # an event's roles are its hosts' business only: the belfry's admins host no event they
@@ -659,6 +662,9 @@ def set_meta(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]
         raise ApiError(422, "invalid", 'Send {"channel", "name"?, "about"?}.')
     if ARCHIVED in data and not isinstance(data[ARCHIVED], bool):
         raise ApiError(422, "invalid", "archived: true or false.")
+    from . import eventthreads
+
+    eventthreads.refuse_managed(svc, group)
     st = group_state(svc, group)
     editable = ("name", "about", "picture", "closed", "private", "prompt", "vouches")
     others = [k for k in editable if k in data]
@@ -766,6 +772,9 @@ def delete_group(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, 
         raise ApiError(409, "always_open", "This channel can't be deleted.")
     if not archivable(group):
         raise ApiError(422, "invalid", "Events and proposals can't be deleted here.")
+    from . import eventthreads
+
+    eventthreads.refuse_managed(svc, group)
     st = group_state(svc, group)
     if not keeps_safe(svc, st, caller):
         raise ApiError(403, "not_allowed", "Only the group's admins delete it.")

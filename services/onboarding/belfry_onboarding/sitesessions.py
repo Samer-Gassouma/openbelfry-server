@@ -93,6 +93,20 @@ def account(svc: Services, partner: int) -> dict[str, Any] | None:
         )
         if r.get("keycast_pubkey") and r.get("tier") != "agent"
     ]
+    pending = False
+    if not rows:
+        # someone who applied to an event from the website and waits for the hosts: their
+        # session lives while the application does (docs/event-applications.md §10)
+        rows = [
+            r
+            for r in svc.odoo.search_read(
+                "belfry.pass",
+                [["partner_id", "=", int(partner)], ["state", "=", "pending"]],
+                ["keycast_pubkey", "tier", "guest_channel", "date_end", "guest_event"],
+            )
+            if r.get("keycast_pubkey") and r.get("guest_event")
+        ]
+        pending = True
     if not rows:
         return None
     rows.sort(key=lambda r: r.get("tier") == "guest")
@@ -111,14 +125,17 @@ def account(svc: Services, partner: int) -> dict[str, Any] | None:
         "name": " ".join(str(row.get("name") or "").split())[:NAME_MAX],
         "email": str(row.get("email") or "").strip().lower(),
         "role": role,
-        "guest_of": sorted(
+        "guest_of": []
+        if pending
+        else sorted(
             {
                 str(r["guest_channel"])
                 for r in rows
                 if r.get("tier") == "guest" and r.get("guest_channel")
             }
         ),
-        "passes": rows,
+        "passes": [] if pending else rows,
+        **({"pending": True} if pending else {}),
     }
 
 
@@ -280,6 +297,7 @@ def login(
         label = device.label(agent) or "Browser"
         svc.odoo.site_put(key, partner, label[:60], _now(), MAX_SESSIONS)
         svc.odoo.site_prune(_now() - IDLE_DAYS * 86400)
+    _list_follows(svc, acct["pubkey"])
     log.info("site: %s logged in on the website (key %s…, %s)", masked([email]), key[:8], label)
     out: dict[str, Any] = {
         "state": "signed_in",
@@ -293,6 +311,18 @@ def login(
     if new:
         out["new"] = True
     return out
+
+
+def _list_follows(svc: Services, pubkey: str | None) -> None:
+    """A website session began or ended: the account's device list is looked at (a website
+    session is a device of an account in an encrypted event thread, devices.py)."""
+    from . import devices
+
+    try:
+        if pubkey:
+            devices.schedule(svc, pubkey)
+    except Exception:  # noqa: BLE001 — the 10-minute check does it
+        pass
 
 
 def closed(svc: Services, pass_row: dict[str, Any]) -> None:
@@ -1018,6 +1048,7 @@ def register(app: FastAPI) -> None:
     async def site_logout(request: Request) -> JSONResponse:
         s, acct, _ = await session(request, "POST", API + "/logout")
         await run_in_threadpool(lambda: s.odoo.site_drop(key=acct["session"]["key"]))
+        await run_in_threadpool(_list_follows, s, acct["pubkey"])
         return JSONResponse({"ok": True}, headers=NO_STORE)
 
     @app.get(API + "/me")

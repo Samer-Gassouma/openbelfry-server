@@ -42,7 +42,7 @@ ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
 ANSWER_MAX = 2000
 TEXT_MAX = 8000
 STORED = ("pending", "approved", "declined")
-STATES = ("pending", "approved", "paid", "in", "declined")
+STATES = ("pending", "approved", "paid", "in", "declined", "withdrawn")
 COMMENTS = events.Limiter(30, 3600)  # per person, an hour
 REACTIONS = events.Limiter(60, 3600)
 MAIL_EVERY = 3600  # one comment mail per application and person an hour at most
@@ -117,10 +117,11 @@ def record(
             return row, "already"
         kept = agreed_ids(row)
         wanted = kept if agreed is None else list(agreed)
-        if row["state"] == "declined":
+        if row["state"] in ("declined", "withdrawn"):
             st.run(
                 "UPDATE applications SET state = 'pending', ticket = ?, answer = ?, waitlist = ?,"
-                " agreed = ?, updated = ?, decided_by = NULL, decided_at = NULL WHERE id = ?",
+                " agreed = ?, updated = ?, decided_by = NULL, decided_at = NULL,"
+                " withdrawn_at = NULL WHERE id = ?",
                 (t.d, answer, int(waitlist), json.dumps(wanted), now, row["id"]),
             )
             return get(svc, row["id"]) or row, "again"
@@ -344,10 +345,28 @@ def view(
             pay = {}
     out["can_pay"] = bool(pay.get("can_pay"))
     out["checkout_url"] = pay.get("checkout_url") if out["can_pay"] else None
+    out["kind"] = row.get("kind") or "application"
+    out["answers_sent_at"] = row.get("answers_sent_at")
+    out.update(_thread_fields(svc, ev, row["pubkey"]))
     if host:
         out["pubkey"] = row["pubkey"]
         out["email_known"] = bool(events._email_of(svc, row["pubkey"], ev.group))
     return out
+
+
+def _thread_fields(svc: Services, ev: events.Event, pubkey: str) -> dict[str, Any]:
+    """``thread``, ``hosts`` and ``conversation_url`` once the event's applications are
+    encrypted threads (eventthreads.py); nothing otherwise."""
+    from . import eventthreads
+
+    thread = eventthreads.thread_id(svc, ev.d, pubkey)
+    if not thread:
+        return {}
+    return {
+        "thread": thread,
+        "hosts": eventthreads.hosts_group_id(svc, ev.d),
+        "conversation_url": f"https://chat.{events.domain(svc)}/#/c/{thread}",
+    }
 
 
 def me_fields(svc: Services, ev: events.Event, viewer: str, ppl: events.People) -> dict[str, Any]:
@@ -370,6 +389,9 @@ def me_fields(svc: Services, ev: events.Event, viewer: str, ppl: events.People) 
         out.update(applied=True, waitlist=bool(row["waitlist"]), declined=False)
     elif state == "declined":
         out.update(applied=False, declined=True)
+    elif state == "withdrawn":
+        out.update(applied=False, declined=False, withdrawn=True)
+    out["application"].update(_thread_fields(svc, ev, viewer))
     return out
 
 
@@ -774,8 +796,18 @@ def host_detail(svc: Services, link: str, who: str, app_id: str) -> dict[str, An
     return view(svc, ev, row, who, True, events.people(svc, ev))
 
 
+def _readable(svc: Services, ev: events.Event) -> None:
+    """The first version's readable thread is only for events whose applications are not
+    encrypted threads (eventthreads.py): 409 ``encrypted`` otherwise."""
+    from . import eventthreads
+
+    if eventthreads.threaded(svc, ev):
+        raise ApiError(409, "encrypted", "Write in the encrypted thread with the hosts.")
+
+
 def mine_comment(svc: Services, link: str, who: str, data: dict[str, Any]) -> dict[str, Any]:
     ev, row = _mine(svc, link, who)
+    _readable(svc, ev)
     return {"ok": True, "comment": comment(svc, ev, row, who, data)}
 
 
@@ -783,18 +815,21 @@ def host_comment(
     svc: Services, link: str, who: str, app_id: str, data: dict[str, Any]
 ) -> dict[str, Any]:
     ev, row = _hosts(svc, link, who, app_id)
+    _readable(svc, ev)
     return {"ok": True, "comment": comment(svc, ev, row, who, data)}
 
 
 def mine_react(svc: Services, link: str, who: str, data: dict[str, Any]) -> dict[str, Any]:
-    _ev, row = _mine(svc, link, who)
+    ev, row = _mine(svc, link, who)
+    _readable(svc, ev)
     return react(svc, row, who, data)
 
 
 def host_react(
     svc: Services, link: str, who: str, app_id: str, data: dict[str, Any]
 ) -> dict[str, Any]:
-    _ev, row = _hosts(svc, link, who, app_id)
+    ev, row = _hosts(svc, link, who, app_id)
+    _readable(svc, ev)
     return react(svc, row, who, data)
 
 
@@ -849,7 +884,9 @@ def register(app: FastAPI) -> None:
     async def applications_hosts(request: Request, link: str) -> JSONResponse:
         state = request.query_params.get("state") or None
         if state is not None and state not in STATES:
-            raise ApiError(422, "invalid", "state: pending, approved, paid, in or declined.")
+            raise ApiError(
+                422, "invalid", "state: pending, approved, paid, in, declined or withdrawn."
+            )
         me = await who(request)
         out = await run(host_list, request.app.state.services, link, me, state)
         return JSONResponse(out, headers=NO_STORE)
