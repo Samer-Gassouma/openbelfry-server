@@ -2668,7 +2668,9 @@ def register(app: FastAPI) -> None:
 
         if not re.search(r"-[a-z0-9]{4}$", slug) and caller not in apps.name_givers(s):
             raise ApiError(
-                403, "admins_only", "Only the belfry's admins and their agents choose an event's address."
+                403,
+                "admins_only",
+                "Only the belfry's admins and their agents choose an event's address.",
             )
         if not store(s).claim(ev.d, slug):
             raise ApiError(409, "taken", "Another event has that URL.")
