@@ -49,9 +49,7 @@ FIELDS = {
     "secondary": "secondary_color",
     "description": "about",
 }
-DEFAULT_DESCRIPTION = (
-    "A sovereign community with its own server and communication infrastructure"
-)
+DEFAULT_DESCRIPTION = "A sovereign community with its own server and communication infrastructure"
 
 _cache: dict[str, Any] = {"at": 0.0, "profile": {}, "created_at": 0}
 _lock = threading.Lock()
@@ -218,20 +216,26 @@ def _clean(data: dict[str, Any]) -> dict[str, str]:
     return change
 
 
-def save(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, str]:
+def save(
+    svc: Services, caller: str, data: dict[str, Any], name: str | None = None
+) -> dict[str, str]:
+    """The belfry key's kind 0 with DATA changed. NAME (the Welcome page, ONB-101): the
+    community's name in the profile too; the setting BELFRY_NAME is the caller's to write."""
     from . import apps
     from .holder_invites import ApiError
 
     if caller not in apps.admin_pubkeys(svc):
         raise ApiError(403, "not_admin", "Only the belfry's admins change its branding.")
-    change = _clean(data)
+    change = _clean(data) if data or name is None else {}
     got = _signer(svc)
     if got is None:
         raise ApiError(503, "no_key", "This belfry has no key of its own to sign its profile with.")
     _pubkey, sign = got
     profile, at = _latest(svc)
     profile = dict(profile)
-    if not profile.get("name"):
+    if name:
+        profile["name"] = name
+    elif not profile.get("name"):
         profile["name"] = (svc.settings.community_name or "").strip() or svc.settings.nip05_domain
     for k, v in change.items():
         if v:
@@ -249,7 +253,11 @@ def save(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, str]:
     svc.relay.publish(event, sign)
     with _lock:
         _cache.update(at=time.monotonic(), profile=profile, created_at=event["created_at"])
-    log.info("branding: %s changed %s", caller[:12], ", ".join(sorted(change)))
+    log.info(
+        "branding: %s changed %s",
+        caller[:12],
+        ", ".join(sorted([*change, *(["name"] if name else [])])),
+    )
     return _view(profile)
 
 

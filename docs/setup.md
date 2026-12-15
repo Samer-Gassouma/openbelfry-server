@@ -21,15 +21,20 @@ theme folder if one is set). Fixed text and the settings only, no script. Two st
 
 The wizard's last step ("Your belfry is ready", after the mail key is set and the first admin's
 code is right) opens `belfry.<domain>/welcome` (`welcomepage.py`). The first admin is signed in to
-the console from the account step on, so the page opens at once. It shows the logo (the default
-mark until one is set), the community's name and its description (the default line, said to be a
-placeholder, until one is written), and offers:
+the console from the account step on, so the page opens at once. Built to the canvas "Belfry ·
+Welcome and Agents" (boards welcome/*, invite/*; ONB-101, `docs/belfry-agents.md` §10–§11):
 
-- **Make it yours**: the description (at most 500 characters) and the logo (a PNG, JPEG or WebP
-  picture by its first bytes, at most 2 MB; put on the belfry's Blossom by the belfry's own key).
-  Saving is `branding.save` as the signed-in admin: the kind 0 of the belfry's key is republished.
-- **Invite**: your agent (the prompt to copy), a steward, a member (a link for one person from
-  `POST /members/link`, the route of the Add people modal).
+- **Your public profile**, as everyone sees it (the logo, the default mark until one is set; the
+  name; the description, a grey placeholder line until one is written), with an Edit icon. Edit
+  mode changes the logo (PNG, JPEG or WebP by its first bytes, or an SVG rewritten from an
+  allow-list, `svgclean.py`; at most 2 MB; put on the belfry's Blossom by the belfry's own key),
+  the name and the description (at most 280 characters) together; Cancel · Save. Saving is
+  `branding.save` as the signed-in admin (the kind 0 of the belfry's key, `name` included); a new
+  name is also written as `BELFRY_NAME` in the setup's pending.env.
+- **Invite**: three buttons, Agent · Steward · Member, each opening a window (agentspages.py):
+  the Agent window (copy a prompt, or create an agent the belfry runs), a steward's link, a
+  member's: `https://<domain>/apply` with its QR, or with "Skip the application" a link for one
+  person (`POST /members/link`).
 
 Admins only (signed out: the sign-in; a member: 403). It stays reachable at that address; it is
 not in the menu. Messages are fixed words in the flash cookie.

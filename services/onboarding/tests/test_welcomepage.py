@@ -38,42 +38,70 @@ def test_the_page_is_for_admins(web, belfry, odoo, authentik):
     sign_in(web, belfry, alice)
     r = web.get("/welcome", headers=CONSOLE)
     assert r.status_code == 403 and "for the belfry's stewards" in r.text
-    assert "Make it yours" not in r.text and "wl-link" not in r.text
+    assert "Your public profile" not in r.text and "agent-win" not in r.text
     make_admin(authentik, "alice@example.org")
     assert web.get("/welcome", headers=CONSOLE).status_code == 200
 
 
-def test_it_shows_the_name_the_default_line_and_three_ways_to_invite(
+def test_it_shows_the_public_profile_and_three_ways_to_invite(
     web, belfry, odoo, authentik, monkeypatch
 ):
     _, csrf = admin(web, belfry, odoo, authentik, monkeypatch)
     page = web.get("/welcome?msg=Hacked&err=Hacked", headers=CONSOLE).text
     assert "Hacked" not in page  # nothing from the address
-    assert "<h1>Example Commons</h1>" in page
-    assert branding.DEFAULT_DESCRIPTION in page and "This line is a placeholder" in page
+    assert '<h2 class="nm" id="pf-name" data-view>Example Commons</h2>' in page
+    assert "Your public profile" in page and 'id="pf-edit"' in page  # view mode, with Edit
+    assert welcomepage.PLACEHOLDER in page  # a new belfry: the placeholder line (welcome/new)
     assert 'src="/theme/belfry/logo.svg' in page  # the default mark
-    assert "Your agent" in page and "A steward" in page and "A member" in page
+    assert "Shown on the homepage, in the chat and in e-mails" in page
+    assert f"0/{welcomepage.DESCRIPTION_MAX}" in page
+    for title in ("Agent", "Steward", "Member"):
+        assert f"<b>{title}</b>" in page
+    assert 'data-open="agent-win"' in page and 'data-open="admin-win"' in page
+    assert 'data-open="member-win"' in page
     shots = os.environ.get("WELCOME_SHOT")
     if shots:  # the lead's screenshots: the rendered page, written only when asked
         with open(shots, "w") as f:
             f.write(page)
+    # the Agent window: Copy a prompt or Create a new agent
+    assert "Copy a prompt" in page and "Create a new agent" in page
     assert (
         "Join the belfry at belfry.test as my agent: follow https://belfry.belfry.test/agents.md"
         in page
     )
+    # the Member window: the apply address with its QR; Skip the application, off
+    assert "Skip the application" in page and "https://belfry.test/apply" in page
+    member_win = page.split('id="member-win"', 1)[1]
+    assert "<svg" in member_win.split("data-qrbox hidden>", 1)[1][:200]
     assert page.count('action="/members/link"') == 2
     assert 'name="as" value="admin"' in page and 'name="as" value="member"' in page
     assert f'name="csrf" value="{csrf}"' in page
-    assert 'href="/setup"' in page and "Open the chat" in page
     assert "c" * 64 not in page and "npub1" not in page  # no key as text
     assert "/static/busy.js" in page
-    # the rows use the Add people route as it is
+    # the windows use the Add people route as it is
     monkeypatch.setattr(
         guests, "make_channel_invite", lambda *a: {"url": "https://chat.belfry.test/join/tok"}
     )
     monkeypatch.setattr("belfry_onboarding.holder_invites.holder", lambda svc, pk: {})
     r = web.post("/members/link", headers=CONSOLE, data={"csrf": csrf, "as": "admin"})
     assert r.json() == {"url": "https://chat.belfry.test/join/tok"}
+    # the QR of a link just got: only one of this belfry's hosts
+    r = web.post(
+        "/invite-qr",
+        headers=CONSOLE,
+        json={"csrf": csrf, "url": "https://chat.belfry.test/join/tok"},
+    )
+    assert r.status_code == 200 and r.json()["svg"].startswith("<svg")
+    r = web.post(
+        "/invite-qr", headers=CONSOLE, json={"csrf": csrf, "url": "https://evil.example/x"}
+    )
+    assert r.status_code == 422 and "evil" not in r.text
+    assert (
+        web.post(
+            "/invite-qr", headers=CONSOLE, json={"csrf": "no", "url": "https://belfry.test/x"}
+        ).status_code
+        == 403
+    )
 
 
 def test_saving_a_description_republishes_the_belfrys_profile(
@@ -91,7 +119,7 @@ def test_saving_a_description_republishes_the_belfrys_profile(
     r = web.post(
         "/welcome",
         headers=CONSOLE,
-        data={"csrf": csrf, "description": "x" * 501},
+        data={"csrf": csrf, "description": "x" * (welcomepage.DESCRIPTION_MAX + 1)},
         follow_redirects=False,
     )
     assert flash_of(r) == welcomepage.TOO_LONG and not relay.events
@@ -110,9 +138,9 @@ def test_saving_a_description_republishes_the_belfrys_profile(
     profile = json.loads(k0["content"])
     assert profile["about"] == "A place of our own" and profile["name"] == "Example Commons"
     page = web.get("/welcome", headers=CONSOLE).text
-    assert "A place of our own</p>" in page and "This line is a placeholder" not in page
-    assert "Saved." in page
-    assert "Saved." not in web.get("/welcome", headers=CONSOLE).text  # shown once
+    assert "A place of our own</p>" in page and welcomepage.PLACEHOLDER + "</p>" not in page
+    assert 'id="pf-saved">' in page  # "Saved" top right, once
+    assert 'id="pf-saved" hidden>' in web.get("/welcome", headers=CONSOLE).text
     branding._cache.update(at=0.0, profile={}, created_at=0)
 
 
@@ -150,8 +178,8 @@ def test_a_logo_is_a_picture_by_its_bytes(web, belfry, odoo, authentik, monkeypa
         )
 
     # the name and the type the browser sent are not believed
-    r = send("logo.png", "image/png", b"<svg xmlns='http://www.w3.org/2000/svg'/>")
-    assert flash_of(r) == "That file is not a PNG, JPEG or WebP picture."
+    r = send("logo.png", "image/png", b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>")
+    assert flash_of(r) == welcomepage.BAD_SVG  # an SVG is never believed by its name either
     r = send("logo.png", "image/png", b"GIF89a" + b"\x01\x00\x01\x00" + b"\x00" * 20)
     assert flash_of(r) == welcomepage.NOT_A_PICTURE
     r = send("logo.png", "image/png", PNG + b"\x00" * welcomepage.LOGO_BYTES)
@@ -193,7 +221,7 @@ def test_the_wizard_ends_on_the_welcome_page(fresh, folder, odoo, authentik, key
     session = PrivateKey().public_key_xonly.format().hex()
     assert make_first_admin(fresh, folder, csrf, session).status_code == 200
     r = fresh.get("/welcome", follow_redirects=False)
-    assert r.status_code == 200 and "Make it yours" in r.text
+    assert r.status_code == 200 and "Your public profile" in r.text
     # and they have a key to act with (saving, making links)
     made = json.loads((folder / "first-admin.json").read_text())
     assert made["username"] == "xavier"
