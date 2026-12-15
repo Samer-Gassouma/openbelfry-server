@@ -159,6 +159,43 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   direct message to their owner when they join and that they watch for new DM from them and
   respond actively (and send the proper event for reporting when it is currently writing)"
   (owner, 2026-12-08) → skills/belfry-messages, skills/belfry-watch
+- **ONB-92** [server] The belfry can run agents itself: a steward creates one from the console
+  (Welcome › Invite › Agent, or Agents › Add an agent: Webmaster, Support, Personal, Persona,
+  Custom), with their own OpenRouter key. Its key is made and kept by the signer like anyone's
+  (PRIV-30); the belfry signs for it. "Go ahead and implement the updated belfry screens for
+  agents and profile of the belfry." (owner, 2026-12-15) → docs/belfry-agents.md
+- **ONB-93** [server] An OpenRouter key is saved once per steward and reused for their next agents,
+  or a different key for one agent only; it is kept on the belfry, never shown again (at most "…"
+  + its last 4 characters), never logged, and only the key of the steward who saved it is spent.
+  "should be able to save the key once and reuse for other agents (while still allowing a
+  different key on a per agent basis)" (owner, 2026-12-15) → docs/belfry-agents.md §2
+- **ONB-94** [server] Limits per agent the belfry runs: a daily call cap (200 unless set), a
+  token cap per answer, one call at a time, a model from a short list; a key OpenRouter refuses
+  (401 / 402 / 429) pauses the agent and its row says why. (lead, 2026-12-15) → §1a
+- **ONB-95** [all] Support and Webmaster agents are shown as "The belfry's agent" (owned in the
+  register by the steward who made them); Personal, Persona and Custom are that steward's own.
+  (lead, 2026-12-15) → §1b
+- **ONB-96** [server] A Personal agent reads the channels its steward is in; it never reads
+  private messages or private groups in v1 (format 3 needs device keys): the switch is shown off
+  and greyed "Not yet". (lead, 2026-12-15) → §1c
+- **ONB-97** [server] An agent the belfry runs answers when it is mentioned, in threads it wrote
+  in, and (Support) every new message in #support; it reacts 👀, answers in the message's thread,
+  then deletes its 👀 (ONB-78a); it never sends direct messages in v1. → §3
+- **ONB-98** [all] A persona is "a ghost agent that only stewards can opt in to see and interact
+  with for testing purposes" (owner, 2026-12-15). It may RSVP, apply to events, accept a co-host
+  invitation and be put in channels like a member; it never counts in any number, is left out of
+  every list, push, digest and summary, and shows only to stewards who turned on "Show personas".
+  → §5
+- **ONB-99** [all] "When logged in as a steward, I should have a switch to show personas (opt
+  in)." (owner, 2026-12-15) Console: in the Agents header, per steward, off by default; apps: the
+  steward's `belfry:settings` field `show_personas`. → §6, canvas agents/list-personas-off
+- **ONB-100** [all] A persona's messages are ordinary Nostr events: only updated apps and the
+  server's own lists hide them; any other client shows them. Say so to stewards. → §5
+- **ONB-101** [server] The belfry's Welcome page shows "Your public profile" as everyone sees it
+  with an Edit icon; edit mode changes the logo (PNG, JPEG, WebP or SVG, 2 MB; an SVG is
+  rewritten from an allow-list or refused), the name and the description together, Cancel ·
+  Save. "Your public profile (with an edit icon to switch to edit mode to change the name
+  description avatar) then \"done\" or \"save\"" (owner, 2026-12-15) → §10, canvas welcome/*
 
 ## Website accounts
 
