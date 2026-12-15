@@ -272,6 +272,41 @@ def viewer_fields(svc: Services, ev: events.Event, viewer: str) -> dict[str, Any
     return out
 
 
+# ── my pending invitations, from anywhere in the app ─────────────────────────────────────────
+MINE = "/api/me/cohost-invites"
+
+
+def mine(svc: Services, viewer: str) -> dict[str, Any]:
+    """``GET /me/cohost-invites``: the viewer's pending invitations, soonest event first, so an
+    app can show them where people look (the calendar), not only on the event's own page, which
+    an invitee who is not in the event's group may never reach (2026-12-15, votc)."""
+    if not viewer or not own(svc):
+        return {"invites": []}
+    rows = [r for r in svc.odoo.cohost_of(viewer) if r["state"] == "pending"]
+    shown: list[tuple[events.Event, dict[str, Any]]] = []
+    for r in rows[:50]:
+        ev = events.load(svc, r["d"])
+        if ev is None or pending(svc, ev, viewer) is None:
+            continue
+        shown.append((ev, r))
+    found = _people(svc, {r["by"] for _, r in shown}) if shown else {}
+    out = []
+    for ev, r in sorted(shown, key=lambda x: (events._iso(x[0].start) or "", x[0].d)):
+        out.append(
+            {
+                "id": r["id"],
+                "d": ev.d,
+                "link": events.link_of(svc, ev),
+                "title": ev.title or "",
+                "start": events._iso(ev.start),
+                "url": events.chat_url(svc, ev),
+                "by": _who(found, r["by"]),
+                "at": int(r["at"]),
+            }
+        )
+    return {"invites": out}
+
+
 # ── the push notification ───────────────────────────────────────────────────────────────────
 def notify(svc: Services, ev: events.Event, pubkey: str, inviter: str) -> int:
     """Push type ``cohost_invite`` to the invitee's phones, when push is on. Nothing when they
@@ -304,6 +339,7 @@ def notify(svc: Services, ev: events.Event, pubkey: str, inviter: str) -> int:
             payload = push_mod.encrypt(d["key"], push_mod.fit(plain))
             if gateway.send(d, payload, ev.group, True) == "ok":
                 sent += 1
+        log.info("cohost %s: invitation pushed to %d of %d device(s)", ev.d, sent, len(devices))
         return sent
     except Exception:  # noqa: BLE001 — the app shows the invitation on the event anyway
         log.exception("cohost %s: no push", ev.d)
@@ -328,6 +364,12 @@ def register(app: FastAPI) -> None:
         out = await run_in_threadpool(fn, s, ev, caller, data)
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
+    @app.get(MINE)
+    async def cohost_mine(request: Request) -> JSONResponse:
+        s, caller, _ = await events._signed(request, "GET", MINE)
+        out = await run_in_threadpool(mine, s, caller)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
     @app.post(PATH)
     async def cohost_invite(request: Request, d: str) -> JSONResponse:
         return await run(request, d, "", invite)
@@ -341,4 +383,4 @@ def register(app: FastAPI) -> None:
         return await run(request, d, "/withdraw", withdraw)
 
 
-__all__ = ["register", "invite", "answer", "withdraw", "viewer_fields", "notify"]
+__all__ = ["register", "mine", "invite", "answer", "withdraw", "viewer_fields", "notify"]

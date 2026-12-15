@@ -3177,6 +3177,16 @@ class Register(OdooApi):
             ).fetchall()
         return [dict(zip(self.COHOST_FIELDS, r, strict=True)) for r in rows]
 
+    def cohost_of(self, pubkey: str) -> list[dict[str, Any]]:
+        """Every invitation PUBKEY holds, newest first (any state)."""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {', '.join(self.COHOST_FIELDS)} FROM cohost_invites WHERE pubkey = ?"
+                " ORDER BY at DESC, d",
+                (pubkey,),
+            ).fetchall()
+        return [dict(zip(self.COHOST_FIELDS, r, strict=True)) for r in rows]
+
     def cohost_put(self, row: dict[str, Any]) -> None:
         """One invitation per (event, person): a new one replaces what was there."""
         with self._lock:

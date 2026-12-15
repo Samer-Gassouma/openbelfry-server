@@ -251,6 +251,12 @@ websites) nor preview.<domain> (`discovery._chat_only`).
   "slug", "picture"}, "by", "state": "pending" | "declined" | "accepted", "at"}]` (`at` = when
   answered, else when sent; `pubkey` is for withdrawing, never to be shown).
 
+- `GET /me/cohost-invites` (NIP-98 by the invitee, 2026-12-15) → `{"invites": [{"id", "d",
+  "link", "title", "start", "url", "by": {"name", "slug", "picture"}, "at"}]}`: every pending
+  invitation of the caller, soonest event first, so an app shows them where people look (the
+  calendar) and not only on the event's page, which an invitee outside the event's group may
+  never open. Accepting or declining stays `…/cohost-invites/answer` on each event.
+
 Storage: register table `cohost_invites`, one row per (event `d`, key). A pending invitation
 lapses when the event is over or 30 days after it was sent: it reads as gone (not listed, not
 answerable) and may be sent again.

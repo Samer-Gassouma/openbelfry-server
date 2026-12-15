@@ -366,3 +366,35 @@ def test_invited_then_made_a_cohost_another_way(rsvc, cw, phones):
         assert row["state"] == "accepted" and row["pubkey"] == pk(bea)
         r = post(c, bea, "/answer", {"accept": True})
         assert r.status_code == 404 and r.json()["error"] == "no_invite"
+
+
+def test_my_pending_invitations_are_listed_from_anywhere(rsvc, cw, phones):
+    """GET /me/cohost-invites (2026-12-15): an invitee outside the event's group, who may never
+    open the event, still finds the invitation."""
+    from .test_events import HOST
+    from .test_holder_invites import nip98
+
+    ada = member(rsvc, "ada@belfry.test", "Ada")
+    bea = member(rsvc, "bea@belfry.test", "Bea")
+    make_event(cw, ada)
+    url = "https://belfry.belfry.test/api/v1/me/cohost-invites"
+
+    def mine(c, key):
+        time.sleep(1.05)
+        return c.get(
+            "/api/v1/me/cohost-invites",
+            headers={**HOST, "Authorization": nip98(key, url, "GET", b"")},
+        )
+
+    with TestClient(create_app(rsvc)) as c:
+        assert mine(c, bea).json() == {"invites": []}
+        assert post(c, ada, "", {"pubkey": pk(bea)}).status_code == 200
+        got = mine(c, bea).json()["invites"]
+        assert len(got) == 1 and got[0]["d"] == D and got[0]["title"] == "Garden day"
+        assert got[0]["url"].endswith(f"/#/events/{D}") and got[0]["start"]
+        assert set(got[0]["by"]) == {"name", "slug", "picture"} and "pubkey" not in got[0]
+        assert mine(c, ada).json() == {"invites": []}  # the host holds none
+        assert c.get("/api/v1/me/cohost-invites", headers=HOST).status_code == 401
+        # accepted: gone from the list
+        assert post(c, bea, "/answer", {"accept": True}).status_code == 200
+        assert mine(c, bea).json() == {"invites": []}
