@@ -169,7 +169,8 @@ def acting(svc: Services, pubkey: str | None) -> tuple[str | None, dict[str, Any
 
 
 def requests_channel(svc: Services) -> str:
-    """The public requests channel (its page on and public), "" when the belfry has none."""
+    """The public requests channel (its page on and public), else the public issues channel;
+    "" when the belfry has neither."""
     from . import sales
 
     try:
@@ -179,7 +180,17 @@ def requests_channel(svc: Services) -> str:
 
         retries.soft(exc)
         found = None
-    return found[1]["channel"] if found else ""
+    if found:
+        return found[1]["channel"]
+    # every belfry has a public /issues (2026-12-15): a website account's home channel when the
+    # belfry has no requests channel, so someone new can log in on the website (votc)
+    try:
+        from . import webthreads
+
+        site = webthreads.sites(svc).get("issues")
+    except Exception:  # noqa: BLE001
+        site = None
+    return site["channel"] if site and site.get("list") == "public" else ""
 
 
 def renew(svc: Services, acct: dict[str, Any]) -> None:

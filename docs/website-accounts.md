@@ -57,8 +57,9 @@ per key), 401 `unauthorized`, 400 `invalid_json`.
 - **An application for the address waits:** `{"state": "pending"}`, as without `site` (the key
   becomes its applicant key; nothing else).
 - **Nobody has the address and the belfry has no public requests channel** (none picked in
-  Sales, or its page is off or members only): `{"state": "unknown", "proof": "…"}`, as without
-  `site`. No identity is made.
+  Sales, or its page is off or members only): the public **issues** channel (`/issues`, every
+  belfry has one since 2026-12-15) stands in as the account's home channel. Only when neither
+  exists: `{"state": "unknown", "proof": "…"}`, as without `site`. No identity is made.
 
 Errors, all as the chat's log-in names them: 422 `wrong_code` (with `tries_left`), 410
 `expired`, 429 `too_many`; plus 422 `invalid` (`name`: not 1–80 characters, or a key or an
