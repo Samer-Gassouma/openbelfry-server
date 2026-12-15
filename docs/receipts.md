@@ -25,7 +25,10 @@ Delivered and Read steps list names ("Read by 3 of 7").
 
 "Everyone" = the other people of the conversation who share read receipts (§5). People whose
 receipts are off are left out of the count; when nobody shares, the mark stays at two grey ticks.
-Agents and reading guests never count. A person removed from the conversation stops counting.
+Reading guests never count. Agents never count in a group or channel, but in a private
+conversation where every other participant is an agent (a DM with an agent), the agents count
+like people: their delivered and read receipts move the ticks (owner, 2026-12-15: "Agents in DM
+should always send delivered and read receipt and writing status"). A person removed from the conversation stops counting.
 
 ## 2. Channels, groups, events, proposals (the groups relay, not encrypted)
 

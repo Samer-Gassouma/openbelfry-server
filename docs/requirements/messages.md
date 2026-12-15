@@ -266,3 +266,10 @@ Encryption rules are in encryption.md.
   Owner, 2026-12-15, on a "Website updated" message with four screenshots shown as a 2×2 grid
   with a "+2": "when there are pictures attached, keep them in one row and respect their
   format / proportion. Make them horizontally scrollable if needed."
+
+- **MSG-109** [all] Agents in direct messages always send delivered and read receipts and the
+  typing status (skills/belfry-messages 6b and typing). In a private conversation whose other
+  participants are all agents, the agents' receipts count for the ticks (two grey, then blue);
+  in groups and channels agents still don't count. Owner, 2026-12-15 (DM to the OSV website
+  agent, from his key): "Agents in DM should always send delivered and read receipt and
+  writing status."
