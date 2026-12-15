@@ -41,7 +41,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import community, core, flash, homepage, mypass, pages, steward, stewards
+from . import community, consoleui, core, flash, homepage, mypass, pages, steward, stewards
 from .core import Services
 from .nip46check import sign_event
 
@@ -405,6 +405,7 @@ def members(svc: Services) -> list[dict[str, Any]]:
                 "email": email,
                 "number": r.get("belfry_member_number") or "",
                 "since": str(p.get("date_start") or "")[:10],
+                "tier": p.get("tier") or "member",
                 "admin": bool(email) and email in admins,
                 "tester": bool(r.get(testers.FIELD)),
             }
@@ -1318,52 +1319,165 @@ TESTER_WHY = (
     "can't be given to someone who is already a member."
 )
 
-ADD_SCRIPT = """<style>
-.tag.tester{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:#fef3c7;color:#78350f}
-.list-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.list-head h2{margin:0}
-.list-head .plus{width:36px;height:36px;border-radius:99px;background:var(--accent);color:var(--on-accent,#fff);border:0;cursor:pointer;
-box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.list-head .plus:hover{background:var(--accent);color:var(--on-accent,#fff);filter:brightness(1.08)}
-.list-head .plus svg{width:20px;height:20px}
-.role-form{margin:0}.role-form select{width:auto;font-size:16px;padding:4px 6px;border-radius:8px;border:1px solid var(--border);
-background:var(--surface);color:var(--fg)}
-.danger-btn{border:0;background:none;cursor:pointer}.danger-btn:hover{color:#c62828;background:var(--surface-deep)}
-.danger-btn svg{width:18px;height:18px}
-.add-dlg{border:1px solid var(--border);border-radius:14px;padding:0;width:min(480px,calc(100vw - 32px));
-background:var(--surface);color:var(--fg)}
-.add-dlg::backdrop{background:rgba(0,0,0,.35)}
-.add-dlg .dlg-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
-.add-dlg .dlg-head h2{margin:0}
-.add-dlg section{padding:4px 16px 12px}.add-dlg section+section{border-top:1px solid var(--border)}
-.add-dlg .pick{display:flex;gap:16px;flex-wrap:wrap}
-.add-dlg .link-out{display:flex;gap:8px}.add-dlg [hidden]{display:none}.add-dlg .link-out input{flex:1;min-width:0}
-</style><script>
-(function(){var d=document.getElementById('add-dlg'),o=document.getElementById('add-open');if(!d||!o)return;
-o.addEventListener('click',function(){d.showModal();});
-document.getElementById('add-close').addEventListener('click',function(){d.close();o.focus();});
-d.addEventListener('click',function(e){if(e.target===d)d.close();});
-var f=document.getElementById('link-form'),days=f.querySelector('.guest-days'),out=f.querySelector('.link-out'),
-inp=out.querySelector('input'),err=f.querySelector('.link-err'),btn=f.querySelector('button[type=submit]');
-f.addEventListener('change',function(){days.hidden=f.as.value!=='guest';
-f.querySelector('.tester-why').hidden=f.as.value!=='tester';out.hidden=true;});
-var a=document.getElementById('add-form');a.addEventListener('change',function(){
-a.querySelector('.tester-why').hidden=a.role.value!=='tester';a.querySelector('.role-admin').hidden=a.role.value!=='admin';});
+MEMBERS_STYLE = """<style>
+.mb-who{display:flex;align-items:center;gap:14px;margin:0 0 8px}
+.mb-who .ltile{width:56px;height:56px;font-size:22px}
+.mb-who b{display:block;font-size:20px;font-weight:700}
+.mb-who small{display:block;font-size:15px;color:var(--k-mut)}
+.mb-pass{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border:1px solid var(--k-fb);
+border-radius:10px;background:var(--k-field);font-size:16px}
+.mb-leave{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.mb-leave b{display:block;font-size:15px}.mb-leave small{display:block;font-size:13px;color:var(--k-mut);margin-top:2px}
+.mb-leave form{margin:0}
+.mb-link .guest-days,.mb-link .tester-why,.mb-add .tester-why,.mb-add .role-admin{display:none}
+.mb-link:has(input[value=guest]:checked) .guest-days,.mb-link:has(input[value=tester]:checked) .tester-why,
+.mb-add:has(input[value=tester]:checked) .tester-why,.mb-add:has(input[value=admin]:checked) .role-admin{display:block}
+.mb-link .link-out{display:flex;gap:8px;margin-top:12px}.mb-link .link-out[hidden]{display:none}
+.mb-link .link-out input{flex:1;min-width:0}
+.choice.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.choice.two .opt-card{padding:11px 14px}.choice.two .opt-card:has(input:checked){padding:10px 13px}
+</style>"""
+
+MEMBERS_SCRIPT = """<script>
+(function(){var f=document.getElementById('link-form');if(!f)return;
+var out=f.querySelector('.link-out'),inp=out.querySelector('input'),err=f.querySelector('.link-err'),
+btn=f.querySelector('button[type=submit]');
+f.addEventListener('change',function(){out.hidden=true;});
 f.addEventListener('submit',function(e){e.preventDefault();if(btn.disabled)return;btn.disabled=true;
-var t=btn.textContent;btn.textContent='Making the link\u2026';err.hidden=true;
+var t=btn.textContent;btn.textContent='Making the link\\u2026';err.hidden=true;
 fetch(f.action,{method:'POST',body:new FormData(f),headers:{'Accept':'application/json'}})
 .then(function(r){return r.json().catch(function(){return {};});})
 .then(function(j){if(j.url){inp.value=j.url;out.hidden=false;inp.select();}
-else{err.textContent=j.message||'The link could not be made. Try again.';err.hidden=false;}})
-.catch(function(){err.textContent='No connection. Try again.';err.hidden=false;})
+else{err.querySelector('span').textContent=j.message||'The link could not be made. Try again.';err.hidden=false;}})
+.catch(function(){err.querySelector('span').textContent='No connection. Try again.';err.hidden=false;})
 .finally(function(){btn.disabled=false;btn.textContent=t;});});
 document.getElementById('link-copy').addEventListener('click',function(){var b=this;
 navigator.clipboard.writeText(inp.value).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);});});
 })();
+document.querySelectorAll('form[data-confirm]').forEach(function(f){f.addEventListener('submit',function(e){
+if(!confirm(f.getAttribute('data-confirm'))){e.preventDefault();e.stopImmediatePropagation();}},true);});
 </script>"""
 
+ROLE_TEXT = {
+    "member": ("Member", "Reads and writes in the community"),
+    "admin": ("Steward", "Runs the belfry: members, agents, setup"),
+    "guest": ("Guest", "One channel, for a day, a week or a month"),
+    "tester": ("Tester", "Buys with test cards; no real money"),
+}
 
-def members_html(mem: list[dict[str, Any]], who: dict[str, Any] | None, msg: str, err: str) -> str:
+
+def _month(day: str, year: bool = False) -> str:
+    try:
+        t = time.strptime((day or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        return ""
+    return time.strftime("%-d %b %Y" if year else "%b", t)
+
+
+def _role_cards(name: str, picked: str, keys: tuple[str, ...], disabled: bool = False, cls: str = "") -> str:
+    cards = "".join(
+        f'<label class="opt-card"><input type="radio" name="{name}" value="{"1" if k == "admin" and name == "admin" else k}"'
+        f'{" checked" if k == picked else ""}{" disabled" if disabled else ""}><span class="dot"></span>'
+        f"<span><b>{ROLE_TEXT[k][0]}</b><small>{ROLE_TEXT[k][1]}</small></span></label>"
+        for k in keys
+    )
+    return f'<div class="choice{" " + cls if cls else ""}" role="radiogroup">{cards}</div>'
+
+
+def member_column(m: dict[str, Any], who: dict[str, Any], community: str) -> str:
+    """One member, for admins (board console_new-members): the role, the pass, remove."""
+    csrf = E(who["csrf"])
+    me_row = m["partner"] == who["partner"]
+    pid = int(m["partner"])
+    head = (
+        f'<div class="mb-who"><span class="ltile round {consoleui.tone(m["name"])}" aria-hidden="true">'
+        f'{consoleui.initial(m["name"])}</span><span><b>{E(m["name"])}</b>'
+        f'<small>{E(m["email"])}</small></span></div>'
+    )
+    if m.get("tester"):
+        # a tester's role never changes (testers.py): what it is, nothing to pick
+        role = (
+            consoleui.cap("Role")
+            + '<div class="choice"><div class="opt-card"><span><b>Tester</b><small>Buys through the '
+            "test environment: test cards, no real money. A tester can't become a steward."
+            "</small></span></div></div>"
+        )
+        form = ""
+    else:
+        note = consoleui.help_("Ask another steward to change your role.") if me_row else ""
+        form = (
+            f'<form id="mb-form" method="post" action="/members/{pid}/edit" data-track>'
+            f'<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{E(m["name"])}">'
+            + consoleui.cap("Role")
+            + _role_cards("admin", "admin" if m["admin"] else "member", ("member", "admin"), me_row)
+            + f"{note}</form>"
+        )
+        role = ""
+    tier = str(m.get("tier") or "member").replace("_", " ")
+    pass_ = (
+        consoleui.cap("Pass")
+        + f'<div class="mb-pass"><span>{E(tier.capitalize())} pass</span>{consoleui.chip("Active", "ok")}</div>'
+    )
+    leave = ""
+    if not me_row:
+        leave = (
+            consoleui.cap("Leave")
+            + f'<div class="mb-leave"><span><b>Remove from {E(community)}</b><small>Ends their pass. '
+            "Their key stays theirs.</small></span>"
+            f'<form method="post" action="/members/{pid}/remove" data-confirm="Remove {E(m["name"])}? '
+            f'Their pass ends now; their key stays theirs."><input type="hidden" name="csrf" value="{csrf}">'
+            f'<button type="submit" class="btn danger" aria-label="Remove {E(m["name"])}">Remove</button></form></div>'
+        )
+    since = _month(m.get("since") or "", True)
+    foot = consoleui.save_foot("mb-form") if form and not me_row else ""
+    return consoleui.column(
+        m["name"],
+        f"Member since {since}" if since else "Member",
+        head + role + form + pass_ + leave,
+        close="/members",
+        foot=foot,
+    )
+
+
+def add_column(who: dict[str, Any]) -> str:
+    """Add people (was a modal): an invite link to copy, or add by e-mail."""
+    csrf = E(who["csrf"])
+    link = f"""<form id="link-form" class="mb-link" method="post" action="/members/link">
+<input type="hidden" name="csrf" value="{csrf}">{consoleui.cap("Invite link")}
+<p class="help" style="margin:0 0 12px">A link to send. It works once, for a week.</p>
+{_role_cards("as", "member", ("member", "admin", "guest", "tester"), cls="two")}
+<p class="help tester-why">{E(TESTER_WHY)}</p>
+<div class="guest-days">{consoleui.label("For", "mb-days")}<select id="mb-days" name="days"><option value="1">a day</option><option value="7">a week</option><option value="30">a month</option></select></div>
+<p style="margin:14px 0 0"><button class="btn ghost" type="submit">Make the link</button></p>
+<div class="link-out" hidden><input type="text" readonly aria-label="The invite link"><button type="button" class="btn ghost" id="link-copy">Copy</button></div>
+<p class="ferr link-err" role="alert" hidden>{consoleui.ERR_ICON}<span></span></p></form>"""
+    add = f"""<form id="add-form" class="mb-add cform" method="post" action="/members/add">
+<input type="hidden" name="csrf" value="{csrf}">{consoleui.cap("Add by e-mail")}
+{consoleui.label("E-mail address", "mb-email")}<input id="mb-email" type="text" inputmode="email" autocomplete="email" name="email" required>
+{consoleui.label("Name", "mb-name", optional=True)}<input id="mb-name" type="text" name="name">
+{consoleui.label("Role")}{_role_cards("role", "member", ("member", "admin", "tester"))}
+<p class="help role-admin">A steward can add and remove members and approve the website.</p>
+<p class="help tester-why">{E(TESTER_WHY)}</p>
+{consoleui.help_("They get a pass at once and a welcome e-mail. Removing someone ends their pass; their Nostr key stays theirs.")}</form>"""
+    foot = (
+        '<a class="btn ghost" href="/members">Cancel</a><span class="end"><button class="btn" '
+        'type="submit" form="add-form" data-busy-label="Adding…">Add</button></span>'
+    )
+    return consoleui.column(
+        "Add people", "Invite or add by e-mail", link + add, close="/members", foot=foot
+    )
+
+
+def members_html(
+    mem: list[dict[str, Any]],
+    who: dict[str, Any] | None,
+    msg: str,
+    err: str,
+    open_: str = "",
+    community: str = "",
+) -> str:
+    """Members (board console_new-members): the list column; for admins a person (OPEN_ = their
+    partner id) or Add people (``new``) opens in the column to its right."""
     if who is None:
         return frame(
             "Members",
@@ -1373,86 +1487,58 @@ def members_html(mem: list[dict[str, Any]], who: dict[str, Any] | None, msg: str
 <a class="btn" href="/login?to=/members">Sign in</a></p>""",
         )
     admin = who["admin"]
-    csrf = E(who["csrf"])
     rows = []
     for m in mem:
-        email = f'<td class="meta">{E(m["email"])}</td>' if admin else ""
-        actions = ""
-        role_cell = f"<td>{'admin' if m['admin'] else 'member'}</td>"
-        if admin:
-            # the role is the one thing to change here: a dropdown that saves at once, and an icon
-            # to remove them (Xavier, 2026-11-17: no Edit); names are each member's own (/profile)
-            me_row = m["partner"] == who["partner"]
-            role_cell = f"""<td><form method="post" action="/members/{m["partner"]}/edit" class="role-form">
-<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="name" value="{E(m["name"])}">
-<select name="admin" aria-label="Role of {E(m["name"])}" onchange="this.form.requestSubmit()"{" disabled title='Ask another admin to change your role'" if me_row else ""}>
-<option value=""{"" if m["admin"] else " selected"}>member</option><option value="1"{" selected" if m["admin"] else ""}>admin</option></select>
-<noscript><button type="submit" class="btn ghost small">Save</button></noscript></form></td>"""
-            actions = (
-                "<td></td>"
-                if me_row
-                else f"""<td><form method="post" action="/members/{m["partner"]}/remove" onsubmit="return confirm('Remove {E(m["name"])}? Their pass ends now; their key stays theirs.')">
-<input type="hidden" name="csrf" value="{csrf}"><button type="submit" class="icon-btn danger-btn" aria-label="Remove {E(m["name"])}" title="Remove">{icon("trash")}</button></form></td>"""
-            )
-        if m.get("tester"):
-            # a tester's role never changes (testers.py): no dropdown, the tag says what it is
-            role_cell = '<td><span class="tag tester" title="Buys through the test environment">Tester</span></td>'
+        role = (
+            "Tester"
+            if m.get("tester")
+            else "Steward"
+            if m["admin"]
+            else "Agent"
+            if m.get("tier") == "agent"
+            else "Member"
+        )
+        kind = "wait" if m.get("tester") else ""
+        since = _month(m.get("since") or "")
+        href = f"/members/{m['partner']}" if admin else ""
         rows.append(
-            f'<tr><td class="who-cell"><b>{E(m["name"])}</b></td>{email}'
-            f"{role_cell}"
-            f'<td class="meta"><span class="ph-only">since </span>{E(m["since"])}</td>{actions}</tr>'
+            consoleui.lrow(
+                href,
+                f'<span class="ltile round {consoleui.tone(m["name"])}" aria-hidden="true">{consoleui.initial(m["name"])}</span>',
+                m["name"] or "Somebody",
+                f"Since {since}" if since else "",
+                consoleui.chip(role, kind),
+                current=open_ == str(m["partner"]),
+                name=f"{m['name']} {m['email'] if admin else ''}",
+            )
         )
-    head = (
-        "<tr><th>Name</th>"
-        + ("<th>E-mail</th>" if admin else "")
-        + "<th>Role</th><th>Since</th>"
-        + ("<th></th>" if admin else "")
-        + "</tr>"
+    add = consoleui.add_button("/members/new", "Add people") if admin else ""
+    search = (
+        f'<div class="lsearch">{consoleui.svg(consoleui.SEARCH, 18)}<input type="search" '
+        'data-filter="mb-rows" aria-label="Search members" placeholder="Search members"></div>'
     )
-    add = plus = ""
-    if admin:
-        # Add people (Xavier, 2026-11-17): behind a + at the right of the list, in a modal: an
-        # invite link to copy (admin, member, or a guest for a day, a week or a month: the chat's
-        # invite sheet, guests.make_channel_invite) and the e-mail form
-        plus = (
-            '<button type="button" class="icon-btn plus" id="add-open" aria-label="Add people" '
-            f'aria-haspopup="dialog" title="Add people">{icon("plus")}</button>'
-        )
-        add = f"""<dialog class="add-dlg" id="add-dlg" aria-labelledby="add-title">
-<div class="dlg-head"><h2 id="add-title">Add people</h2><button type="button" class="icon-btn" id="add-close" aria-label="Close">{icon("close")}</button></div>
-<section><h3>Invite link</h3><p class="meta">A link to send. It works once, for a week.</p>
-<form id="link-form" method="post" action="/members/link"><input type="hidden" name="csrf" value="{csrf}">
-<div class="pick" role="radiogroup" aria-label="Joins as">
-<label><input type="radio" name="as" value="member" checked> Member</label>
-<label><input type="radio" name="as" value="admin"> Admin</label>
-<label><input type="radio" name="as" value="guest"> Guest</label>
-<label><input type="radio" name="as" value="tester"> Tester</label></div>
-<p class="meta tester-why" hidden>{E(TESTER_WHY)}</p>
-<p class="guest-days" hidden><label>For <select name="days"><option value="1">a day</option><option value="7">a week</option><option value="30">a month</option></select></label></p>
-<p><button class="btn" type="submit">Make the link</button></p>
-<p class="link-out" hidden><input type="text" readonly aria-label="The invite link"><button type="button" class="btn ghost" id="link-copy">Copy</button></p>
-<p class="bad link-err" role="alert" hidden></p></form></section>
-<section><h3>Add by e-mail</h3><form method="post" action="/members/add" id="add-form"><input type="hidden" name="csrf" value="{csrf}">
-<p><input type="text" inputmode="email" autocomplete="email" name="email" placeholder="e-mail address" required aria-label="E-mail address"></p>
-<p><input type="text" name="name" placeholder="name (optional)" aria-label="Name"></p>
-<div class="pick" role="radiogroup" aria-label="Role">
-<label><input type="radio" name="role" value="member" checked> Member</label>
-<label><input type="radio" name="role" value="admin"> Admin</label>
-<label><input type="radio" name="role" value="tester"> Tester</label></div>
-<p class="meta role-admin" hidden>An admin can add and remove members and approve the website.</p>
-<p class="meta tester-why" hidden>{E(TESTER_WHY)}</p>
-<p><button class="btn" type="submit">Add</button></p>
-<p class="meta">They get a pass at once and a welcome e-mail. Removing someone ends their pass; their Nostr key stays theirs.</p></form></section>
-</dialog>{ADD_SCRIPT}"""
-    note = (f'<p class="ok">{E(msg)}</p>' if msg else "") + (
-        f'<p class="bad">{E(err)}</p>' if err else ""
+    lst = (
+        consoleui.list_head("Members", f"{len(mem)} members with an active pass.", add)
+        + search
+        + f'<div class="lrows" id="mb-rows" style="margin-top:10px">{"".join(rows)}</div>'
     )
+    column = ""
+    if admin and open_ == "new":
+        column = add_column(who)
+    elif admin and open_:
+        m = next((x for x in mem if str(x["partner"]) == open_), None)
+        if m is not None:
+            column = member_column(m, who, community or "this belfry")
+    note = consoleui.notes(msg, err)
+    if column:
+        column = column.replace('<div class="cbody">', f'<div class="cbody">{note}', 1)
+        note = ""
     return frame(
         "Members",
         "/members",
         who,
-        f"""<h1>Members</h1><p class="muted">{len(mem)} members with an active pass.</p>{note}
-<div class="list-head"><h2>Everyone</h2>{plus}</div><table class="list">{head}{"".join(rows)}</table>{add}""",
+        MEMBERS_STYLE + consoleui.cols(note + lst, column) + MEMBERS_SCRIPT,
+        layout="cols",
     )
 
 
@@ -1982,16 +2068,43 @@ def register(app: FastAPI) -> None:
             return back("/profile", err="The signer did not answer. Try again.")
         return back("/profile", msg="That device is signed out.")
 
-    @app.get("/console/members", response_class=HTMLResponse)
-    async def members_page(request: Request):
+    async def members_view(request: Request, open_: str = "", status: int = 200) -> Response:
         services = svc(request)
         msg, err = flash.peek(request, services)
         me = await who(request)
         mem = await run_in_threadpool(members, services)
+        name = services.settings.community_name or ""
         return flash.clear(
-            HTMLResponse(members_html(mem, me, msg, err), headers={"Cache-Control": "no-store"}),
+            HTMLResponse(
+                members_html(mem, me, msg, err, open_, name),
+                status_code=status,
+                headers={"Cache-Control": "no-store"},
+            ),
             request,
         )
+
+    @app.get("/console/members", response_class=HTMLResponse)
+    async def members_page(request: Request):
+        return await members_view(request)
+
+    @app.get("/console/members/new", response_class=HTMLResponse)
+    async def members_new(request: Request):
+        """Add people, in the column to the right of the list (it was a modal)."""
+        me = await who(request)
+        if me is None or not me["admin"]:
+            return back("/members")
+        return await members_view(request, "new")
+
+    @app.get("/console/members/{partner}", response_class=HTMLResponse)
+    async def members_one(partner: int, request: Request):
+        """One member, in the column to the right of the list (admins)."""
+        me = await who(request)
+        if me is None or not me["admin"]:
+            return back("/members")
+        mem = await run_in_threadpool(members, svc(request))
+        if not any(m["partner"] == partner for m in mem):
+            return back("/members", err="That person has no active pass.")
+        return await members_view(request, str(int(partner)))
 
     @app.post("/console/members/add")
     async def members_add(
@@ -2009,10 +2122,10 @@ def register(app: FastAPI) -> None:
             )
         # the role choice (Member · Admin · Tester); the old checkbox "admin=1" still works
         if role not in ("", "member", "admin", "tester"):
-            return back("/members", err="Pick member, admin or tester.")
+            return back("/members/new", err="Pick member, admin or tester.")
         as_admin = role == "admin" or (admin == "1" and role != "tester")
         if role == "tester" and admin == "1":
-            return back("/members", err="A tester can't be an admin.")
+            return back("/members/new", err="A tester can't be an admin.")
         try:
             added = await run_in_threadpool(
                 add_member, svc(request), email, name, as_admin, role == "tester"
@@ -2020,7 +2133,7 @@ def register(app: FastAPI) -> None:
         except Exception as exc:
             log.warning("console: add %s by %s failed: %s", email, me["email"], exc)
             return back(
-                "/members",
+                "/members/new",
                 err=str(exc)[:200]
                 if isinstance(exc, ValueError)
                 else "Adding failed; see the logs.",
@@ -2069,13 +2182,13 @@ def register(app: FastAPI) -> None:
         if me is None:
             return back("/members", err="Only admins can edit members.")
         if partner == me["partner"] and admin != "1":
-            return back("/members", err="You can't remove your own admin role; ask another admin.")
+            return back(f"/members/{partner}", err="You can't remove your own admin role; ask another admin.")
         try:
             await run_in_threadpool(edit_member, svc(request), partner, name, admin == "1")
         except ValueError as exc:
-            return back("/members", err=str(exc))
+            return back(f"/members/{partner}", err=str(exc))
         log.info("console: %s edited partner %s", me["email"], partner)
-        return back("/members", msg="Saved.")
+        return back(f"/members/{partner}", msg="Saved.")
 
     @app.post("/console/members/{partner}/remove")
     async def members_remove(partner: int, request: Request, csrf: str = Form("")):
@@ -2087,7 +2200,7 @@ def register(app: FastAPI) -> None:
         try:
             await run_in_threadpool(remove_member, svc(request), partner)
         except ValueError as exc:
-            return back("/members", err=str(exc))
+            return back(f"/members/{partner}", err=str(exc))
         log.info("console: %s removed partner %s", me["email"], partner)
         return back("/members", msg="Removed: their pass ended.")
 

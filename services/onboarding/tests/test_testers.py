@@ -209,8 +209,9 @@ def test_a_tester_is_made_new_and_never_an_admin(envs, world):
         post(c, "/members/add", email="tim@example.org", name="Tim", role="tester")
         assert testers.tester_by_email(rsvc, "tim@example.org")
         page = c.get("/members", headers=H).text
-        assert 'class="tag tester"' in page and 'value="tester"' in page
-        assert "A tester is for trying payments" in page
+        assert '<span class="chip-s wait">Tester</span>' in page
+        page = c.get("/members/new", headers=H).text
+        assert 'value="tester"' in page and "A tester is for trying payments" in page
 
 
 def test_a_tester_link_makes_only_a_new_person_a_tester(envs, world, keycast):

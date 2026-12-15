@@ -469,17 +469,23 @@ def test_members_list_is_for_members_and_emails_for_admins(web, belfry, odoo, au
     make_admin(authentik, "alice@example.org")
     r = web.get("/members", headers=CONSOLE)
     assert "bob@example.org" in r.text
-    # Xavier, 2026-11-17: Add people is a + at the right of the list, opening a modal with the
-    # invite link and the e-mail form
-    assert 'id="add-open" aria-label="Add people"' in r.text and '<dialog class="add-dlg"' in r.text
-    assert 'action="/members/link"' in r.text and 'action="/members/add"' in r.text
-    assert r.text.index('id="add-open"') > r.text.index("<h2>Everyone</h2>")
-    # a role dropdown that saves at once and a remove icon, no Edit (Xavier, 2026-11-17); not on
-    # my own row
-    assert "<summary>Edit</summary>" not in r.text
-    assert 'aria-label="Role of Bob"' in r.text and 'aria-label="Remove Bob"' in r.text
-    assert 'aria-label="Remove Alice"' not in r.text
-    assert 'aria-label="Role of Alice" onchange="this.form.requestSubmit()" disabled' in r.text
+    # Xavier, 2026-12-15: no modals; Add people and a person open in a column to the right of
+    # the list (boards console_new-members)
+    assert 'href="/members/new"' in r.text and "<dialog" not in r.text
+    assert 'class="rcol"' not in r.text
+    added = web.get("/members/new", headers=CONSOLE).text
+    assert 'class="rcol"' in added and "Add people" in added
+    assert 'action="/members/link"' in added and 'action="/members/add"' in added
+    # a person: a role choice and Remove; not on my own row
+    bob = next(m for m in console.members(belfry) if m["name"] == "Bob")["partner"]
+    me = next(m for m in console.members(belfry) if m["name"] == "Alice")["partner"]
+    page = web.get(f"/members/{bob}", headers=CONSOLE).text
+    assert f'action="/members/{bob}/edit"' in page and 'aria-label="Remove Bob"' in page
+    assert "Steward" in page and 'data-save="mb-form"' in page
+    page = web.get(f"/members/{me}", headers=CONSOLE).text
+    assert 'aria-label="Remove Alice"' not in page and 'type="radio" name="admin" value="1" checked disabled' in page
+    # a non-admin opens nobody
+    assert web.get("/members/999999", headers=CONSOLE, follow_redirects=False).status_code == 303
 
 
 def test_profile_page_edits_my_name_lists_devices_and_logs_out(

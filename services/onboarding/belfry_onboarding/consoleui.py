@@ -148,6 +148,7 @@ letter-spacing:.06em;text-transform:uppercase;color:var(--k-head)}
 .fl-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .fl-row a,.fl-row button.lnk{font-size:14px;font-weight:600;color:var(--k-acc);text-decoration:none;background:none;border:0;padding:0;cursor:pointer}
 .help{margin:7px 0 0;font-size:13px;line-height:1.45;color:var(--k-mut)}
+.shell [hidden]{display:none!important}
 .ferr{margin:7px 0 0;font-size:13px;line-height:1.45;color:var(--k-err);display:flex;gap:6px;align-items:flex-start}
 .ferr svg{flex:none;margin-top:1px}
 .intro{margin:0 0 16px;font-size:15px;line-height:1.5;color:var(--k-ink)}
