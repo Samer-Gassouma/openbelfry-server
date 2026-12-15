@@ -199,6 +199,34 @@ class Settings(BaseSettings):
     # docs/encrypted.md §3: the belfry publishes every account's device list (kind 8570,
     # devices.py). Off: nothing is published.
     device_lists: bool = Field(default=False, alias="DEVICE_LISTS")
+    # Agents the belfry runs (docs/belfry-agents.md §1a): the model offered first, the list a
+    # steward picks from (OpenRouter ids, spaces or commas), a daily call cap per agent, the most
+    # tokens per answer, and how often the runner looks for new messages (0: the runner is off).
+    agents_model: str = Field(default="anthropic/claude-haiku-4.5", alias="AGENTS_MODEL")
+    agents_models: str = Field(
+        default="anthropic/claude-haiku-4.5 anthropic/claude-sonnet-4.5 openai/gpt-4o-mini",
+        alias="AGENTS_MODELS",
+    )
+    agents_daily_calls: int = Field(default=200, alias="AGENTS_DAILY_CALLS")
+    agents_max_tokens: int = Field(default=800, alias="AGENTS_MAX_TOKENS")
+    agents_poll_seconds: int = Field(default=15, alias="AGENTS_POLL_SECONDS")
+
+    @field_validator(
+        "agents_daily_calls", "agents_max_tokens", "agents_poll_seconds", mode="before"
+    )
+    @classmethod
+    def _agents_number(cls, v: object, info) -> object:
+        """Docker passes environment values as text; an empty one is the default."""
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                return {"agents_daily_calls": 200, "agents_max_tokens": 800}.get(
+                    info.field_name, 15
+                )
+            v = int(v)
+        if isinstance(v, int) and v < 0:
+            raise ValueError("must be 0 or more")
+        return v
     # The 5-minute check of port 25 from outside (mailcheck.py): "" = when the MX points here
     # (or a check ever passed), "1" = always (the domain itself without an MX), "0" = never.
     mailcheck: str = Field(default="", alias="MAILCHECK")

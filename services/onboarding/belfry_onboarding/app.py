@@ -30,7 +30,9 @@ from . import (
     actions,
     admins,
     agentrequests,
+    agentrunner,
     agents,
+    agentspages,
     apply,
     applyverified,
     apps,
@@ -332,6 +334,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             website.running(app),  # a website proposal that passed goes live (website.py)
             actions.running(app),  # buttons on messages: the belfry answers belfry: presses
             agents.running(app),  # members' agents follow their member into channels (agents.py)
+            agentrunner.running(app),  # the agents the belfry runs answer (agentrunner.py)
             remoteapps.running(app),  # the remote signer of members' other Nostr apps
             outside.running(app),  # NIP-17 / NIP-04 with people outside (outside.py)
             devices.running(app),  # device lists, kind 8570 (docs/encrypted.md §3)
@@ -372,6 +375,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     admins.register(app)  # /api/admins: admins give the admin role from the chat (admins.py)
     branding.register(app)  # /api/branding: logo, cover, colours (branding.py)
     agents.register(app)  # /api/agents: a member's own agents (agents.py)
+    agentspages.register(app)  # belfry.<domain>/agents: the agents the belfry runs, requests
     agentrequests.register(app)  # /api/agent-requests, belfry.<domain>/agents(.md): agents ask
     push.register(app)  # /api/push/devices, /api/notifications: the phone apps' push (push.py)
     roles.register(app)  # /api/roles, /api/member-roles: members' roles (roles.py)

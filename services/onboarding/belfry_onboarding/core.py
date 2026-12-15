@@ -1168,6 +1168,8 @@ REGISTER_ONLY_PASS_FIELDS = frozenset(
         "guest_event",
         "guest_role",
         "agent_owner",
+        "persona",  # an agent the belfry runs as a ghost member (personas.py)
+        "belfry_run",  # an agent the belfry runs itself (belfryagents.py)
     }
 )
 
