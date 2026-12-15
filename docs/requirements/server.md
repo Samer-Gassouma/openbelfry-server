@@ -290,3 +290,10 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   door, the steward's page), and the old application form until it is retired. A new member's
   default picture is kept in their profile at its belfry.<domain> address. Only on a belfry with
   its own sign-in page.
+- **SRV-88** [server] Every preview of a proposed website is on an address of its own:
+  `<code>.preview.<domain>`. No cookie decides what is shown and nothing redirects to a shared
+  address, so the address bar says which preview it is, the link can be passed on, and two
+  previews can be open side by side (Xavier, 2026-12-15: "each preview is always available on
+  their own unique URL"). Older preview links redirect to it. A host exists only for a site
+  whose key this belfry knows (its own key, an account); the certificate is made at the first
+  visit and only for such a host.

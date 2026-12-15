@@ -384,6 +384,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     vouches.register(app)  # /api/group-requests/check: groups accept by vouches (vouches.py)
     usernames.register(app)  # /api/username: a member changes their address (usernames.py)
     welcome.register(app)  # /api/welcome: a new member's name and username (welcome.py)
+    website.register_hosts(app)  # the proxy's question before a preview host's certificate
     website.register(app)  # /api/website/publish: an admin makes a shared preview the website
     mail.register(app)  # /internal/mail/*: mail for name@ and channel@<domain> (mail.py)
     mailforward.register(app)  # /api/mail-forward, /mail-forward/<token> (mailforward.py)
@@ -501,10 +502,18 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def preview_host(request: Request, call_next):
-        """preview.<domain>: a proposed version of the website (website.py)."""
+        """preview.<domain> and <code>.preview.<domain>: proposed versions of the website
+        (website.py)."""
         settings = svc(request).settings
-        if request.headers.get("host", "").lower() == f"preview.{settings.nip05_domain}":
+        host = request.headers.get("host", "").lower()
+        if host == f"preview.{settings.nip05_domain}":
             return await website.preview(request, svc(request))
+        if host.endswith(f".preview.{settings.nip05_domain}"):
+            # one preview's own host (<code>.preview.<domain>, SRV-88); any other name: nothing
+            code = website.host_code(svc(request), host)
+            if code is None:
+                return website._no_site()
+            return await website.preview_site(request, svc(request), code)
         return await call_next(request)
 
     @app.middleware("http")

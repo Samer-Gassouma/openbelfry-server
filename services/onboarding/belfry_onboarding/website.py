@@ -84,14 +84,36 @@ def long_preview_url(svc: Services, pubkey: str, name: str = "") -> str:
     )
 
 
+def preview_host(svc: Services, code: str) -> str:
+    """The host of one preview: <code>.preview.<domain> (SRV-88)."""
+    return f"{code}.preview.{domain(svc)}"
+
+
 def preview_url(svc: Services, pubkey: str, name: str = "") -> str:
-    """The short preview link the belfry writes: https://preview.<domain>/v/<code> (one code per
-    site, kept in the register); the long link when the register can't be written."""
+    """The preview link the belfry writes: https://<code>.preview.<domain>/ (one code per site,
+    kept in the register; a host of its own, so the address says which preview it is); the long
+    link when the register can't be written."""
     try:
-        return f"https://preview.{domain(svc)}/v/{short_code(svc, pubkey, name)}"
+        return f"https://{preview_host(svc, short_code(svc, pubkey, name))}/"
     except Exception as exc:  # noqa: BLE001 — a long link still works
         log.warning("website: no short preview link: %r", exc)
         return long_preview_url(svc, pubkey, name)
+
+
+def host_code(svc: Services, host: str) -> str | None:
+    """The code in HOST when it is a preview's own host (<code>.preview.<domain>), known or
+    not; None for any other host."""
+    m = re.fullmatch(rf"({CODE})\.preview\.{re.escape(domain(svc))}", (host or "").lower())
+    return m.group(1) if m else None
+
+
+def is_preview_origin(dom: str, origin: str | None) -> bool:
+    """ORIGIN is the previews' host or one preview's own host on this belfry."""
+    return bool(
+        dom
+        and origin
+        and re.fullmatch(rf"https://(?:{CODE}\.)?preview\.{re.escape(dom)}", origin.rstrip("/"))
+    )
 
 
 # ── short preview links: preview.<domain>/v/<code> ──────────────────────────────────────────
@@ -159,7 +181,8 @@ def resolve_code(svc: Services, code: str) -> tuple[str, str] | None:
 
 def parse_ref(text: str, dom: str = "", svc: Services | None = None) -> tuple[str, str] | None:
     """The first nsite a text names: nsite:<npub>[/<name>], a preview link
-    (preview.<domain>/p/<npub>[@<name>], or with ``svc`` the short preview.<domain>/v/<code>)
+    (preview.<domain>/p/<npub>[@<name>], or with ``svc`` a preview's own host
+    <code>.preview.<domain> and the older preview.<domain>/v/<code>)
     or a gateway link (https://<npub>.<gateway>/). Returns (pubkey hex, site name or "")."""
     pats = [
         rf"nsite:({NPUB})(?:/({NAME}))?",
@@ -178,8 +201,9 @@ def parse_ref(text: str, dom: str = "", svc: Services | None = None) -> tuple[st
     if svc is not None:
         # a short link, on this belfry's own preview host only
         host = re.escape(f"preview.{dom or domain(svc)}")
-        for m in re.finditer(rf"https://{host}/v/({CODE})(?![A-Za-z0-9])", text or ""):
-            got = resolve_code(svc, m.group(1))
+        both = rf"https://(?:{host}/v/({CODE})(?![A-Za-z0-9])|({CODE})\.{host}(?![A-Za-z0-9.-]))"
+        for m in re.finditer(both, text or ""):
+            got = resolve_code(svc, m.group(1) or m.group(2))
             if got:
                 return got
     return None
@@ -1190,35 +1214,88 @@ def register(app: FastAPI) -> None:
         return JSONResponse({"ok": True, **out}, headers={"Cache-Control": "no-store"})
 
 
+def register_hosts(app: FastAPI) -> None:
+    """GET /internal/preview-host?domain=<host>: the proxy asks before it gets a certificate
+    for a name under preview.<domain> (Caddy's on-demand TLS). 200 only for the host of a
+    preview this belfry knows; the proxy never serves /internal/* to the outside."""
+
+    @app.get("/internal/preview-host", include_in_schema=False)
+    async def preview_host_known(request: Request) -> Response:
+        svc: Services = request.app.state.services
+        code = host_code(svc, request.query_params.get("domain", ""))
+        known = bool(code) and await run_in_threadpool(resolve_code, svc, code) is not None
+        return Response(status_code=200 if known else 404)
+
+
 def _no_site() -> Response:
     return Response(
-        "Open a preview link: https://preview.<domain>/p/<npub> (a site published as an nsite).",
+        "No such preview. Open a preview link from #website.",
         status_code=404,
         media_type="text/plain",
     )
 
 
+def _known_here(svc: Services, pubkey: str) -> bool:
+    """PUBKEY is the belfry's own key or an account of this belfry: whose long preview link
+    gets a host of its own (anyone else's would let strangers make hosts at will)."""
+    from . import events
+
+    if pubkey == homepage.belfry_pubkey(svc.settings):
+        return True
+    try:
+        return bool(events.passes_of(svc, pubkey))
+    except Exception:  # noqa: BLE001 — the register can't be read: no new host now
+        return False
+
+
+def _own_host(svc: Services, pubkey: str, name: str) -> str | None:
+    """The preview host of that site, made when the site's key is known here; None otherwise."""
+    for code, v in _links(svc).items():
+        if v == [pubkey, name]:
+            return preview_host(svc, code)
+    if not _known_here(svc, pubkey):
+        return None
+    try:
+        return preview_host(svc, short_code(svc, pubkey, name))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("website: no preview host: %r", exc)
+        return None
+
+
+def _land(path: str) -> str:
+    return path if path and ".." not in path else "/"
+
+
 async def preview(request: Request, svc: Services) -> Response:
-    """preview.<domain>: /p/<npub>[@<name>] picks the site (cookie), every other path is that
-    site's own (absolute links work)."""
+    """preview.<domain>: the older links. /v/<code> and /p/<npub>[@<name>] send the browser to
+    the preview's own host (<code>.preview.<domain>, SRV-88), keeping where to land. A long
+    link of a key nobody knows here has no host: it picks the site with a cookie and is served
+    at the root of preview.<domain>, as before."""
     path = request.url.path
     m = re.fullmatch(rf"/p/({NPUB})(?:@({NAME}))?((?:/[A-Za-z0-9._-]+)*/?)", path)
     chosen_site = (m.group(1) + (f"@{m.group(2)}" if m.group(2) else "")) if m else ""
     land_path = m.group(3) if m else ""
-    if not m:
-        # the short link: /v/<code>[/<where to land>], exactly like the /p/ link it stands for
-        v = re.fullmatch(rf"/v/({CODE})((?:/[A-Za-z0-9._-]+)*/?)", path)
-        got = await run_in_threadpool(resolve_code, svc, v.group(1)) if v else None
-        if v and got is None:
+    if m:
+        try:
+            host = await run_in_threadpool(
+                _own_host, svc, nostr.to_hex_pubkey(m.group(1)), m.group(2) or ""
+            )
+        except ValueError:
             return _no_site()
-        if got:
-            chosen_site = nostr.hex_to_npub(got[0]) + (f"@{got[1]}" if got[1] else "")
-            land_path = v.group(2)
+        if host:
+            return RedirectResponse(f"https://{host}{_land(land_path)}", status_code=302)
+    else:
+        v = re.fullmatch(rf"/v/({CODE})((?:/[A-Za-z0-9._-]+)*/?)", path)
+        if v:
+            got = await run_in_threadpool(resolve_code, svc, v.group(1))
+            if got is None:
+                return _no_site()
+            host = preview_host(svc, v.group(1))
+            return RedirectResponse(f"https://{host}{_land(v.group(2))}", status_code=302)
     if chosen_site:
         # the link may name where to land (…/p/<npub>@<name>/ios/screenshots/): a proposal for
         # one part of the site has no home page of its own
-        land = land_path if land_path and ".." not in land_path else "/"
-        resp = RedirectResponse(land, status_code=302)
+        resp = RedirectResponse(_land(land_path), status_code=302)
         resp.set_cookie(
             PREVIEW_COOKIE,
             chosen_site,
@@ -1229,9 +1306,24 @@ async def preview(request: Request, svc: Services) -> Response:
         )
         return resp
     chosen = request.cookies.get(PREVIEW_COOKIE, "")
-    c = re.fullmatch(rf"({NPUB})(?:@({NAME}))?", chosen)
-    if not c:
+    if not re.fullmatch(rf"({NPUB})(?:@({NAME}))?", chosen):
         return _no_site()
+    return await _show(request, svc, chosen, path)
+
+
+async def preview_site(request: Request, svc: Services, code: str) -> Response:
+    """<code>.preview.<domain>: that one proposed site, at the root of a host of its own. No
+    cookie, no redirect: the address says which preview it is, and two can be open at once."""
+    got = await run_in_threadpool(resolve_code, svc, code)
+    if got is None:
+        return _no_site()
+    chosen = nostr.hex_to_npub(got[0]) + (f"@{got[1]}" if got[1] else "")
+    return await _show(request, svc, chosen, request.url.path)
+
+
+async def _show(request: Request, svc: Services, chosen: str, path: str) -> Response:
+    """The page PATH of the previewed site CHOSEN (<npub>[@<name>])."""
+    c = re.fullmatch(rf"({NPUB})(?:@({NAME}))?", chosen)
     # one Homepage per previewed site, kept: it asks the relays again by itself (MANIFEST_TTL),
     # and making a new one every minute left its HTTP client and connections open for good
     hp = _previews.pop(chosen, None)

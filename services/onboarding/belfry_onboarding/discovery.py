@@ -396,13 +396,15 @@ PREVIEW_PATHS = re.compile(
 
 
 def preview_origin(settings: Any, origin: str | None, path: str) -> str | None:
-    """https://preview.<domain> for the sales endpoints and for reading events (the list and
-    one event, whose tickets a checkout page shows): PREVIEW_PATHS; else None."""
+    """A preview's origin (preview.<domain>, <code>.preview.<domain>) for the sales endpoints
+    and for reading events (the list and one event, whose tickets a checkout page shows): PREVIEW_PATHS; else None."""
     domain = getattr(settings, "nip05_domain", "") or ""
     if not origin or "." not in domain or not PREVIEW_PATHS.match(path):
         return None
     # one segment per [^/]+: /offers/<id>/decide (an admin's) and /codes never match
-    return origin if origin == f"https://preview.{domain}" else None
+    from .website import is_preview_origin
+
+    return origin if is_preview_origin(domain, origin) else None
 
 
 def _chat_only(settings: Any, origin: str, path: str) -> bool:
@@ -413,9 +415,10 @@ def _chat_only(settings: Any, origin: str, path: str) -> bool:
 
     domain = getattr(settings, "nip05_domain", "") or ""
     # printed cards too (cards.py): starting a group from one hands out a session
-    return bool(CHAT_ONLY.match(path) or cards.CHAT_ONLY.match(path)) and origin.rstrip("/") in (
-        f"https://{domain}",
-        f"https://preview.{domain}",
+    from .website import is_preview_origin
+
+    return bool(CHAT_ONLY.match(path) or cards.CHAT_ONLY.match(path)) and (
+        origin.rstrip("/") == f"https://{domain}" or is_preview_origin(domain, origin)
     )
 
 

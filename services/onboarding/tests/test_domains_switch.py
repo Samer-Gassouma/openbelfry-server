@@ -125,6 +125,8 @@ def test_the_hosts_of_an_older_name_and_of_the_primary():
         if line.endswith("{$BELFRY_DOMAIN} {") and not line.startswith(("\t", "#")):
             for name in line.removesuffix(" {").split(", "):  # a site may answer two names
                 prefix = name.removesuffix("{$BELFRY_DOMAIN}").rstrip(".")
+                if prefix == "*.preview":
+                    continue  # one host per preview, on the primary name only (SRV-88)
                 sites.add("shop" if prefix.startswith("{$ODOO_HOST_PREFIX") else prefix)
     assert sites == set(domainrules.PRIMARY_HOSTS)  # a site added to the Caddyfile is added here
     out = _script("hosts", "new.test", "old.test", "push", "")

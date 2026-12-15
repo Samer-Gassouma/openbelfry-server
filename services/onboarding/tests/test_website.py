@@ -99,9 +99,9 @@ def test_only_admins_publish_and_every_update_is_logged(rsvc, monkeypatch):  # n
         assert logged and "Website updated" in logged[-1] and "Ada Admin" in logged[-1]
         # the short preview link, made once for that site (website.short_code)
         code = website.short_code(rsvc, AUTHOR, "")
-        assert f"Preview: https://preview.belfry.test/v/{code}" in logged[-1]
+        assert f"Preview: https://{code}.preview.belfry.test/" in logged[-1]
         assert NPUB not in logged[-1]
-        assert r.json()["preview"] == f"https://preview.belfry.test/v/{code}"
+        assert r.json()["preview"] == f"https://{code}.preview.belfry.test/"
         assert r.json()["preview_long"] == f"https://preview.belfry.test/p/{NPUB}"
         time.sleep(1.1)
         bad = b'{"ref": "nothing to publish"}'

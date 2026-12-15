@@ -224,7 +224,7 @@ def test_a_scoped_publish_merges_into_the_live_site(pub):
     assert state["logged"][-1] == (
         "**Website updated** by Ada\n---\n"
         "2 files: 1 added, 1 changed, 1 removed, only /ios/screenshots/. Version by Bo.\n"
-        f"Live: https://b.test · Preview: https://preview.b.test/v/{code}"
+        f"Live: https://b.test · Preview: https://{code}.preview.b.test/"
     )
 
 

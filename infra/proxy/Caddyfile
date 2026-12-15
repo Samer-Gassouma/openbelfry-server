@@ -26,6 +26,11 @@
 {
 	email {$ACME_EMAIL}
 	order rate_limit before basic_auth
+	# A certificate made at the first visit, only for the host of a preview this belfry knows
+	# (<code>.preview.<domain>, website.py): onboarding answers 200 for those, 404 otherwise.
+	on_demand_tls {
+		ask http://onboarding:8100/internal/preview-host
+	}
 	servers {
 		trusted_proxies static private_ranges
 	}
@@ -70,7 +75,7 @@
 	handle_errors {
 		@api_cors {
 			path /api/*
-			expression `{http.request.header.Origin} == "https://{$BELFRY_DOMAIN}" || {http.request.header.Origin} == "https://chat.{$BELFRY_DOMAIN}" || {http.request.header.Origin} == "https://preview.{$BELFRY_DOMAIN}"`
+			expression `{http.request.header.Origin} == "https://{$BELFRY_DOMAIN}" || {http.request.header.Origin} == "https://chat.{$BELFRY_DOMAIN}" || {http.request.header.Origin} == "https://preview.{$BELFRY_DOMAIN}" || {http.request.header.Origin}.endsWith(".preview.{$BELFRY_DOMAIN}")`
 		}
 		header @api_cors {
 			Access-Control-Allow-Origin "{http.request.header.Origin}"
@@ -259,9 +264,31 @@ www.{$BELFRY_DOMAIN} {
 
 # Previews of proposed website versions (website.py): /p/<npub>[@<name>] picks a site (a
 # cookie), every other path is that site's. A host of its own: never the website's or the chat's.
+# Since SRV-88 each preview has a host of its own (below); this host redirects the older links.
 preview.{$BELFRY_DOMAIN} {
 	import security
 	import limit preview 300 1m /*
+	reverse_proxy onboarding:8100
+}
+
+# One proposed version of the website per host: <code>.preview.<domain> (SRV-88). The address
+# says which preview it is, two can be open at once, and the site's absolute links work at the
+# root. The certificate is made at the first visit, for known codes only (on_demand_tls above).
+*.preview.{$BELFRY_DOMAIN} {
+	tls {$CADDY_TLS_ARG} {
+		on_demand
+	}
+	# the (security) snippet's lines, without its own tls
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+	encode zstd gzip
+	import errors
+	import limit preview-site 300 1m /*
 	reverse_proxy onboarding:8100
 }
 

@@ -154,13 +154,18 @@ apps show everything. Example:
 https://blossom.<domain>/<sha256>.png
 ---
 2 files: 1 added, 1 changed, 1 removed, only /ios/screenshots/. Version by Bo.
-Live: https://<domain> · Preview: https://preview.<domain>/v/k3m9q2xa
+Live: https://<domain> · Preview: https://k3m9q2xa.preview.<domain>/
 ```
 
-Preview links the belfry writes are short: `https://preview.<domain>/v/<code>` (8 characters a–z,
-2–7, one per site, kept in the register as `belfry.preview_links`). It works like
-`/p/<npub>[@<name>]`, including a landing path (`/v/<code>/ios/screenshots/`), and both forms
-are accepted wherever a message or the API names a site.
+Each preview has a host of its own (SRV-88): `https://<code>.preview.<domain>/` (8 characters
+a–z, 2–7, one per site, kept in the register as `belfry.preview_links`). That host serves the
+proposed site at its root, with no cookie and no redirect, so the address says which preview it
+is, it can be passed on, and two previews can be open at once. A landing path is just the path
+(`https://<code>.preview.<domain>/ios/screenshots/`). The older links
+`https://preview.<domain>/v/<code>[/path]` and `/p/<npub>[@<name>][/path]` redirect there (a long
+link of a key this belfry doesn't know still picks the site with a cookie on preview.<domain>,
+as before: strangers can't make hosts). Every form is accepted wherever a message or the API
+names a site. The host's certificate is made at its first visit, for known codes only.
 
 ## 6. Test vectors
 

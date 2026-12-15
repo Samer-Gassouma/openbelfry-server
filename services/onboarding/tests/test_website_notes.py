@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from fastapi.responses import Response
 from fastapi.testclient import TestClient
 
 from belfry_onboarding import website, webthreads
@@ -41,7 +42,7 @@ def test_a_short_link_is_made_once_per_site_and_read_back():
     assert other != code
     assert website.resolve_code(svc, code) == (AUTHOR, "website")
     assert website.resolve_code(svc, "zzzzzzzz") is None and website.resolve_code(svc, "x") is None
-    assert website.preview_url(svc, AUTHOR, "website") == f"https://preview.b.test/v/{code}"
+    assert website.preview_url(svc, AUTHOR, "website") == f"https://{code}.preview.b.test/"
     assert json.loads(webthreads._pending_mem[website.PREVIEW_LINKS_PARAM]) == {
         code: [AUTHOR, "website"],
         other: [AUTHOR, ""],
@@ -65,21 +66,74 @@ def test_a_short_link_is_made_once_per_site_and_read_back():
     ) == ("c" * 64, "x")
 
 
-def test_the_preview_host_serves_a_short_link_like_the_long_one(rsvc, monkeypatch):  # noqa: F811
+def test_each_preview_has_a_host_of_its_own(rsvc, monkeypatch):  # noqa: F811
+    """SRV-88: <code>.preview.<domain> is that one site, with no cookie and no redirect; the
+    older links send the browser there."""
+    seen = {}
+
+    class FakeSite:
+        async def nsite(self, request, path):
+            seen["path"] = path
+            return Response(f"page {path}", media_type="text/html")
+
+    monkeypatch.setattr(
+        website, "site_of", lambda svc, pk, name: (seen.update(pk=pk, name=name), FakeSite())[1]
+    )
+    monkeypatch.setattr(website, "_previews", {})
     rsvc.settings.nip05_domain = "belfry.test"
     code = website.short_code(rsvc, AUTHOR, "shots")
+    other = website.short_code(rsvc, "b" * 64, "")
+    assert website.preview_url(rsvc, AUTHOR, "shots") == f"https://{code}.preview.belfry.test/"
     with TestClient(create_app(rsvc)) as c:
-        host = {"Host": "preview.belfry.test"}
-        r = c.get(f"/v/{code}", headers=host, follow_redirects=False)
+        own = {"Host": f"{code}.preview.belfry.test"}
+        r = c.get("/ios/style.css", headers=own, follow_redirects=False)
+        assert r.status_code == 200 and r.text == "page /ios/style.css"
+        assert "set-cookie" not in r.headers and r.headers["x-robots-tag"] == "noindex"
+        assert seen == {"pk": AUTHOR, "name": "shots", "path": "/ios/style.css"}
+        # another preview at the same time, on its own host: no cookie decides
+        r = c.get("/", headers={"Host": f"{other}.preview.belfry.test"})
+        assert r.status_code == 200 and seen["pk"] == "b" * 64
+        r = c.get("/again", headers=own)
+        assert seen["pk"] == AUTHOR and seen["path"] == "/again"
+        # a path that looks like an older link is the site's own path there
+        assert c.get(f"/v/{other}", headers=own).text == f"page /v/{other}"
+        # an unknown code, or a name that is no code: nothing, and nothing is made
+        for host in ("aaaaaaaa.preview.belfry.test", "www.preview.belfry.test"):
+            r = c.get("/", headers={"Host": host}, follow_redirects=False)
+            assert r.status_code == 404 and "set-cookie" not in r.headers
+        # the older links: to the preview's own host, keeping where to land
+        old = {"Host": "preview.belfry.test"}
+        r = c.get(f"/v/{code}", headers=old, follow_redirects=False)
+        assert r.status_code == 302 and "set-cookie" not in r.headers
+        assert r.headers["location"] == f"https://{code}.preview.belfry.test/"
+        r = c.get(f"/v/{code}/ios/screenshots/", headers=old, follow_redirects=False)
+        assert r.headers["location"] == f"https://{code}.preview.belfry.test/ios/screenshots/"
+        r = c.get(f"/p/{hex_to_npub(AUTHOR)}@shots/ios/", headers=old, follow_redirects=False)
+        assert r.headers["location"] == f"https://{code}.preview.belfry.test/ios/"
+        r = c.get("/v/aaaaaaaa", headers=old, follow_redirects=False)
+        assert r.status_code == 404 and "set-cookie" not in r.headers
+        # a long link of a key nobody knows here gets no host (strangers can't make hosts):
+        # the cookie way, as before
+        n = len(website._links(rsvc))
+        r = c.get(f"/p/{hex_to_npub('c' * 64)}", headers=old, follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"] == "/"
-        cookie = r.headers["set-cookie"]  # the same cookie as /p/<npub>@shots sets
-        assert cookie.startswith(f'{website.PREVIEW_COOKIE}="{hex_to_npub(AUTHOR)}@shots"')
-        r = c.get(f"/v/{code}/ios/screenshots/", headers=host, follow_redirects=False)
-        assert r.status_code == 302 and r.headers["location"] == "/ios/screenshots/"
-        # an unknown code: the same 404 as no site at all
-        nothing = c.get("/style.css", headers=host)
-        r = c.get("/v/aaaaaaaa", headers=host, follow_redirects=False)
-        assert r.status_code == 404 and r.text == nothing.text and "set-cookie" not in r.headers
+        assert website.PREVIEW_COOKIE in r.headers["set-cookie"]
+        assert len(website._links(rsvc)) == n
+        # the proxy's question before a certificate: known codes only
+        ask = "/internal/preview-host?domain="
+        assert c.get(ask + f"{code}.preview.belfry.test").status_code == 200
+        assert c.get(ask + "aaaaaaaa.preview.belfry.test").status_code == 404
+        assert c.get(ask + f"{code}.preview.evil.test").status_code == 404
+        assert c.get(ask + "preview.belfry.test").status_code == 404
+    # a reference to it is read back, on this belfry only
+    link = f"https://{code}.preview.belfry.test/ios/"
+    assert website.parse_ref(link, "belfry.test", rsvc) == (AUTHOR, "shots")
+    assert website.parse_ref(f"https://{code}.preview.evil.test/", "belfry.test", rsvc) is None
+    # a preview's own origin is a preview's origin for the API
+    assert website.is_preview_origin("belfry.test", f"https://{code}.preview.belfry.test")
+    assert website.is_preview_origin("belfry.test", "https://preview.belfry.test")
+    assert not website.is_preview_origin("belfry.test", "https://x.preview.belfry.test.evil.io")
+    assert not website.is_preview_origin("belfry.test", "https://belfry.test")
 
 
 # ── the "Website updated" line ──────────────────────────────────────────────────────────────
@@ -117,7 +171,7 @@ def test_the_update_line_is_short_then_screenshots_then_folded_details(pub, monk
         f"https://blossom.b.test/{a_sha}.png\n"
         "---\n"
         "2 files: 1 added, 1 changed, 1 removed, only /ios/screenshots/. Version by Bo.\n"
-        f"Live: https://b.test · Preview: https://preview.b.test/v/{code}"
+        f"Live: https://b.test · Preview: https://{code}.preview.b.test/"
     )
     assert tags_seen[-1] == [
         [
@@ -135,7 +189,7 @@ def test_the_update_line_is_short_then_screenshots_then_folded_details(pub, monk
         ],
     ]
     assert out["summary"] == "New onboarding screens" and len(out["screenshots"]) == 2
-    assert out["preview"].endswith(f"/v/{code}") and "/p/npub1" in out["preview_long"]
+    assert out["preview"] == f"https://{code}.preview.b.test/" and "/p/npub1" in out["preview_long"]
 
 
 @pytest.mark.parametrize(
@@ -248,7 +302,7 @@ def test_the_note_before_approval_has_the_same_shape(props):  # noqa: F811
         "---\n"
         "This changes only /ios/screenshots/: 1 file added, 0 changed, 0 removed. "
         "The rest of the website stays as it is.\n"
-        f"Preview: https://preview.belfry.test/v/{code}"
+        f"Preview: https://{code}.preview.belfry.test/"
     )
     assert [
         "imeta",

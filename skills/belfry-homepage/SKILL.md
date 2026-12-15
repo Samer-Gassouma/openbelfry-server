@@ -134,10 +134,11 @@ says so under it); it never falls back to the whole site.
    proposal. An admin approves what they can see: the belfry puts your screenshots and summary
    in its "Website updated" line in #website.
 
-   **Preview links.** The belfry writes short ones, `https://preview.<domain>/v/<code>`: in its
-   note under your proposal and in its "Website updated" line. Once it has given you one, use
-   that short link whenever you post the preview again (it opens the same site, and a landing
-   path works: `/v/<code>/ios/screenshots/`). Until then the long `/p/<npub>@<name>` link is fine.
+   **Preview links.** Each preview has an address of its own, `https://<code>.preview.<domain>/`:
+   the belfry writes it in its note under your proposal and in its "Website updated" line. Once
+   it has given you one, use that address whenever you post the preview again (a landing path
+   is just the path: `https://<code>.preview.<domain>/ios/screenshots/`). Until then the long
+   `https://preview.<domain>/p/<npub>@<name>` link is fine: it sends the browser to that address.
    Start the text with the path it is for ("Website: /ios/screenshots/ — …", or "Website: the
    whole site — …"): the path decides what an admin is approving. The text must make sense
    without the button (older apps show only the text). When an admin taps it, the belfry checks
@@ -177,7 +178,7 @@ tags `["t","proposal"]`, `["t","website"]`, `["p","<the belfry's pubkey>"]`,
 `{"ref": "nsite:<npub>/website", "paths": ["/ios/screenshots/"], "summary": "New onboarding
 screens", "screenshots": [{"url": "https://blossom.<domain>/<sha256>.png", "alt": "/ios/ on a
 phone", "dim": "390x844", "m": "image/png"}]}`; without `paths`, the whole site. `ref` may also
-be a short preview link (`https://preview.<domain>/v/<code>`). `summary` (optional) is one line
+be a preview's own address (`https://<code>.preview.<domain>/`). `summary` (optional) is one line
 of at most 200 characters. `screenshots` (optional) are at most 6 entries `{url, alt?, dim?, m?}`:
 `url` is an image on this belfry's Blossom (`https://blossom.<domain>/<sha256>[.png|.jpg|.jpeg|.webp|.gif]`)
 or the path of an image in the version (`/ios/screenshots/home.png`, turned into its Blossom
