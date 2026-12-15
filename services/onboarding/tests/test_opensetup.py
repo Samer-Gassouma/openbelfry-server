@@ -317,7 +317,7 @@ def test_the_console_page_lets_an_admin_answer(world):
         assert "&lt;script&gt;x&lt;/script&gt;" in page and "<script>x</script>" not in page
         # requests first; a row opens the request, Approve / Decline only there (UI-78)
         assert "Asking to join · 1" in page and f'href="/agents/requests/{rid}"' in page
-        assert "Approve" not in page and "Waiting for approval" in page
+        assert "Approve" not in page and ">Waiting<" in page
         assert "/static/busy.js" in page
         opened = c.get(f"/agents/requests/{rid}").text
         assert "Approve" in opened and "Decline" in opened and 'name="csrf" value="tok"' in opened

@@ -99,13 +99,18 @@ def test_a_wrong_or_expired_code_is_refused(web, folder):
 def test_providers_are_folded_and_secrets_stay_write_only(web, folder):
     web.post("/setup/code", data={"code": CODE.lower()})  # case and dashes don't matter
     page = web.get("/setup").text
-    assert '<details id="mail" class="mail">' in page and "partly set" not in page
+    # a list of steps; each opens in a column at its right (board console_new-setup)
+    assert 'href="/setup?open=mail"' in page and "partly set" not in page
     assert "are recorded in the" in page and "<strong>Ana</strong>" in page
-    assert 'name="by"' not in page
+    assert 'name="by"' not in page and 'class="rcol"' not in page
+    assert "What every belfry needs" in page and 'href="/setup?open=stripe"' in page
+    page = web.get("/setup?open=mail").text
     assert 'type="password" name="BELFRY_RESEND_API_KEY"' in page
     assert 'type="password" name="BELFRY_LETTERMINT_API_KEY"' in page
-    assert 'value="Example Commons"' in page and "What every belfry needs" in page
-    assert '<details id="payments" open>' in web.get("/setup?open=stripe").text
+    assert '<option value="lettermint" selected>' in page and "Save and check" in page
+    assert 'value="Example Commons"' in web.get("/setup?open=name").text
+    stripe = web.get("/setup?open=payments").text  # the old name of the add-on opens Stripe
+    assert 'name="BELFRY_STRIPE_SECRET_KEY"' in stripe and 'href="/setup?open=mollie"' in stripe
     r = web.post(
         "/setup",
         data={
@@ -144,7 +149,7 @@ def test_the_mail_row_takes_one_service_and_tries_its_key(web, folder, monkeypat
 
     monkeypatch.setattr(setup, "check_lettermint", fake_check)
     web.post("/setup/code", data={"code": CODE})
-    page = web.get("/setup").text
+    page = web.get("/setup?open=mail").text
     form = {
         "csrf": csrf_of(page),
         "provider": "mail",
@@ -157,6 +162,10 @@ def test_the_mail_row_takes_one_service_and_tries_its_key(web, folder, monkeypat
         follow_redirects=False,
     )
     assert "did not accept" in flash_of(r) and not (folder / "pending.env").exists()
+    # back in the E-mail column, the key in red with the check's words; the key never echoed
+    assert r.headers["location"] == "/setup?open=mail"
+    page = web.get("/setup?open=mail").text
+    assert 'aria-invalid="true"' in page and "bad-token" not in page
     r = web.post(
         "/setup",
         data={**form, "BELFRY_LETTERMINT_API_KEY": "good-token-xxxxxxxxx"},
@@ -175,7 +184,7 @@ def test_a_code_without_a_name_asks_for_one(web, folder):
     r = web.post("/setup/code", data={"code": ANON}, follow_redirects=False)
     assert "without a name" in flash_of(r) and setup.COOKIE not in web.cookies
     web.post("/setup/code", data={"code": ANON, "name": "  Bob   Builder "})
-    page = web.get("/setup").text
+    page = web.get("/setup?open=mail").text
     assert "<strong>Bob Builder</strong>" in page
     web.post("/setup", data={"csrf": csrf_of(page), "BELFRY_MAIL_FROM": "b@belfry.test"})
     assert "BELFRY_BY='Bob Builder'" in (folder / "pending.env").read_text()
@@ -188,7 +197,7 @@ def test_a_named_code_ignores_a_typed_name(web, folder):
 
 def test_setup_refuses_bad_forms(web, folder):
     web.post("/setup/code", data={"code": CODE})
-    page = web.get("/setup").text
+    page = web.get("/setup?open=mail").text
     web.post("/setup", data={"csrf": "nope", "BELFRY_MAIL_FROM": "a@b.c"})
     web.post(
         "/setup",
@@ -209,7 +218,7 @@ def test_an_admin_signed_in_needs_no_code(web, odoo, authentik, folder):
         web.app.state.services, {"kind": "console", "partner": pid, "csrf": "c" * 24}, 3600
     )
     web.cookies.set(console.COOKIE, cookie)
-    page = web.get("/setup").text
+    page = web.get("/setup?open=name").text
     assert csrf_of(page) == "c" * 24
     assert "<strong>Ana</strong>" in page
     web.post("/setup", data={"csrf": "c" * 24, "BELFRY_MAIL_FROM": "x@belfry.test"})
@@ -345,7 +354,7 @@ def test_first_run_admin_mail_code(fresh, folder, odoo, authentik, keycast, monk
     assert json.loads((folder / "first-admin.json").read_text())["verified"] is True
     # done: the settings page, no wizard
     page = fresh.get("/setup").text
-    assert 'id="wiz"' not in page and '<details id="mail" class="mail">' in page
+    assert 'id="wiz"' not in page and 'href="/setup?open=mail"' in page
 
 
 def test_check_resend(monkeypatch):

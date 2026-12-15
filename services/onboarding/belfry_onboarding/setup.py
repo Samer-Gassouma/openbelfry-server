@@ -49,7 +49,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import claim, console, flash, mypass, nostr, pages, stewards, theme
+from . import claim, console, consoleui, flash, mypass, nostr, pages, stewards, theme
 from .blossom import verify_signature
 from .core import Services
 
@@ -1349,6 +1349,158 @@ def mail_row(st: dict[str, Any], csrf: str, open_: str, back: str = "") -> tuple
     return done, row
 
 
+# ── the Setup page (board console_new-setup): a list of steps, one opens in the column at its right
+# answers about the form, not about the key (shown at the top, not under the key)
+GENERAL_ERRORS = ("The form expired; try again.",)
+# old ?open= values that name the same column
+OPEN_ALIAS = {"resend": "mail", "lettermint": "mail", "payments": "stripe"}
+# the columns of the add-ons: (column id, the add-on it belongs to)
+ADDON_OF = {"stripe": "payments", "mollie": "payments", "odoo": "odoo", "git": "git"}
+ADDON_LINE = {
+    "payments": "Stripe or Mollie",
+    "odoo": "Book paid passes in your Odoo",
+    "git": "Show a repository at /git",
+}
+COLUMN_TEXT = {
+    "name": "On every page, in the mails and in the apps.",
+    "homepage": "What https://<domain> shows.",
+    "stripe": "Card payments for paid passes. Membership is free until you add one.",
+    "mollie": "Payments for paid passes: Bancontact, iDEAL and cards.",
+    "odoo": "Book paid passes in your organisation's own Odoo.",
+    "git": "The repository shown at /git.",
+}
+SETUP_COLS_STYLE = """<style>
+.st-sec{margin:22px 0 0}
+.st-sec h2{margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--k-lab)}
+.st-mail:has(option[value=resend]:checked) .only-lettermint,.st-mail:has(option[value=lettermint]:checked) .only-resend{display:none}
+.st-look p{font-size:15px;line-height:1.55;color:var(--k-lab);margin:0 0 12px}
+.st-look code{font-size:13.5px}
+</style>"""
+
+
+def _tick(state: str) -> str:
+    """The circle at the left of a step: done (✓ in the accent), to do (empty), an add-on (+)."""
+    inner = {"done": consoleui.svg(consoleui.CHECK, 16), "add": consoleui.svg(consoleui.PLUS, 16)}
+    return f'<span class="tick-c {state}" aria-hidden="true">{inner.get(state, "")}</span>'
+
+
+def _field(st: dict[str, Any], key: str, label: str, secret: bool, help_: str, err: str = "") -> str:
+    """One setting as a labelled field; a secret shows nothing of what is saved."""
+    fid = f"f-{key}"
+    bad = ' aria-invalid="true" aria-describedby="e-' + key + '"' if err else ""
+    if secret:
+        is_set = bool(st["set"].get(key))
+        hint = "Saved. Leave empty to keep it." if is_set else ""
+        field = (
+            f'<input id="{fid}" type="password" name="{key}" autocomplete="off"{bad}'
+            f' placeholder="{E("Paste the key" if not is_set else "••••••••")}">'
+        )
+        tail = consoleui.error(err, "e-" + key) or consoleui.help_(hint or help_)
+    else:
+        current = str(st["values"].get(key, ""))
+        field = (
+            f'<input id="{fid}" type="text" name="{key}" value="{E(current)}"{bad}'
+            f' placeholder="{E(help_)}">'
+        )
+        tail = consoleui.error(err, "e-" + key)
+    return consoleui.label(label, fid) + field + tail
+
+
+def _setup_form(csrf: str, pid: str, body: str, back: str = "", form_id: str = "") -> str:
+    back_field = f'<input type="hidden" name="back" value="{E(back)}">' if back in BACKS else ""
+    return (
+        f'<form id="{E(form_id or "st-" + pid)}" class="cform" method="post" action="/setup" data-track>'
+        f'<input type="hidden" name="csrf" value="{E(csrf)}">'
+        f'<input type="hidden" name="provider" value="{pid}">{back_field}{body}</form>'
+    )
+
+
+def mail_fields(st: dict[str, Any], err: str = "") -> str:
+    """The E-mail form's fields: the sender, then the service and its key (one at a time; the
+    key is tried before it is saved). ERR, a check's fixed words, marks the key."""
+    lm = bool(st["set"].get("BELFRY_LETTERMINT_API_KEY"))
+    rs = bool(st["set"].get("BELFRY_RESEND_API_KEY"))
+    pick = "resend" if rs and not lm else "lettermint"
+    sender = str(st["values"].get("BELFRY_MAIL_FROM", ""))
+    options = "".join(
+        f'<option value="{v}"{" selected" if v == pick else ""}>{t}</option>'
+        for v, t in (("lettermint", "Lettermint (EU)"), ("resend", "Resend"))
+    )
+    by = {pid: fields for pid, _, _, fields in PROVIDERS}
+    lm_key = by["lettermint"][0]
+    rs_key = by["resend"][0]
+    return (
+        '<div class="st-mail">'
+        + consoleui.cap("Sender")
+        + consoleui.label("Send from", "f-BELFRY_MAIL_FROM")
+        + f'<input id="f-BELFRY_MAIL_FROM" type="text" inputmode="email" name="BELFRY_MAIL_FROM" '
+        f'value="{E(sender)}" placeholder="belfry@your-domain">'
+        + consoleui.help_("On a domain verified with the service below.")
+        + consoleui.cap("Provider")
+        + consoleui.label("Provider", "f-mail-provider")
+        + f'<select id="f-mail-provider" name="mail_provider">{options}</select>'
+        + '<div class="only-lettermint">'
+        + _field(st, lm_key[0], "API token", True, lm_key[3], err)
+        + '</div><div class="only-resend">'
+        + _field(st, rs_key[0], "API key", True, rs_key[3], err)
+        + "</div>"
+        + consoleui.help_("It stays on the server and is never shown again. It is tried before it is saved.")
+        + "</div>"
+    )
+
+
+def mail_column(st: dict[str, Any], csrf: str, err: str, close: str, back: str = "", sub: str = "Setup") -> str:
+    body = (
+        f'<p class="intro">{E(ROW_TEXT["mail"][1])}</p>'
+        + _setup_form(csrf, "mail", mail_fields(st, err), back, "st-mail")
+    )
+    foot = f'<a class="btn ghost" href="{E(close)}">Cancel</a><span class="end"><button class="btn" type="submit" form="st-mail" data-save="st-mail" data-busy-label="Checking…">Save and check</button></span>'
+    return consoleui.column("E-mail", sub, body, close=close, foot=foot)
+
+
+def _plain_column(st: dict[str, Any], csrf: str, pid: str, title: str, err: str = "") -> str:
+    """A step whose fields are the provider's own (name, homepage, an add-on)."""
+    fields = next(f for p, _, _, f in PROVIDERS if p == pid)
+    body = "".join(_field(st, k, lab, sec, hlp) for k, lab, sec, hlp in fields)
+    secret = any(sec for _, _, sec, _ in fields)
+    tail = consoleui.help_("Secrets stay on the server and are never shown again.") if secret else ""
+    segs = ""
+    if pid in ("stripe", "mollie"):
+        segs = (
+            '<nav class="segs" aria-label="Service">'
+            + "".join(
+                f'<a href="/setup?open={p}"{" aria-current=page" if p == pid else ""}>{t}</a>'
+                for p, t in (("stripe", "Stripe"), ("mollie", "Mollie"))
+            )
+            + "</nav>"
+        )
+    body = (
+        segs
+        + f'<p class="intro">{E(COLUMN_TEXT.get(pid, ""))}</p>'
+        + _setup_form(csrf, pid, body + tail)
+    )
+    foot = (
+        '<a class="btn ghost" href="/setup">Cancel</a><span class="end"><button class="btn" '
+        f'type="submit" form="st-{pid}" data-save="st-{pid}" data-busy-label="Saving…">Save</button></span>'
+    )
+    return consoleui.column(title, "Add-on" if pid in ADDON_OF else "Setup", body, close="/setup", foot=foot)
+
+
+def look_column(settings: Any) -> str:
+    """The look: Belfry's, plus the community's own files (infra/data/theme), which no update
+    touches. Changed with `belfry theme set DIR`, following the belfry-theme skill."""
+    skill = f"{pages.skills_base(settings)}/skills/theme.md" if settings is not None else "/skills/theme.md"
+    body = (
+        '<div class="st-look"><p>Colours, fonts and logo live in a theme folder on the server '
+        "(<code>infra/data/theme</code>), which updates never touch.</p>"
+        f'<p>Give your agent the <a href="{E(skill)}">theme skill</a>, or run '
+        "<code>belfry theme set DIR</code> on the server; <code>belfry theme reset</code> goes "
+        "back to Belfry's look.</p><p>The colours of the menu and the buttons come from your "
+        'branding: <a href="/welcome">Make it yours</a>.</p></div>'
+    )
+    return consoleui.column("Look", "Setup", body, close="/setup")
+
+
 def settings_form(
     st: dict[str, Any],
     csrf: str,
@@ -1360,86 +1512,113 @@ def settings_form(
     name: str = "",
     settings: Any = None,
 ) -> str:
-    notes = ""
-    if err:
-        notes += f'<p class="note bad">{E(err)}</p>'
-    if msg:
-        notes += f'<p class="note">{E(msg)}</p>'
+    """The Setup page: the steps every belfry needs and the add-ons as a list; OPEN_ opens one in
+    the column to its right. Changes apply in a minute or two (the host's belfry-setup unit)."""
+    open_ = OPEN_ALIAS.get(open_, open_)
+    page_notes = ""
     if st["pending"] or st["applying"]:
-        notes += (
-            '<p class="note">Applying the changes: the belfry restarts what changed, which can take '
-            "a few minutes. This page reloads by itself.</p>"
+        page_notes += (
+            '<p class="note-soft">Applying the changes: the belfry restarts what changed, which '
+            "can take a few minutes. This page reloads by itself.</p>"
         )
     last = st["last"]
     if last and not last.get("ok") and not st["pending"] and not st["applying"]:
-        notes += (
-            f'<p class="note"><span class="bad">The last change failed</span> '
+        page_notes += (
+            f'<p class="note-bad">The last change failed '
             f"({E(', '.join(last.get('keys') or []) or 'settings')}). "
-            f"<span class='meta'>{E(str(last.get('message', '')))}</span></p>"
+            f"{E(str(last.get('message', '')))}</p>"
         )
     by = {pid: (title, fields) for pid, title, _, fields in PROVIDERS}
-    rows, done_n = "", 0
+    rows, done_n = [], 0
+    lm = bool(st["set"].get("BELFRY_LETTERMINT_API_KEY"))
+    rs = bool(st["set"].get("BELFRY_RESEND_API_KEY"))
     for pid in NEEDS:
+        title, about = ROW_TEXT[pid]
         if pid == "mail":
-            done, row = mail_row(st, csrf, open_)
+            done = lm or rs
+            sender = str(st["values"].get("BELFRY_MAIL_FROM", ""))
+            service = "Lettermint" if lm else "Resend" if rs else ""
+            line = f"{service}{' · sends as ' + sender if sender else ''}" if done else about
         elif pid == "theme":
-            done, row = look_row(open_, settings)
+            done = True
+            folder = theme.custom_dir(settings) if settings is not None else None
+            files = sorted(p.name for p in folder.iterdir() if p.is_file()) if folder else []
+            line = ("Your own look: " + ", ".join(files[:4]) + (" …" if len(files) > 4 else "")) if files else about
         else:
             _, fields = by[pid]
-            title, about = ROW_TEXT[pid]
             done = provider_state(st, fields) == "set"
             vals = [str(st["values"].get(k, "")) for k, *_ in fields]
-            summary = " · ".join(v for v in vals if v) if done else about
-            row = (
-                f'<details id="{pid}"{" open" if pid == open_ else ""}><summary>'
-                f'<span class="tick{" done" if done else ""}">{"✓" if done else ""}</span>'
-                f'<span class="what"><strong>{E(title)}</strong><span class="meta">{E(summary)}</span></span>'
-                f'<span class="act">{"Change" if done else "Set up"}</span></summary>'
-                + _form(csrf, pid, _inputs(st, fields), f"Save {title.lower()}")
-                + "</details>"
-            )
+            line = " · ".join(v for v in vals if v) if done else about
         done_n += done
-        rows += row
+        rows.append(
+            consoleui.lrow(f"/setup?open={pid}", _tick("done" if done else "todo"), title, line, current=open_ == pid)
+        )
         if pid == "homepage" and settings is not None:
-            rows += domains_row(settings)
+            from . import domainsconsole
+
+            rows.append(
+                consoleui.lrow(
+                    domainsconsole.PATH,
+                    _tick("done"),
+                    "Domains",
+                    re.sub(r"<[^>]+>", "", domainsconsole.summary(settings)),
+                )
+            )
     total = len(NEEDS)
     if members is not None:
         total += 1
         has = members > 1
         done_n += has
-        rows += (
-            '<details id="members"><summary>'
-            f'<span class="tick{" done" if has else ""}">{"✓" if has else ""}</span>'
-            '<span class="what"><strong>Your first members</strong><span class="meta">'
-            f"{E(f'{members} members' if has else 'Invite people by e-mail from the Members page')}"
-            '</span></span><a class="act" href="/members" style="visibility:visible">Invite</a>'
-            "</summary></details>"
-        )
-    addons = ""
-    for aid, title, about, pids in ADDONS:
-        on = any(provider_state(st, by[p][1]) == "set" for p in pids)
-        forms = "".join(
-            (
-                f"<h3 style='margin:12px 0 0;font-size:.95rem'>{E(by[p][0])}</h3>"
-                if len(pids) > 1
-                else ""
+        rows.append(
+            consoleui.lrow(
+                "/members/new" if not has else "/members",
+                _tick("done" if has else "todo"),
+                "Your first members",
+                f"{members} members" if has else "Invite people from the Members page",
             )
-            + _form(csrf, p, _inputs(st, by[p][1]), f"Save {by[p][0]}")
-            for p in pids
         )
-        addons += (
-            f'<details id="{aid}"{" open" if open_ in pids or open_ == aid else ""}><summary>'
-            f'<strong>{E(title)}{" ✓" if on else ""}</strong><span class="meta">{E(about)}</span>'
-            f'<span class="act">{"Change" if on else "Set up"}</span></summary>{forms}</details>'
+    addons = []
+    for aid, title, _about, pids in ADDONS:
+        on = any(provider_state(st, by[p][1]) == "set" for p in pids)
+        addons.append(
+            consoleui.lrow(
+                f"/setup?open={pids[0]}",
+                _tick("done" if on else "add"),
+                title,
+                ADDON_LINE.get(aid, ""),
+                current=ADDON_OF.get(open_) == aid,
+            )
         )
     pct = int(100 * done_n / total) if total else 100
     title = f"Set up {name}" if name else "Set up"
-    return f"""{SETUP_STYLE}{notes}<h1>{E(title)}</h1>
-<div class="progress"><span class="track"><i style="width:{pct}%"></i></span><span class="meta">{done_n} of {total} done</span></div>
-<p class="meta" style="margin:0">Secrets stay on the server and are never shown again. Changes apply in a minute or two
-and are recorded in the <a href="/changelog">changelog</a> as made by <strong>{E(who)}</strong>.</p>
-<section class="group"><h2>What every belfry needs</h2><div class="list">{rows}</div></section>
-<section class="group"><h2>Add-ons, when you need them</h2><div class="addons">{addons}</div></section>"""
+    lst = (
+        consoleui.list_head(title)
+        + f'<div class="progress-k" role="progressbar" aria-valuenow="{pct}" aria-valuemin="0" '
+        f'aria-valuemax="100"><i style="width:{pct}%"></i></div>'
+        + f'<p class="lsub">{done_n} of {total} done</p>'
+        + page_notes
+        + f'<section class="st-sec"><h2>What every belfry needs</h2><div class="lrows">{"".join(rows)}</div></section>'
+        + f'<section class="st-sec"><h2>Add-ons, when you need them</h2><div class="lrows">{"".join(addons)}</div></section>'
+        + f'<p class="lfoot">Secrets stay on the server and are never shown again. Changes apply '
+        f'in a minute or two and are recorded in the <a href="/changelog">changelog</a> as made '
+        f"by <strong>{E(who)}</strong>.</p>"
+    )
+    column = ""
+    if open_ == "mail":
+        key_err = err if err and err not in GENERAL_ERRORS else ""
+        column = mail_column(st, csrf, key_err, "/setup")
+        if key_err:
+            err = ""
+    elif open_ == "theme":
+        column = look_column(settings)
+    elif open_ in ("name", "homepage") or open_ in ADDON_OF:
+        title_ = ROW_TEXT[open_][0] if open_ in ROW_TEXT else by[open_][0]
+        column = _plain_column(st, csrf, open_, title_, err)
+    note = consoleui.notes(msg, err)
+    if column:
+        column = column.replace('<div class="cbody">', f'<div class="cbody">{note}', 1)
+        note = ""
+    return SETUP_COLS_STYLE + consoleui.cols(note + lst, column)
 
 
 def register(app: FastAPI) -> None:
@@ -1485,14 +1664,17 @@ def register(app: FastAPI) -> None:
 
     NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
-    async def page_(request: Request, body: str, refresh: bool = False) -> HTMLResponse:
+    async def page_(
+        request: Request, body: str, refresh: bool = False, layout: str = ""
+    ) -> HTMLResponse:
         head = '<meta http-equiv="refresh" content="10">' if refresh else ""
         services = svc(request)
         sess = console.read_session(services, request.cookies.get(console.COOKIE))
         me = await run_in_threadpool(console.viewer, services, sess) if sess else None
         return flash.clear(
             HTMLResponse(
-                console.frame("Setup", "/setup", me, STYLE + head + body), headers=NO_STORE
+                console.frame("Setup", "/setup", me, STYLE + head + body, layout=layout),
+                headers=NO_STORE,
             ),
             request,
         )
@@ -1592,6 +1774,7 @@ def register(app: FastAPI) -> None:
                 services.settings,
             ),
             refresh=st["pending"] or st["applying"],
+            layout="cols",
         )
 
     async def json_body(request: Request) -> tuple[tuple[str, str] | None, dict[str, Any]]:
@@ -1812,6 +1995,9 @@ def register(app: FastAPI) -> None:
         csrf, who = ok
         # the E-mail plugin page (plugins.py) posts here too and gets its answer back there
         to = str(form.get("back", "")) if str(form.get("back", "")) in BACKS else "/setup"
+        provider_ = str(form.get("provider", ""))
+        if to == "/setup" and provider_ in ("mail", "name", "homepage", *ADDON_OF):
+            to = f"/setup?open={provider_}"
         if not csrf or not hmac.compare_digest(str(form.get("csrf", "")), csrf):
             return flash.redirect(services, to, err="The form expired; try again.")
         st = state(services.settings)
@@ -1847,9 +2033,7 @@ def register(app: FastAPI) -> None:
                         check, values[key_name], services.settings.nip05_domain
                     )
                 except ValueError as exc:
-                    return flash.redirect(
-                        services, "/setup?open=mail" if to == "/setup" else to, err=str(exc)
-                    )
+                    return flash.redirect(services, to, err=str(exc))
                 if (
                     not str(st["values"].get("BELFRY_MAIL_FROM", ""))
                     and "BELFRY_MAIL_FROM" not in values

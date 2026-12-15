@@ -110,15 +110,14 @@ def test_setup_has_a_domains_row(town):
     (folder / "status.json").write_text(json.dumps({"set": {}, "values": {}}))
     sign_in(c, svc, who["ada"])
     page = c.get("/setup").text
-    row = page.split('<details id="domains">')[1].split("</details>")[0]
-    assert "<strong>Domains</strong>" in row and "<b>belfry.test</b>" in row
-    assert 'href="/domains"' in row and ">Manage</a>" in row
-    assert page.index('<details id="homepage"') < page.index('<details id="domains">')
-    assert page.index('<details id="domains">') < page.index('<details id="members">')
+    row = page.split('<a class="lrow" href="/domains"')[1].split("</a>")[0]
+    assert "<b>Domains</b>" in row and "belfry.test" in row
+    assert page.index('href="/setup?open=homepage"') < page.index('href="/domains"')
+    assert page.index('href="/domains"') < page.index("Your first members")
     svc.settings.redirect_domains = "belfry.com"
-    assert "<b>belfry.test</b>, and belfry.com that redirects to it." in c.get("/setup").text
+    assert "belfry.test, and belfry.com that redirects to it." in c.get("/setup").text
     svc.settings.redirect_domains = "belfry.com example.net"
-    assert "<b>belfry.test</b>, and 2 others that redirect to it." in c.get("/setup").text
+    assert "belfry.test, and 2 others that redirect to it." in c.get("/setup").text
 
 
 # ── adding ──────────────────────────────────────────────────────────────────────────────────
