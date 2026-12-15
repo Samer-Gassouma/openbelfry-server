@@ -576,6 +576,8 @@ Both need the server's "groups key as a sender into a private group"; not built 
 
 ## 25. Guests, for now (2026-11-23)
 
+> Replaced by §31 (2026-12-15) for private groups; still in force for people conversations.
+
 Guests are not on the community relay's whitelist, so they can neither read device lists nor
 receive key envelopes there. Until that changes:
 - a people conversation with a guest is not encrypted (no lock); one that was already encrypted
@@ -846,3 +848,22 @@ of the private kinds) and opens them with the agent's device key. So the belfry 
 conversations, and it sends them to the agent's model: §1's "the belfry stores them and cannot
 read them" does not hold for a conversation with an agent the belfry runs. One to one only;
 members only (§25: guests are out). No change to any vector.
+## 31. Guests take part (2026-12-15, contract, not built)
+
+Owner, 2026-12-15: "No reason why a guest couldn't be part of an encrypted conversation." (ENC-61)
+
+- A guest's chat sessions are devices: the belfry already writes a list for every account with
+  an active pass, guests included ("Chat (guest)" is a chat session). An account whose only pass
+  is pending gets one too while it is in an application group (docs/event-applications.md §10).
+- A guest can't reach the community relay, so it reads lists from
+  `POST /api/v1/device-lists {"accounts"}` (NIP-98): for each account that shares a group with
+  the caller, its whole chain of 8570 events as the belfry signed them. It asks again before
+  each send, when a seal names an unknown device, and every 5 minutes while a conversation is
+  open.
+- **Private groups**: guests get an envelope entry, run the encryption and post (the groups relay
+  already lets a guest read and write its groups). §25's "guests can't take part in private
+  groups yet" ends.
+- **People conversations** with a guest stay as §25 says until a relay a guest can use carries
+  8570–8575 and 28572 under the `p` rule (the public relay of SRV-78 once it exists, writing each
+  8570 on both relays; or a patch of the members relay).
+

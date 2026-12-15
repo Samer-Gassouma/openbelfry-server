@@ -233,3 +233,6 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   answers are end-to-end encrypted. The conversations are NOT deleted automatically after the
   event (owner, 2026-12-15, answering "may the questions ask private details?" yes, and "delete
   each conversation 30 days after the event?" no).
+- **EV-83** [all] The applicant can withdraw their application (found missing by the iPhone
+  build; part of the owner's brief of 2026-12-15). They stay in the conversation with the hosts
+  and may apply again. → docs/event-applications.md §4, §9

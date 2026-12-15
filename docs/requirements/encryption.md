@@ -180,7 +180,18 @@ Teaching page: the "How encryption works" explainer (private preview).
 - **ENC-60** [all] Guests stay out of encrypted conversations for now: a conversation with a guest
   is not encrypted (one that already was holds: "this encrypted conversation now includes a
   guest"), guests can't post in private groups ("Guests can't take part in private groups yet"),
-  a guest's session doesn't run encryption. (owner, 2026-11-23) → encrypted.md §25
+  a guest's session doesn't run encryption. (owner, 2026-11-23) → encrypted.md §25 **Replaced by
+  ENC-61 on 2026-12-15.**
+- **ENC-61** [all] Guests take part in encrypted conversations like members: their chat
+  sessions are devices with lists, they get key copies, they read and write. Owner, 2026-12-15:
+  "No reason why a guest couldn't be part of an encrypted conversation. Maybe it's fine to just
+  have the events related to that group both on the members and public relay that the guest
+  would be using." Now: private groups (the groups relay already serves a guest its groups;
+  the device lists come from the belfry over HTTP, `POST /api/v1/device-lists`); a new
+  applicant waiting for the hosts gets a list too. People conversations with a guest stay
+  unencrypted (held when already encrypted) until a relay a guest can use carries the key and
+  message kinds: the public relay (SRV-78) once it exists, or a members-relay patch.
+  → encrypted.md §31, event-applications.md §10
 
 ## Withdrawn (do not bring back)
 
