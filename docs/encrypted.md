@@ -848,22 +848,26 @@ of the private kinds) and opens them with the agent's device key. So the belfry 
 conversations, and it sends them to the agent's model: §1's "the belfry stores them and cannot
 read them" does not hold for a conversation with an agent the belfry runs. One to one only;
 members only (§25: guests are out). No change to any vector.
-## 31. Guests take part (2026-12-15, contract, not built)
+
+## 31. Guests, website sessions and conversation groups (2026-12-15, contract, not built)
 
 Owner, 2026-12-15: "No reason why a guest couldn't be part of an encrypted conversation." (ENC-61)
+"the website is an app on its own and should be able to directly encrypt" (EV-84). "it should be
+a shared nsec/npub for that private group" (ENC-62). Detail: docs/event-applications.md §5, §10.
 
-- A guest's chat sessions are devices: the belfry already writes a list for every account with
-  an active pass, guests included ("Chat (guest)" is a chat session). An account whose only pass
-  is pending gets one too while it is in an application group (docs/event-applications.md §10).
-- A guest can't reach the community relay, so it reads lists from
-  `POST /api/v1/device-lists {"accounts"}` (NIP-98): for each account that shares a group with
-  the caller, its whole chain of 8570 events as the belfry signed them. It asks again before
-  each send, when a seal names an unknown device, and every 5 minutes while a conversation is
-  open.
-- **Private groups**: guests get an envelope entry, run the encryption and post (the groups relay
-  already lets a guest read and write its groups). §25's "guests can't take part in private
-  groups yet" ends.
-- **People conversations** with a guest stay as §25 says until a relay a guest can use carries
-  8570–8575 and 28572 under the `p` rule (the public relay of SRV-78 once it exists, writing each
-  8570 on both relays; or a patch of the members relay).
-
+- **Guests** are devices like members: the belfry already writes a list for every account with an
+  active pass, guests included ("Chat (guest)" is a chat session). An account whose only pass is
+  pending gets one too while it is in a conversation group.
+- **Website sessions** (the community's nsite, docs/website-accounts.md) are devices: their
+  browser keys go on the account's list next to chat sessions (same cap of 20), they sign their
+  own seals; the belfry publishes their group events as the account.
+- **Conversation groups** (`pod-apply-`, an event's participant + its hosts) use one shared key
+  per group (ENC-62), made only by a host's device, its entries carrying the members' current
+  8570 events, every member sending with the current key. This replaces §17.8 ("send only with
+  your own account's keys") for these groups only. A guest or a website session needs no list
+  of its own to read or write there.
+- **Other private groups**: §17.8 stays until the owner decides; a guest there still needs every
+  member's list to make a key, which it can't read: so guests take part in other private groups
+  only once ENC-62 (or a way to read lists) covers them.
+- **People conversations** with a guest stay as §25 says until the public relay exists. No device
+  list goes on any public relay.

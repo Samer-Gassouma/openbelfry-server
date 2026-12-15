@@ -186,12 +186,20 @@ Teaching page: the "How encryption works" explainer (private preview).
   sessions are devices with lists, they get key copies, they read and write. Owner, 2026-12-15:
   "No reason why a guest couldn't be part of an encrypted conversation. Maybe it's fine to just
   have the events related to that group both on the members and public relay that the guest
-  would be using." Now: private groups (the groups relay already serves a guest its groups;
-  the device lists come from the belfry over HTTP, `POST /api/v1/device-lists`); a new
-  applicant waiting for the hosts gets a list too. People conversations with a guest stay
-  unencrypted (held when already encrypted) until a relay a guest can use carries the key and
-  message kinds: the public relay (SRV-78) once it exists, or a members-relay patch.
+  would be using." Now: in conversation groups (ENC-62: the key carries the lists, so a guest
+  needs nobody's list); a new applicant waiting for the hosts gets a list too. People
+  conversations with a guest stay unencrypted (held when already encrypted) until the public
+  relay exists (owner, 2026-12-15: wait for it). No device list goes on any public relay.
   → encrypted.md §31, event-applications.md §10
+- **ENC-62** [all] A conversation group (an event's application or ticket holder with the
+  hosts) has ONE shared key, a keypair: a host's device makes it and wraps its secret for every
+  device of the group (the hosts' and the participant's); it is made again when devices or
+  members change, and every member encrypts with the current one. The belfry never holds it.
+  Owner, 2026-12-15: "it should be a shared nsec/npub for that private group (like any group, it
+  should just share a common secret that may change over time as devices are added/removed)".
+  The key's entries carry the members' belfry-signed device lists, so holders check them without
+  the members relay. Whether it becomes the rule for every private group is open (recommended,
+  with any member able to make the key). → event-applications.md §5, encrypted.md §31
 
 ## Withdrawn (do not bring back)
 
