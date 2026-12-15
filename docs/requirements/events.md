@@ -238,7 +238,8 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   conversation with the hosts and keep writing (owner, 2026-12-15: yes); they may apply again. → docs/event-applications.md §4, §9
 - **EV-84** [all] The community's website is an app of its own: a website session's browser key
   is a device of the account (on its device list), and the website encrypts and decrypts the
-  conversation with the hosts itself, with the web chat's encryption code as a library. Owner,
+  conversation with the hosts itself, with the web chat's encryption code as a library, like
+  any app (website trust accepted by the owner, 2026-12-15; no trust levels between apps). Owner,
   2026-12-15: "the website is an app on its own and should be able to directly encrypt for the
   private group of co-hosts." Replaces "the conversation opens in the web chat" of EV-80.
   → docs/event-applications.md §7, §10

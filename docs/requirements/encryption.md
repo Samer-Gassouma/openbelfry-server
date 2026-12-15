@@ -182,24 +182,35 @@ Teaching page: the "How encryption works" explainer (private preview).
   guest"), guests can't post in private groups ("Guests can't take part in private groups yet"),
   a guest's session doesn't run encryption. (owner, 2026-11-23) → encrypted.md §25 **Replaced by
   ENC-61 on 2026-12-15.**
-- **ENC-61** [all] Guests take part in encrypted conversations like members: their chat
-  sessions are devices with lists, they get key copies, they read and write. Owner, 2026-12-15:
-  "No reason why a guest couldn't be part of an encrypted conversation. Maybe it's fine to just
-  have the events related to that group both on the members and public relay that the guest
-  would be using." Now: in conversation groups (ENC-62: the key carries the lists, so a guest
-  needs nobody's list); a new applicant waiting for the hosts gets a list too. People
+- **ENC-61** [all] Guests take part in encrypted conversations like members: their sessions are
+  devices with lists, they make and use keys, they read and write. Owner, 2026-12-15: "No reason
+  why a guest couldn't be part of an encrypted conversation." Groups and threads (ENC-63, ENC-64)
+  need no one else's device list from the members relay, so guests take part there now. People
   conversations with a guest stay unencrypted (held when already encrypted) until the public
   relay exists (owner, 2026-12-15: wait for it). No device list goes on any public relay.
   → encrypted.md §31, event-applications.md §10
-- **ENC-62** [all] A conversation group (an event's application or ticket holder with the
-  hosts) has ONE shared key, a keypair: a host's device makes it and wraps its secret for every
-  device of the group (the hosts' and the participant's); it is made again when devices or
-  members change, and every member encrypts with the current one. The belfry never holds it.
-  Owner, 2026-12-15: "it should be a shared nsec/npub for that private group (like any group, it
-  should just share a common secret that may change over time as devices are added/removed)".
-  The key's entries carry the members' belfry-signed device lists, so holders check them without
-  the members relay. Whether it becomes the rule for every private group is open (recommended,
-  with any member able to make the key). → event-applications.md §5, encrypted.md §31
+- **ENC-62** Replaced on 2026-12-15 by ENC-63 and ENC-64 (it said: one shared key per conversation
+  group, made only by a host's device).
+- **ENC-63** [all] Every private group of devices has one current shared keypair, its group key,
+  wrapped for every device of every member. It rotates at every change of its members' devices
+  and on a schedule (30 days), and any member's device in any app may rotate it. Its current
+  public half is always findable, with proof: announced by the device that made it, checked
+  against the belfry-signed device lists and the relay-signed member list; never signed or held
+  by the belfry. Owner, 2026-12-15: "Each member device has its own nsec/npub pair, but there
+  should be mostly only one shared nsec/npub per group of devices that rotates at every change in
+  the list of devices or on a schedule. In any case, the idea is that it's always clear what's the
+  latest npub of the group so anyone can start a new thread with the group". Applies to an
+  event's hosts group first; to every private group next. → event-applications.md §5, §12
+- **ENC-64** [all] Whoever starts a thread with a person or a group, from any app, makes the
+  thread's key: wraps it once for the group's current public key and for their own devices, and
+  writes the thread with it; the group's members open it with the group key and from then on read
+  and write the thread with it. Owner, 2026-12-15: "The first person to initiate the conversation
+  (in this case the applicant) generates a shared nsec as metadata and encrypts the message for
+  the npub of the co-hosts group. The members of that private group then receive the shared nsec
+  that they can use to decrypt and encrypt the messages for this thread." and "Forget about chat
+  or phone apps, any app. So anyone starting a thread with anyone or any group should be able to
+  generate a secret (shared nsec)." No trust levels between apps ("that complexity is not
+  warranted"). → event-applications.md §6
 
 ## Withdrawn (do not bring back)
 
