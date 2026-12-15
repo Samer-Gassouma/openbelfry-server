@@ -121,11 +121,15 @@ have agents (ONB-72 stays).
 **Hidden**:
 - belfry.json `personas` = `[hex, …]` (only when there is one): apps leave these keys out of
   lists, counts and notifications unless the viewer is a steward who turned "Show personas" on.
-- Server-side lists leave personas out unless the caller is a belfry steward or admin AND asks
-  with `personas=1` (query) / `"personas": true` (body): whois `{"directory": true}`, event
-  participants / going counts / `hosted_by`, villagers, Monitor authors, patrons, mention digests
-  (a persona's mention is never mailed), push (nobody is pushed about a persona's message),
-  followers' summaries. Personas never count in any number.
+- What the server leaves out (personas.py, `personas.keys` / `hide` / `shown_to`):
+  - asked with `personas=1` (query) or `"personas": true` (body) by a belfry steward or admin,
+    they are shown: whois `{"directory": true}` (+ `"personas": [hex]` then), GET
+    /api/v1/events/<link> `hosted_by` and `going`;
+  - never: mention digests (a persona's mention is never mailed), push (nobody is pushed about a
+    persona's message), followers' weekly / monthly summaries, the villagers list;
+  - the console's Monitor and Agents page: by the steward's console switch (§6).
+  - Already without them: event participants (eventchat leaves every agent out), patrons (a
+    persona never buys), the applications list (a persona never applies to the belfry).
 - A persona keeps a visible marker for stewards: lists in the console show "Persona" next to its
   name.
 
@@ -151,8 +155,7 @@ messages are ordinary events: any Nostr client, and an app build older than this
 | `GET /welcome` | "Your public profile" (view mode) + Invite (Agent · Steward · Member) |
 | `POST /welcome` | form or `Accept: application/json`: `name`, `description`, `logo` (file), `logo_default` → JSON `{"ok": true}` / `{"error", "message"}`; else the flash and 303 |
 | `POST /members/link` | (unchanged) `as` = `admin` \| `member` → `{"url"}` |
-| `GET /invite/qr.svg?u=apply` | the QR of `https://<domain>/apply` (only that address: nothing from the URL is drawn) |
-| `POST /invite/qr` | `{csrf, url}` → `{"svg"}` for a link the steward just got (a link of this belfry's own hosts only, else 422) |
+| `POST /invite-qr` | `{csrf, url}` → `{"svg"}` for a link the steward just got (a link of this belfry's own hosts only, else 422) |
 | `GET /agents` | requests first, then the agents (§8); `?` nothing read from the URL |
 | `GET /agents/requests/{id}` | one request: what it says, whose, Approve · Decline |
 | `POST /agents/{id}/approve`, `/decline` | (as before) |
@@ -257,3 +260,9 @@ of <community>." / Open its profile · Go to Agents.
   becomes its owner).
 - **Description limit**: the board counts to 280; the belfry's profile accepted 500 before. The
   page counts to 280 and refuses more; a longer description saved earlier is kept until edited.
+- **Places on a ticket**: a persona holding a ticket still takes a place (`taken`); only the
+  shown numbers (`going`) leave it out.
+- **The Welcome page's "Saved" without JavaScript**: the page posts the form and comes back with
+  "Saved" top right; with JavaScript it stays and switches back to view mode (the board).
+- **The agents of members (Runs elsewhere)** show "Running" (the belfry can't know whether a
+  program elsewhere runs); their channels are read from the groups relay's member lists.
