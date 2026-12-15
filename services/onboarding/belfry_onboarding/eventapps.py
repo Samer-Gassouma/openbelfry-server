@@ -78,11 +78,18 @@ def of_person(svc: Services, pubkey: str) -> list[dict[str, Any]]:
 
 
 def record(
-    svc: Services, ev: events.Event, t: events.Ticket, pubkey: str, answer: str, waitlist: bool
+    svc: Services,
+    ev: events.Event,
+    t: events.Ticket,
+    pubkey: str,
+    answer: str,
+    waitlist: bool,
+    agreed: list[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """PUBKEY's application for T. → (the row, what happened: ``new`` | ``again`` (declined
-    before, pending again) | ``updated`` (pending: its ticket / answer changed) | ``same`` |
-    ``already`` (approved or further: nothing changed))."""
+    before, pending again) | ``updated`` (pending: its ticket / answer / agreed changed) |
+    ``same`` | ``already`` (approved or further: nothing changed)). AGREED: the charter's
+    agreements accepted (ids that exist now); None leaves what is stored."""
     st = events.store(svc)
     now = _now()
     answer = answer.strip()[:ANSWER_MAX]
@@ -92,27 +99,62 @@ def record(
             app_id = _id("ap_")
             st.run(
                 "INSERT INTO applications (id, d, pubkey, ticket, answer, waitlist, state, "
-                "created, updated) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
-                (app_id, ev.d, pubkey, t.d, answer, int(waitlist), now, now),
+                "created, updated, agreed) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                (
+                    app_id,
+                    ev.d,
+                    pubkey,
+                    t.d,
+                    answer,
+                    int(waitlist),
+                    now,
+                    now,
+                    json.dumps(agreed or []),
+                ),
             )
             return get(svc, app_id) or {}, "new"
         if row["state"] == "approved":
             return row, "already"
+        kept = agreed_ids(row)
+        wanted = kept if agreed is None else list(agreed)
         if row["state"] == "declined":
             st.run(
                 "UPDATE applications SET state = 'pending', ticket = ?, answer = ?, waitlist = ?,"
-                " updated = ?, decided_by = NULL, decided_at = NULL WHERE id = ?",
-                (t.d, answer, int(waitlist), now, row["id"]),
+                " agreed = ?, updated = ?, decided_by = NULL, decided_at = NULL WHERE id = ?",
+                (t.d, answer, int(waitlist), json.dumps(wanted), now, row["id"]),
             )
             return get(svc, row["id"]) or row, "again"
-        if (row["ticket"], row["answer"], bool(row["waitlist"])) == (t.d, answer, waitlist):
+        same = (row["ticket"], row["answer"], bool(row["waitlist"])) == (t.d, answer, waitlist)
+        if same and wanted == kept:
             return row, "same"
         st.run(
-            "UPDATE applications SET ticket = ?, answer = ?, waitlist = ?, updated = ? "
-            "WHERE id = ?",
-            (t.d, answer, int(waitlist), now, row["id"]),
+            "UPDATE applications SET ticket = ?, answer = ?, waitlist = ?, agreed = ?, "
+            "updated = ? WHERE id = ?",
+            (t.d, answer, int(waitlist), json.dumps(wanted), now, row["id"]),
         )
         return get(svc, row["id"]) or row, "updated"
+
+
+def agreed_ids(row: dict[str, Any]) -> list[str]:
+    """The agreement ids stored on an application ([] for rows from before the column)."""
+    try:
+        got = json.loads(row.get("agreed") or "[]")
+    except ValueError:
+        return []
+    return [str(i) for i in got if isinstance(i, str)] if isinstance(got, list) else []
+
+
+def agreed_view(svc: Services, row: dict[str, Any]) -> list[dict[str, str]]:
+    """``[{id, title}]`` of the agreements the applicant accepted, titles as the charter has
+    them now; an agreement deleted since keeps its id with an empty title (relay down: the
+    same)."""
+    ids = agreed_ids(row)
+    if not ids:
+        return []
+    from . import apply as apply_mod
+
+    titles = {r["id"]: r["title"] for r in apply_mod._agreements(svc)}
+    return [{"id": i, "title": titles.get(i, "")} for i in ids]
 
 
 def _set_state(svc: Services, app_id: str, state: str, by: str) -> None:
@@ -269,6 +311,7 @@ def view(
         "waitlist": bool(row["waitlist"]),
         "state": state,
         "answer": row["answer"],
+        "agreed": agreed_view(svc, row),
         "created": row["created"],
         "updated": row["updated"],
         "decided_at": row["decided_at"],

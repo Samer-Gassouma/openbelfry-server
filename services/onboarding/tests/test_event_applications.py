@@ -241,3 +241,77 @@ def test_checkout_takes_a_closed_ticket_only_from_an_approved_applicant(rsvc, wo
     assert eventapps.checkout_account(rsvc, pk(eve), t.d) is None
     assert sales.own(rsvc)
     assert GROUP == "ev-" + D
+
+
+A1, A2, GONE = "a1" * 32, "a2" * 32, "ff" * 32
+
+
+def test_the_charter_agreements_accepted_ride_with_the_application(
+    rsvc, world, keycast, monkeypatch
+):
+    from belfry_onboarding import apply, applyverified
+
+    ada, bea, _eve = setup(rsvc, world)
+    rules = [{"id": A1, "title": "Be kind"}, {"id": A2, "title": "Leave no trace"}]
+    monkeypatch.setattr(apply, "_agreements", lambda svc: rules)
+    applyverified.PER_IP.__init__(1000, 3600)
+    with TestClient(create_app(rsvc)) as c:
+        # malformed: refused before anything is kept
+        r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp", "answer": "A", "agreed": "x"})
+        assert r.status_code == 422 and r.json()["error"] == "invalid"
+        assert eventapps.find(rsvc, D, pk(bea)) is None
+        # kept only for agreements that exist now
+        body = {"ticket": "sp", "answer": "A", "agreed": [A1, GONE, A1]}
+        app_id = call(c, bea, "POST", f"/{D}/apply", body).json()["application"]
+        mine = call(c, bea, "GET", f"/{D}/application").json()
+        assert mine["agreed"] == [{"id": A1, "title": "Be kind"}]
+        [row] = call(c, ada, "GET", f"/{D}/applications").json()["applications"]
+        assert row["agreed"] == [{"id": A1, "title": "Be kind"}]
+        # the same again: nothing new; a changed ``agreed`` while pending is an update
+        r = call(c, bea, "POST", f"/{D}/apply", body)
+        assert r.json().get("already") is True
+        r = call(c, bea, "POST", f"/{D}/apply", {**body, "agreed": [A1, A2]})
+        assert r.status_code == 200 and "already" not in r.json()
+        assert r.json()["application"] == app_id
+        assert [a["title"] for a in call(c, bea, "GET", f"/{D}/application").json()["agreed"]] == [
+            "Be kind",
+            "Leave no trace",
+        ]
+        # no ``agreed`` in the body leaves what is stored
+        call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp", "answer": "B"})
+        row = eventapps.find(rsvc, D, pk(bea))
+        assert eventapps.agreed_ids(row) == [A1, A2] and row["answer"] == "B"
+        # nothing was published for it (ONB-102 reactions come only with membership)
+        assert not [e for e in world.grp.events if e.get("kind") == 7]
+
+        # a new person: ``agreed`` rides with the code (EV-70) and is kept at the code
+        gus = PrivateKey()
+        form = {"ticket": "sp", "name": "Gus", "email": "gus@example.org", "answer": "Hi"}
+        r = call(c, gus, "POST", f"/{D}/apply", {**form, "agreed": [A2, GONE]})
+        assert r.status_code == 202
+        sent = mailer.SENT[-1]["Subject"][:6]
+        r = call(c, gus, "POST", f"/{D}/apply/verify", {"email": "gus@example.org", "code": sent})
+        assert r.status_code == 200, r.text
+        row = eventapps.find(rsvc, D, r.json()["pubkey"])
+        assert eventapps.agreed_ids(row) == [A2]
+
+
+def test_an_older_applications_table_gets_the_agreed_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "events.sqlite"
+    db = sqlite3.connect(path)
+    db.execute(
+        "CREATE TABLE applications (id TEXT PRIMARY KEY, d TEXT, pubkey TEXT, ticket TEXT,"
+        " answer TEXT DEFAULT '', waitlist INTEGER DEFAULT 0, state TEXT, created INTEGER,"
+        " updated INTEGER, decided_by TEXT, decided_at INTEGER, UNIQUE (d, pubkey))"
+    )
+    db.execute(
+        "INSERT INTO applications (id, d, pubkey, ticket, state, created, updated)"
+        " VALUES ('ap_old', 'x', 'k', 't', 'pending', 1, 1)"
+    )
+    db.commit()
+    db.close()
+    st = events.Store(str(path))
+    [row] = st.rows("SELECT * FROM applications", ())
+    assert row["agreed"] is None and eventapps.agreed_ids(row) == []

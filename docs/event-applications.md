@@ -53,6 +53,7 @@ Own register only: on a belfry that keeps its register in Odoo every endpoint he
  "waitlist": false,
  "state": "pending",
  "answer": "I will show composting.",
+ "agreed": [{"id": "<2100 id>", "title": "Be kind"}],
  "created": 1795000000, "updated": 1795000100, "last_activity": 1795000200,
  "decided_at": null,
  "person": {"name": "Gus", "picture": null, "slug": "gus"},
@@ -74,6 +75,10 @@ Own register only: on a belfry that keeps its register in Odoo every endpoint he
   - `declined`: a host declined it.
 - `answer`: what the applicant wrote (the ticket's `prompt` is the question), at most 2000
   characters, plain text.
+- `agreed`: the charter's agreements the applicant accepted when applying, `[{id, title}]`
+  (`id` = the agreement's 2100 id, `title` as the charter has it now; an empty `title` when the
+  agreement is gone since or the charter can't be read). In the thread and in the hosts' list,
+  so the hosts see which agreements the person accepted. `[]` when none.
 - `person` (the applicant) and comment `author`s are `{name, picture, slug}` (eventchat.people:
   the profile's name, never a key or an address; `slug` of their profile page or null). A
   comment's `author.role` is `host` or `applicant`. `mine` marks the caller's own comments.
@@ -86,7 +91,7 @@ Own register only: on a belfry that keeps its register in Odoo every endpoint he
   address.
 
 One application per person and event. Applying again while it is `pending` changes its ticket,
-answer and waitlist flag (`updated`; the hosts are not mailed again); after `declined` it
+answer, waitlist flag and `agreed` (`updated`; the hosts are not mailed again); after `declined` it
 becomes `pending` again (the thread stays); while `approved`, `paid` or `in` the answer is
 `{"already": true, ...}`.
 
@@ -98,7 +103,7 @@ as its account. `<link>` is the event's slug or id; `<d>` its id.
 
 | Who | Call | Body | Answer |
 |---|---|---|---|
-| anyone (as before) | `POST /events/<d>/apply` | `{"ticket", "answer"?, "request"?, "name"?, "email"?, "client_id"?}` | 200 `{"applied": true, "application": "<id>", "waitlist", "ticket"}`; someone new: 202 `code_sent` (EV-70) |
+| anyone (as before) | `POST /events/<d>/apply` | `{"ticket", "answer"?, "agreed"?, "request"?, "name"?, "email"?, "client_id"?}` | 200 `{"applied": true, "application": "<id>", "waitlist", "ticket"}`; someone new: 202 `code_sent` (EV-70) |
 | the code's key | `POST /events/<d>/apply/verify` | `{"email", "code", "client"?, "device"?}` | as before; `applied` + `application` when the first call carried `answer`, else `needs_request` |
 | applicant | `GET /events/<link>/application` | – | 200 the application (§2); 404 `none` |
 | applicant | `GET /me/applications` | – | 200 `{"applications": [...]}`: every application of the account, newest activity first, without `comments` (`comment_count` instead) |
@@ -116,6 +121,12 @@ as its account. `<link>` is the event's slug or id; `<d>` its id.
   same way now (no more 409 `publish_yourself`; a member's own 9021 published straight to the
   group is an application of the old kind, §6). A website session applies with `{"ticket",
   "answer"}` as before: nothing is signed any more.
+- **Agreements** (`agreed`, optional, on every way of applying: `/apply`, the EV-70 form that
+  rides with the code, a website session's apply): a list of charter agreement ids (2100 ids,
+  hex, at most 100; anything else → 422 `invalid`). Kept only for agreements that exist now
+  (`charter.clean_ids`, then the charter's current list); a body without `agreed` leaves what is
+  stored. Stored on the application (`agreed`, JSON, column added to older `events.sqlite`).
+  Nothing is published for it: the 👍 ticks of ONB-102 come only when someone becomes a member.
 - **Someone new** (EV-70): the first call may carry `answer`; it rides with the code, and the
   right code records the application at once (`"applied": true, "application"`, no
   `needs_request`). A client that sends no `answer` gets `needs_request` as before and its

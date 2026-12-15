@@ -98,7 +98,7 @@ class Store:
                 ticket TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '',
                 waitlist INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
                 created INTEGER NOT NULL, updated INTEGER NOT NULL,
-                decided_by TEXT, decided_at INTEGER, UNIQUE (d, pubkey));
+                decided_by TEXT, decided_at INTEGER, agreed TEXT, UNIQUE (d, pubkey));
             CREATE INDEX IF NOT EXISTS applications_pubkey ON applications (pubkey);
             CREATE TABLE IF NOT EXISTS application_comments (
                 id TEXT PRIMARY KEY, app TEXT NOT NULL, pubkey TEXT NOT NULL,
@@ -110,6 +110,11 @@ class Store:
                 PRIMARY KEY (app, target, pubkey, emoji));
             """
         )
+        # added 2026-12-15 to a table live boxes have already: the charter's agreements the
+        # applicant accepted (JSON list of 2100 ids)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(applications)").fetchall()}
+        if "agreed" not in cols:
+            self._db.execute("ALTER TABLE applications ADD COLUMN agreed TEXT")
 
     def slug(self, slug: str) -> tuple[str, bool] | None:
         with self._lock:
@@ -1584,14 +1589,43 @@ def _answer_of(ev: Event, caller: str, t: Ticket, data: dict[str, Any], waitlist
     return ""
 
 
+def _agreed_of(svc: Services, data: dict[str, Any]) -> list[str] | None:
+    """The charter's agreements the applicant accepted (``agreed``: 2100 ids), kept only for
+    agreements that exist now; None when the body has none (nothing changes). 422 ``invalid``
+    for anything but a list of ids."""
+    from . import apply as apply_mod
+    from . import charter
+    from .holder_invites import ApiError
+
+    if data.get("agreed") is None:
+        return None
+    ids = charter.clean_ids(data.get("agreed"))
+    if ids is None:
+        raise ApiError(422, "invalid", "agreed: a list of agreement ids.")
+    known = {r["id"] for r in apply_mod._agreements(svc)} if ids else set()
+    return [i for i in ids if i in known]
+
+
+def _form_agreed(form: dict[str, Any]) -> list[str] | None:
+    """The ``agreed`` the code step carried (already cleaned when the code was asked for)."""
+    got = form.get("agreed")
+    return [str(i) for i in got if isinstance(i, str)] if isinstance(got, list) else None
+
+
 def _recorded(
-    svc: Services, ev: Event, who: str, t: Ticket, answer: str, waitlist: bool
+    svc: Services,
+    ev: Event,
+    who: str,
+    t: Ticket,
+    answer: str,
+    waitlist: bool,
+    agreed: list[str] | None = None,
 ) -> dict[str, Any]:
     """WHO's application, recorded at the belfry (eventapps.py, EV-73): the hosts are told of
     a new one; nothing goes to the event's group."""
     from . import eventapps
 
-    row, happened = eventapps.record(svc, ev, t, who, answer, waitlist)
+    row, happened = eventapps.record(svc, ev, t, who, answer, waitlist, agreed)
     if happened in ("new", "again"):
         try:
             eventapps.tell_hosts_new(svc, ev, row, t)
@@ -1658,16 +1692,20 @@ def apply(
         }
         if data.get("answer") is not None:
             form["answer"] = _answer_of(ev, caller, t, data, waitlist)
+        agreed = _agreed_of(svc, data)
+        if agreed is not None:
+            form["agreed"] = agreed
         applyverified._send(svc, email, caller, APPLY_CODE, form, ip)
         return {"state": "code_sent"}
     answer = _answer_of(ev, caller, t, data, waitlist)
+    agreed = _agreed_of(svc, data)
     _applicant_pass(svc, ev, caller, mine)
     email = str(data.get("email") or "").strip()[:254]
     if email and "@" in email:
         for p in passes_of(svc, caller):
             if p.get("guest_channel") == ev.group and not p.get("event_email"):
                 svc.odoo.write("belfry.pass", [p["id"]], {"event_email": email})
-    return _recorded(svc, ev, caller, t, answer, waitlist)
+    return _recorded(svc, ev, caller, t, answer, waitlist, agreed)
 
 
 def _apply_code(svc: Services, ev: Event, email: str, key: str, code: str) -> dict[str, Any]:
@@ -1752,7 +1790,15 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
                 # the answer rode with the code: the application is recorded now
                 return {
                     **first,
-                    **_recorded(svc, ev, made["pubkey"], t, str(form["answer"]), waitlist),
+                    **_recorded(
+                        svc,
+                        ev,
+                        made["pubkey"],
+                        t,
+                        str(form["answer"]),
+                        waitlist,
+                        _form_agreed(form),
+                    ),
                 }
             return {**first, "needs_request": True}
         pubkey, partner = str(account["pubkey"]), int(account["partner"])
@@ -1775,7 +1821,10 @@ def apply_verify(svc: Services, ev: Event, caller: str, data: dict[str, Any]) ->
         _applicant_pass(svc, ev, pubkey, passes_of(svc, pubkey))
         out.update(waitlist=waitlist, ticket=t.d)
         if "answer" in form:
-            return {**out, **_recorded(svc, ev, pubkey, t, str(form["answer"]), waitlist)}
+            return {
+                **out,
+                **_recorded(svc, ev, pubkey, t, str(form["answer"]), waitlist, _form_agreed(form)),
+            }
         row = eventapps.find(svc, ev.d, pubkey)
         if row is not None and row["state"] != "declined":
             return {**out, "applied": True, "application": row["id"]}
@@ -1796,11 +1845,12 @@ def site_apply(
     answer = data.get("answer", "")
     if not isinstance(answer, str) or len(answer.strip()) > 2000:
         raise ApiError(422, "invalid", "answer: at most 2000 characters.")
+    agreed = _agreed_of(svc, data)
     t, waitlist, held, _ppl = _may_apply(svc, ev, caller, str(data.get("ticket") or ""))
     if held:
         return {"already": True, "ticket": held}
     _applicant_pass(svc, ev, caller, passes_of(svc, caller))
-    return _recorded(svc, ev, caller, t, answer.strip(), waitlist)
+    return _recorded(svc, ev, caller, t, answer.strip(), waitlist, agreed)
 
 
 def _email_of(svc: Services, pubkey: str, group: str) -> str:
