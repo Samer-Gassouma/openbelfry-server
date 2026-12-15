@@ -373,19 +373,13 @@ content: ""
 - **Answering again**: the applicant's app sends its newest 1069 again (same tags, new date)
   when it sees a host who joined after its last one (so a new co-host reads the answers without
   a share, §3), and when the form changed.
-- Old apps that don't know 1069 drop it quietly as an unknown kind in a private group (to check
-  on each platform: the web drops unknown rumor kinds; Android and iOS to confirm).
-
-### Who hasn't answered (EV-81)
-
-Computed by the hosts' apps, never the belfry: for each application group, the newest form
-version vs. the applicant's newest 1069: required fields of the current form with no response
-→ "hasn't answered N questions". Shown on the hosts' list and in the group's header. For a
-question asked after approval the same, in the same group. The belfry's `answers_sent_at` only
-says the app claimed to send something.
-
-## 12. What the apps build
-
+- The group 8572 that carries a 1069 has the outer tag `["silent","1"]` (encrypted.md §4,
+  push skips silent copies): the belfry can't see the rumor's kind, and without the tag it would
+  push "New message" to the hosts. The hosts hear about answers through the `event_application`
+  push sent when `/application/sent` arrives. Checked (2026-12-15, read from code): Android
+  v0.21.0 and main drop an unknown rumor kind in a private group quietly (no bubble, no unread,
+  no reordering); a `pod-apply-` group shows in Groups as "Group" for its members only. iOS and
+  web: being checked.
 - **Applying** (web first): the form from `questions`, the ticket prompt, the agreements, the
   EV-70 code step, then the 1069 into the group, then `/application/sent`.
 - **The conversation**: the application group as a private group (exists), shown under the
