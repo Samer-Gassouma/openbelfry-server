@@ -154,7 +154,7 @@ apps show everything. Example:
 https://blossom.<domain>/<sha256>.png
 ---
 2 files: 1 added, 1 changed, 1 removed, only /ios/screenshots/. Version by Bo.
-Live: https://<domain> · Preview: https://k3m9q2xa.preview.<domain>/
+Live: https://<domain> · Preview: https://k3m7q2xa.preview.<domain>/
 ```
 
 Each preview has a host of its own (SRV-88): `https://<code>.preview.<domain>/` (8 characters
