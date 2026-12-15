@@ -161,8 +161,17 @@ content: ""
 - A device gets its own label from `GET /api/v1/devices/proof?group=<g>` (NIP-98 by the device's
   own key, §9). `GET /groups/<g>/key` returns a fresh label for the current key's maker.
 - **Readers check**: the belfry's signature; `device` == the signer it vouches for (the
-  `declare` of an announcement, the seal of a message); `p` is a member of the group per the
-  relay's 39002 / 39001; `h` == the group; `created_at` at most **37 days** old.
+  `declare` of an announcement, the `maker` of a thread envelope, the seal of a message); `p` is
+  the account that signed the outer event and a member of the group per the relay's 39002 /
+  39001; `h` == the group; the label's `list` n is not older than the newest list of that account
+  the reader knows (else `proof_behind`).
+- **A label's age** is measured from the date of the event it proves (the `declare`'s date for an
+  announcement, the envelope's or the message's own date): the label is at most **37 days**
+  before it and at most **15 minutes** after it (else `proof_old`). Verdict codes as in
+  `vectors/groupkeys.json` (`shape`, `future`, `declare`, `proof`, `proof_device`,
+  `proof_account`, `proof_group`, `proof_old`, `proof_behind`, `not_member`, `entry`).
+- The label rides on **announcements, thread envelopes and every 8572** of a thread or a group,
+  as `["proof", <label JSON>]`.
 
 ### Announcement and envelope: one event, format 3's group envelope extended
 
@@ -188,11 +197,17 @@ The entries are today's group envelope (encrypted.md §5, §16.1). New: `role`, 
 3. Members only: the entries match exactly the devices of the members' lists (§18.4); a member's
    device also checks its own entry opens to `Gs` whose public half is `Gp`.
 
-**The current group key** = among valid announcements, the highest `n`; on the same `n` the
-**lowest event id**; when two candidates have different `prev`s, the one **chaining to what the
-reader holds** wins, the other is reported (as list forks, ENC-34). An announcement whose label
-is older than 37 days is stale: a participant does not start a thread with it and asks again
-(`GET /groups/<g>/key` gives a fresh label).
+**The current group key** = among valid announcements, those that **chain**: `n` = 1, one the
+reader holds, or one whose `prev` is a chaining announcement of `n` − 1 (a held key chains its
+successor even when the relay no longer serves it). Among them the highest `n`, then the
+**lowest event id**. When nothing chains: the highest `n`, then the lowest id. A fork (two
+chaining candidates with different `prev`s) is reported, as list forks (ENC-34).
+
+**Stale**: an announcement whose `declare` is more than **37 days** old (`now − at`). A
+participant does not start a thread with it: it holds (§6 `held`) and the belfry asks the hosts;
+a member's device rotates it. `GET /groups/<g>/key` serves it with `"stale": true` and asks the
+hosts. The belfry serves only announcements whose maker it still lists (it never vouches for a
+device it no longer lists), each with a fresh label.
 
 **Who signs, and why**: the making **device** (the `declare`), vouched for by the **belfry's
 label**. The belfry never holds `Gs` and cannot make an announcement valid without a device: to
@@ -230,7 +245,7 @@ publishes, in the thread's relay group, **one envelope**:
 ```
 kind 8571, pubkey = the starter's account, groups relay
 tags: ["h", <thread group>], ["d", <Tp>], ["role", "thread"], ["maker", <starter device>],
-      ["for", <hosts group>, <Gp>, "<n>"]
+      ["for", <hosts group>, <Gp>, "<n>"], ["proof", <the starter device's label, JSON>]
 content: JSON {
   "g:<Gp>": nip44(conv(starter device secret, Gp), {"k": Ts, "K": Tp, "h": <thread group>}),
   <each of the starter's own devices>: nip44(conv(starter device secret, device pub), same),
@@ -240,12 +255,15 @@ content: JSON {
 
 - Own devices: from the starter's own list (`GET /me/devices`, §9: any session kind may read its
   own account's list).
-- **No group key yet**: the thread is not started; the starter holds `T` and the first
-  messages on the device until a key appears (§4, §5 "The first key").
+- **No group key yet** (`held`): the starter publishes the envelope **without** `for` and
+  without a `g:` entry, wrapped only for its own devices, and writes nothing the hosts can read.
+  Once the hosts' key `n` = 1 exists, it publishes one more envelope for the same `T` with only
+  the `g:<Gp>` entry and `for` (`held_wrapped`). A host's devices are never wrapped one by one
+  (ENC-26). Vectors: `held`, `held_wrapped`, `held_note`.
 - A group member opens `g:<Gp>` with `conv(Gs, starter device)` using the `G` named by `for`.
-- Checks (every reader): the `maker` is a device of the starter's account (the participant's 8570
-  is on the members relay, which hosts read; a participant reads its own); the thread group's
-  `h` matches; `Tp` is the public half of `Ts`.
+- Checks (every reader): the envelope's `proof` is a valid label for its `maker`, the starter's
+  account, in the thread group (above); the thread group's `h` matches; `Tp` is the public half
+  of `Ts`; at most one `g:` entry, present exactly when `for` is.
 
 ### Writing in the thread
 
@@ -318,7 +336,7 @@ acting as its account, unless said.
 |---|---|---|---|---|
 | anyone | `POST /events/<d>/apply` | `{"ticket", "agreed"?, "name"?, "email"?, "client_id"?}` | 200 `{"applied", "application", "thread", "hosts", "waitlist", "ticket"}` · 202 `code_sent` · 422 `private_answers` | changed |
 | the code's key | `POST /events/<d>/apply/verify` | `{"email", "code", "client"?, "device"?, "site"?}` | as EV-70 + `application`, `thread`, `hosts` | changed |
-| a participant of the event, or a member of the group | `GET /groups/<group>/key` | – | 200 `{"announcement": <8571>, "proof": <fresh label for its maker>}` · 200 `{"no_key": true}` · 403 `not_allowed` | **new** |
+| a participant of the event, or a member of the group | `GET /groups/<group>/key` | – | 200 `{"announcement": <8571>, "proof": <fresh label for its maker>, "stale": bool}` · 200 `{"no_key": true}` · 403 `not_allowed` · 404 `not_found` | **new** |
 | a device key (chat, phone, website session) | `GET /devices/proof?group=<g>` | – | 200 `{"proof": <label>}` · 403 `not_member` · 404 `not_listed` | **new** |
 | a host of the event | `POST /events/<d>/hosts-group` | `{"client_id"?}` | 200 `{"group": "pod-hosts-…"}` | **new** |
 | any session | `GET /me/devices` | – | 200 `{"list": <the account's current 8570>}` | **new** |
@@ -400,9 +418,12 @@ keys" (now §6's automatic re-wrap); from the third the `proof` with every membe
   from the hosts" (kind 9 with `["a", form]`) in every thread of the event. A holder without a
   thread gets one from the belfry first (§3) and starts it when they answer (§4 step 4).
 - "Hasn't answered N questions": computed by the hosts' apps from the current form and the
-  participant's newest 1069. Rulings (shared with the web): a newer 1069 **replaces** the earlier
-  one whole (no merging per field); a required field is unanswered when its response is missing,
-  empty or whitespace only, or (options) an empty set.
+  participant's newest 1069. Rulings (shared with the web, `vectors/forms.json`): a newer 1069
+  **replaces** the earlier one whole (no merging per field; the same second: the lowest id); a
+  1069 answers the event's form when one of its `a` tags is `30168:<any author>:<the event's
+  id>` (a host who republishes the form changes its author, not what earlier answers answer); a
+  required field is unanswered when its response is missing, empty or whitespace only, an option
+  the form doesn't have, or (checkboxes) an empty set.
 
 ## 12. Mapping onto format 3, and the general rule
 
@@ -435,10 +456,24 @@ the group key), then DMs (needs a personal group key per person: the larger chan
 **Kept**: 9021s in `ev-` groups and their pending passes stay; `/decide {"pubkey"}` answers them;
 `earlier` in the hosts' list; released apps that publish their own 9021 still make one. No thread.
 
-## 14. Migration
+## 14. Migration, and what is threaded
 
-None: never deployed. The first version's tables are rewritten (no `answer`, comments,
-reactions; `kind`, `thread`, `hosts`, `answers_sent_at`, `withdrawn_at` added).
+The first version (a readable thread at the belfry: `answer`, comments, reactions, mails that
+quote them) **is live** on every belfry since 5c602c1, and the apps of today use it. So nothing of
+it is removed yet:
+
+- An event is **threaded** when the belfry runs its own register and format 3 **and** the event
+  has a questions form (a 30168 by a current host) or a hosts group (a host's app asked for it,
+  `POST /events/<d>/hosts-group`). Only then: groups are made, `/apply` refuses `answer` /
+  `request` (422 `private_answers`), comments and reactions answer 409 `encrypted`, and the record
+  carries `thread`, `hosts`, `conversation_url`.
+- Any other event keeps the first version unchanged. The first version's tables and endpoints are
+  removed once every app writes questions and threads (a later change, told before).
+- New columns on `applications` (added in place): `kind`, `answers_sent_at`, `withdrawn_at`; new
+  tables `event_groups`, `event_group_members` in `events.sqlite`.
+- Website sessions count as devices, and an applicant whose only pass waits has a device list,
+  **only while that account is in a hosts or thread group** (so no account's list changes before
+  it takes part in an encrypted thread).
 
 ## 15. Still open
 
@@ -475,10 +510,13 @@ reactions; `kind`, `thread`, `hosts`, `answers_sent_at`, `withdrawn_at` added).
 
 **Build order**
 
-1. Shared vectors (N-0): `vectors/groupkeys.json` (labels, announcement checks, chains, ties,
-   staleness, thread envelopes with `g:` entries, re-wrap, thread-key change) and
-   `vectors/forms.json` (30168 → fields, scope, 1069 replacement, "hasn't answered"). Written by
-   the web core, checked by the server and later the phones.
+1. Shared vectors (N-0), **final** on open-belfry/chat main 6e45711: `vectors/groupkeys.json`
+   (sha256 2beaa459…face2a: labels, announcement checks, chains, ties, staleness, held and
+   held-wrapped thread envelopes, re-wrap, thread-key change) and `vectors/forms.json` (sha256
+   156ff43e…ce32c20: 30168 → fields, scope, 1069 replacement, "hasn't answered"). Written by the
+   web core (groupkeys.ts, forms.ts). The server keeps pinned copies in
+   `services/onboarding/tests/data/` and passes the parts it runs byte for byte (label signing
+   and reading, announcement checks, the current key, staleness, the form).
 2. Server (this branch): records without answers, the hosts group and the thread groups and their
    sync, `POST /events/<d>/hosts-group`, `GET /groups/<g>/key`, `GET /devices/proof`, `GET
    /me/devices`, site group events, site sessions and pending applicants as devices, withdraw,
