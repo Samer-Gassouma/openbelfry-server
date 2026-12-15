@@ -103,7 +103,10 @@ def parse(events: list[dict[str, Any]], admins: set[str]) -> list[dict[str, Any]
     for e in evs:
         at = int(e.get("created_at") or 0)
         if e["kind"] == 7:
-            rid = _tag(e, "e")
+            # NIP-25: the reacted-to event is the LAST e tag
+            rid = next(
+                (t[1] for t in reversed(e.get("tags", [])) if t[:1] == ["e"] and len(t) > 1), None
+            )
             if (
                 rid in rules
                 and (e.get("content") or "").strip() in AGREE
@@ -115,7 +118,9 @@ def parse(events: list[dict[str, Any]], admins: set[str]) -> list[dict[str, Any]
         if e["kind"] == 5:
             for t in e.get("tags", []):
                 hit = reactions.get(t[1]) if t[:1] == ["e"] and len(t) > 1 else None
-                if hit and hit[1] == e.get("pubkey"):  # only the reaction's author un-ticks
+                if (
+                    hit and hit[1] == e.get("pubkey") and _tag(e, "k") in (None, "7")
+                ):  # only the reaction's author un-ticks
                     ticks.setdefault(hit[0], {})[hit[1]] = (False, at)
             continue
         if e["kind"] == 2100:

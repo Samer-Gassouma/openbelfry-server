@@ -178,3 +178,21 @@ def test_a_tick_is_a_thumbs_up_reaction_and_its_deletion_unticks():
     )
     assert set(out[0]["agreed"]) == {bo}  # ana took hers back; bo's stays; 🔥 is no tick
     assert ch.tick_tags("r1", admin) == [["e", "r1"], ["p", admin], ["k", "2100"], ["h", ch.GROUP]]
+
+
+def test_the_apps_reaction_cases():
+    """belfry-ios vectors/charter.json `reaction_cases` (ONB-102): the server reads ticks as the
+    apps do."""
+    import json
+    import pathlib
+
+    from belfry_onboarding import charter as ch
+
+    data = json.loads((pathlib.Path(__file__).parent / "data" / "charter.json").read_text())
+    admins = set(data["admins"])
+    for case in data["reaction_cases"]:
+        got = {r["id"]: r for r in ch.parse(case["events"], admins)}
+        for want in case["expected"]:
+            r = got[want["id"]]
+            assert r["agreed"] == want["agreed"], case["name"]
+            assert r["stale"] == sorted(want["stale"]), case["name"]
