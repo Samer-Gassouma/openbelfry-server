@@ -11,8 +11,11 @@ and §9). Three plugins, each with its own page:
 - **Odoo** (``/plugins/odoo``): Production and Test, each a complete connection (URL, database,
   API key, "Check") and its own picks read from that database (company, products, taxes,
   journals): a test database has other ids, so nothing Odoo-specific is shared.
-- **E-mail** (``/plugins/email``): the mail provider (Lettermint or Resend), the same form as the
-  Setup page (setup.mail_row); it saves through ``POST /setup``. No test environment.
+- **E-mail** (``/plugins/email``): the mail provider (Lettermint or Resend), the same column as the
+  Setup page's (setup.mail_column); it saves through ``POST /setup``. No test environment.
+
+Like the rest of the console (consoleui.py), the plugins are a list and each page opens in a
+column at its right; Production and Test are two tabs of a column.
 
 The test environments are used only by testers' orders (testers.py). Production keeps the
 settings and secrets it had before this page existed (``belfry.sales.settings`` and the
@@ -80,32 +83,6 @@ MSG = {
     **{f"sync_{k}": v for k, v in stripesync.CAUSES.items()},
     "expired": "The form expired; try again.",
 }
-
-STYLE = """<style>
-.plugins .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:16px 0}
-.plugins .pcard{display:flex;flex-direction:column;gap:6px;padding:16px;border:1px solid var(--border);border-radius:14px;
-background:var(--surface);color:inherit;text-decoration:none}
-.plugins .pcard:hover,.plugins .pcard:focus-visible{border-color:var(--accent)}
-.plugins .pcard strong{font-size:1.05rem}
-.plugins .st{font-size:.9rem;color:var(--fg-muted)} .plugins .st.ok{color:var(--ok,#15803d)} .plugins .st.warn{color:#92400e}
-.plugins .env{border:1px solid var(--border);border-radius:14px;padding:4px 16px 16px;margin:16px 0}
-.plugins .env.test{border-style:dashed}
-.plugins .env h2{display:flex;align-items:center;gap:8px}
-.plugins .badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.05em;padding:2px 7px;border-radius:6px}
-.plugins .badge.live{background:color-mix(in srgb,var(--ok,#15803d) 16%,transparent);color:var(--ok,#15803d)}
-.plugins .badge.test{background:#fef3c7;color:#78350f}
-.plugins .missing{margin:6px 0 0;padding-left:18px;font-size:.92rem}
-.plugins .prows{display:flex;flex-direction:column;gap:10px;margin:12px 0 20px}
-.plugins .prow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--border);
-border-radius:14px;background:var(--surface);color:inherit;text-decoration:none}
-.plugins .prow:hover,.plugins .prow:focus-visible{border-color:var(--accent)}
-.plugins .prow .go{white-space:nowrap;color:var(--fg-muted)}
-.plugins .preview{border:1px solid var(--border);border-radius:10px;padding:2px 14px 10px;margin:12px 0}
-.sales.plugins .f label.check{display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-weight:400}
-.sales.plugins .f label.check input{width:auto;flex:none;margin:4px 0 0}
-.plugins .newj{margin:14px 0} .plugins .newj summary{cursor:pointer}
-</style>"""
-
 
 # ── state ───────────────────────────────────────────────────────────────────────────────────
 def _test_key(svc: Services, env: str) -> bool:
@@ -192,7 +169,7 @@ def tester_note(svc: Services) -> str:
     head = (
         f"<p>{E(who)}. A tester is a member made for trying payments: what they buy goes through "
         "the Test sections of Stripe and Odoo, never production. Add one from "
-        '<a href="/members">Members</a> (+, then Tester).</p>'
+        '<a href="/members/new">Members › Add people</a>, then Tester.</p>'
     )
     if not miss:
         note = " Without a test Odoo, a tester's order gets a receipt and no invoice."
@@ -208,59 +185,92 @@ def tester_note(svc: Services) -> str:
     )
 
 
-# ── pages ───────────────────────────────────────────────────────────────────────────────────
+# ── pages (board console_new-plugins): the plugins as a list, one opens in a column at its right
+STYLE = """<style>
+.pl .hint{margin:6px 0 0;font-size:13px;line-height:1.5;color:var(--k-mut)}
+.pl .hint code,.pl p code{font-size:12.5px;word-break:break-all}
+.pl p:not(.help):not(.ferr):not(.hint){font-size:15px;line-height:1.5}
+.pl .bad{color:var(--k-err)} .pl .st.warn{color:var(--k-wnt)} .pl .st.ok{color:var(--k-okt)}
+.pl .missing{margin:6px 0 0;padding-left:18px;font-size:14px;line-height:1.5}
+.pl form.f{margin:0}
+.pl form.f label{display:grid;gap:6px;margin:16px 0 0;font-size:14px;font-weight:600;color:var(--k-lab)}
+.pl form.f label.check{display:flex;flex-direction:row;gap:10px;align-items:flex-start;font-weight:500}
+.pl form.f label.check input{width:auto;flex:none;margin:3px 0 0}
+.pl .actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0 0}
+.pl form.inline{display:inline}
+.pl .preview{border:1px solid var(--k-line2);border-radius:12px;padding:4px 16px 12px;margin:14px 0;background:var(--k-field)}
+.pl .newj{margin:18px 0 0} .pl .newj summary{cursor:pointer;font-weight:600;font-size:15px}
+.pl .sec{margin:0 0 6px}
+.pl .saved{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pl-tests{margin:14px 0 0;font-size:13px;line-height:1.5;color:var(--k-mut)}
+.pl.pl-tests p:not(.help):not(.ferr):not(.hint){margin:0 0 6px;font-size:13px}.pl-tests .missing{font-size:13px}
+</style>"""
+
+# a plugin's state as a short chip in the list (the column says the rest)
+CHIP = {"ok": "ok", "warn": "wait", "": "dash"}
+
+
+def _chip(state: tuple[str, str]) -> str:
+    text, kind = state
+    short = text.split(":")[0].split(",")[0].split(" · ")[0].replace("Odoo is not", "Not")
+    return console.consoleui.chip(short, CHIP.get(kind, ""))
+
+
+def _plug_tile() -> str:
+    ui = console.consoleui
+    return f'<span class="tick-c" aria-hidden="true">{ui.svg(ui.PLUG, 16)}</span>'
+
+
 def _note(msg: str, err: str) -> str:
-    return (f'<p class="ok">{E(msg)}</p>' if msg else "") + (
-        f'<p class="bad">{E(err)}</p>' if err else ""
+    return console.consoleui.notes(msg, err)
+
+
+def list_html(svc: Services, current: str = "") -> str:
+    """The plugins and the testers, as the list column."""
+    ui = console.consoleui
+    rows = "".join(
+        ui.lrow(f"{PATH}/{path}", _plug_tile(), name, about, _chip(state), current=current == path)
+        for path, name, about, state in (
+            ("stripe", "Stripe", "Card payments", stripe_status(svc)),
+            ("odoo", "Odoo", "Invoices, VAT and payments", odoo_status(svc)),
+            ("email", "E-mail", "The belfry's mail provider", email_status(svc)),
+        )
     )
-
-
-def _secret_line(svc: Services, name: str, env: str) -> str:
-    st = sales.secret_state(svc, name, env)
-    if not st["set"]:
-        return '<span class="chip">not set</span>'
-    tail = f" ··· {E(st['last4'])}" if st["last4"] else ""
-    where = " (from the server's settings)" if st["from"] == "environment" else ""
-    return f'<span class="chip ok">set{tail}</span><span class="hint">{where}</span>'
-
-
-def _clear(csrf: str, name: str, env: str, back: str) -> str:
+    people = [m for m in console.members(svc) if m.get("tester")]
+    trow = "".join(
+        ui.lrow(
+            f"/members/{m['partner']}",
+            f'<span class="ltile round {ui.tone(m["name"])}" aria-hidden="true">{ui.initial(m["name"])}</span>',
+            m["name"] or "Somebody",
+            "Buys with test cards",
+        )
+        for m in people
+    )
     return (
-        f'<form method="post" action="{PATH}/clear" class="inline">'
-        f'<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="secret" value="{E(name)}">'
-        f'<input type="hidden" name="env" value="{E(env)}"><input type="hidden" name="back" value="{E(back)}">'
-        '<button class="btn ghost" type="submit">Clear</button></form>'
+        ui.list_head("Plugins", "The services this belfry plugs into.")
+        + f'<div class="lrows" style="margin-top:14px">{rows}</div>'
+        + '<p class="lcap" style="margin-top:22px">Testers</p>'
+        + (f'<div class="lrows">{trow}</div>' if trow else "")
+        + f'<div class="pl pl-tests">{tester_note(svc)}</div>'
     )
 
 
-def _clears(svc: Services, csrf: str, names: tuple[str, ...], env: str, back: str) -> str:
-    return "".join(
-        _clear(csrf, n, env, back)
-        for n in names
-        if sales.secret_state(svc, n, env)["from"] == "console"
+def _page(svc: Services, who: dict[str, Any], title: str, current: str, column: str) -> str:
+    ui = console.consoleui
+    return console.frame(
+        title,
+        PATH,
+        who,
+        STYLE + ui.cols(list_html(svc, current), column),
+        layout="cols",
     )
-
-
-def _env_head(env: str) -> str:
-    return f'<h2>{ENV_TITLE[env]} <span class="badge {env}">{"LIVE" if env == "live" else "TEST"}</span></h2>'
 
 
 def overview_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
-    cards = ""
-    for path, name, about, (text, kind) in (
-        ("stripe", "Stripe", "Card payments", stripe_status(svc)),
-        ("odoo", "Odoo", "Invoices, VAT and payments (optional)", odoo_status(svc)),
-        ("email", "E-mail", "The belfry's mail provider", email_status(svc)),
-    ):
-        cards += (
-            f'<a class="pcard" href="{PATH}/{path}"><strong>{E(name)}</strong>'
-            f'<span class="hint">{E(about)}</span><span class="st {kind}">{E(text)}</span></a>'
-        )
-    body = f"""{salesconsole.STYLE}{STYLE}<div class="sales plugins"><h1>Plugins</h1>
-<p class="muted">The services this belfry plugs into. Stripe and Odoo each have a production and a test environment.</p>
-{_note(msg, err)}<div class="cards">{cards}</div>
-<h2>Testers</h2>{tester_note(svc)}</div>"""
-    return console.frame("Plugins", PATH, who, body)
+    ui = console.consoleui
+    return console.frame(
+        "Plugins", PATH, who, STYLE + ui.cols(_note(msg, err) + list_html(svc)), layout="cols"
+    )
 
 
 def _stripe_env_state(svc: Services, env: str) -> tuple[str, str]:
@@ -296,39 +306,81 @@ def sync_state(svc: Services, env: str) -> tuple[str, str]:
     return f"{on} · {name} · last synced {last['at'][:10]}", "ok" if st["stripe_sync"] else ""
 
 
-def _row(href: str, title: str, badge: str, state: tuple[str, str], action: str) -> str:
-    text, kind = state
+def _env_rows(svc: Services, env: str) -> str:
+    ui = console.consoleui
+    keys, sync = _stripe_env_state(svc, env), sync_state(svc, env)
     return (
-        f'<a class="prow" href="{href}"><span><strong>{E(title)}</strong>{badge}<br>'
-        f'<span class="st {kind}">{E(text)}</span></span><span class="go">{E(action)} ›</span></a>'
+        ui.cap(ENV_TITLE[env])
+        + '<div class="lrows">'
+        + ui.lrow(f"{PATH}/stripe/{env}", _plug_tile(), "Keys", keys[0], _chip(keys))
+        + ui.lrow(f"{PATH}/stripe/{env}/odoo", _plug_tile(), "Odoo sync", sync[0], _chip(sync))
+        + "</div>"
     )
 
 
-def _action(state: tuple[str, str]) -> str:
-    return "Open" if state[1] == "warn" else ("Change" if state[1] == "ok" else "Set up")
-
-
 def stripe_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
-    """The Stripe plugin's main page: what is set up, nothing to fill in."""
-    parts = ""
-    for env in sales.ENVS:
-        keys, sync = _stripe_env_state(svc, env), sync_state(svc, env)
-        parts += (
-            f'{_env_head(env)}<div class="prows">'
-            + _row(f"{PATH}/stripe/{env}", "Keys", "", keys, _action(keys))
-            + _row(f"{PATH}/stripe/{env}/odoo", "Odoo sync", "", sync, _action(sync))
-            + "</div>"
+    """Stripe: what is set up in each environment; each part opens its own column."""
+    ui = console.consoleui
+    body = (
+        _note(msg, err)
+        + '<p class="intro">Card payments through your own Stripe account, and Stripe\'s '
+        "payments, fees and payouts in a journal of your Odoo. Test is a safe place to try: "
+        "Stripe's test mode and your test Odoo.</p>"
+        + "".join(_env_rows(svc, env) for env in sales.ENVS)
+    )
+    column = ui.column("Stripe", "Card payments", f'<div class="pl">{body}</div>', close=PATH)
+    return _page(svc, who, "Stripe", "stripe", column)
+
+
+def _segs(href: str, env: str) -> str:
+    return (
+        '<nav class="segs" aria-label="Environment">'
+        + "".join(
+            f'<a href="{href.format(env=e)}"{" aria-current=page" if e == env else ""}>{ENV_TITLE[e]}</a>'
+            for e in sales.ENVS
         )
-    body = f"""{salesconsole.STYLE}{STYLE}<div class="sales plugins"><p><a href="{PATH}">‹ Plugins</a></p><h1>Stripe</h1>
-<p class="muted">Card payments through your own Stripe account, and Stripe's payments, fees and payouts in a journal of your Odoo.
-Test is a safe place to try: Stripe's test mode and your test Odoo.</p>{_note(msg, err)}{parts}</div>"""
-    return console.frame("Stripe", PATH, who, body)
+        + "</nav>"
+    )
+
+
+def _secret_field(
+    svc: Services,
+    name: str,
+    env: str,
+    field: str,
+    label: str,
+    ph: str,
+    help_: str,
+    missing: str = "",
+) -> str:
+    """A write-only secret: a field to paste it in; once saved, only its last 4 characters show.
+    MISSING (fixed words) marks it red."""
+    ui = console.consoleui
+    st = sales.secret_state(svc, name, env)
+    fid = f"pl-{field}"
+    if st["set"]:
+        tail = f" ··· {st['last4']}" if st["last4"] else ""
+        where = " (from the server's settings)" if st["from"] == "environment" else ""
+        return (
+            ui.label(label, fid)
+            + f'<input id="{fid}" type="password" name="{field}" autocomplete="off" '
+            f'placeholder="{E("Saved" + tail + ". Paste a new one to replace it.")}">'
+            + ui.help_(f"Saved{tail}{where}. {help_}")
+        )
+    bad = f' aria-invalid="true" aria-describedby="e-{fid}"' if missing else ""
+    return (
+        ui.label(label, fid)
+        + f'<input id="{fid}" type="password" name="{field}" autocomplete="off" '
+        f'placeholder="{E(ph)}"{bad}>'
+        + (ui.error(missing, f"e-{fid}") if missing else ui.help_(help_))
+    )
 
 
 def stripe_env_html(env: str):
-    """The page that sets up one Stripe environment (its key, its webhook secret)."""
+    """One Stripe environment: its restricted key and its webhook signing secret."""
 
     def build(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
+        ui = console.consoleui
         csrf = E(who["csrf"])
         base = console.console_url(svc.settings)
         hook = base + ("/hooks/stripe" if env == "live" else "/hooks/stripe/test")
@@ -340,30 +392,175 @@ def stripe_env_html(env: str):
             "test key."
         )
         warn = (
-            '<p class="st warn">This is a test key: production takes real payments only with a live key.</p>'
+            '<p class="note-bad">This is a test key: production takes real payments only with a '
+            "live key.</p>"
             if env == "live" and sales.secret(svc, "stripe_key") and _test_key(svc, "live")
             else ""
         )
-        part = f"""<section class="env {env}" id="{env}">{_env_head(env)}<p class="hint">{E(about)}</p>{warn}
-<form method="post" action="{PATH}/stripe/{env}" class="f">
-<input type="hidden" name="csrf" value="{csrf}">
-<label>Restricted key <input type="password" name="key" autocomplete="off" placeholder="{ph}"></label>
-<div class="actions">{_secret_line(svc, "stripe_key", env)}</div>
-<label>Webhook signing secret <input type="password" name="webhook" autocomplete="off" placeholder="whsec_…"></label>
-<div class="actions">{_secret_line(svc, "stripe_webhook_secret", env)}</div>
-<p class="hint">At Stripe{" (in test mode)" if env == "test" else ""}, add the webhook <code>{E(hook)}</code> with the events
+        miss = stripe_missing(svc, env)
+        partly = len(miss) == 1
+        key = _secret_field(
+            svc, "stripe_key", env, "key", "Restricted key", ph,
+            f"Starts with {ph[:8]}. Kept on the server, never shown again.",
+            "Missing: no payment can start without it." if partly and "the restricted key" in miss else "",
+        )
+        wh = _secret_field(
+            svc, "stripe_webhook_secret", env, "webhook", "Webhook signing secret", "whsec_…",
+            "Kept on the server, never shown again.",
+            "Missing: payments can't be confirmed without it."
+            if partly and "the webhook signing secret" in miss
+            else "",
+        )
+        sync = sync_state(svc, env)
+        form = f"""<form id="pl-stripe" class="cform" method="post" action="{PATH}/stripe/{env}" data-track>
+<input type="hidden" name="csrf" value="{csrf}">{ui.cap("Keys")}{key}{wh}</form>
+{ui.cap("Webhook")}<p class="hint">At Stripe{" (in test mode)" if env == "test" else ""}, add the webhook <code>{E(hook)}</code> with the events
 <code>checkout.session.completed</code> and <code>checkout.session.async_payment_succeeded</code>.</p>
 <p class="hint">The restricted key needs <strong>Checkout Sessions: Write</strong> to take payments. For the
-<a href="{PATH}/stripe/{env}/odoo">Odoo sync</a> it also needs <strong>Read</strong> on Balance, Balance transaction sources,
+Odoo sync it also needs <strong>Read</strong> on Balance, Balance transaction sources,
 Charges and Payouts; without them payments still work and only the sync stops. To sync right after a payout or a refund,
 also send this webhook the events <code>payout.paid</code> and <code>charge.refunded</code>.</p>
-<div class="actions"><button class="btn" type="submit">Save</button>
-<a class="btn ghost" href="{PATH}/stripe">Cancel</a></div></form></section>"""
-        body = f"""{salesconsole.STYLE}{STYLE}<div class="sales plugins"><p><a href="{PATH}/stripe">‹ Stripe</a></p><h1>Stripe: {ENV_TITLE[env]}</h1>
-{_note(msg, err)}{part}</div>"""
-        return console.frame("Stripe", PATH, who, body)
+{ui.cap("Odoo")}<div class="lrows">{ui.lrow(f"{PATH}/stripe/{env}/odoo", _plug_tile(), "Odoo sync", sync[0], _chip(sync))}</div>"""
+        body = (
+            _segs(PATH + "/stripe/{env}", env)
+            + _note(msg, err)
+            + warn
+            + f'<p class="intro">{E(about)}</p>'
+            + form
+        )
+        foot = ui.save_foot(
+            "pl-stripe",
+            left=f'<a class="btn ghost" href="{PATH}/stripe">Cancel</a>'
+            '<span class="count" data-count="pl-stripe" aria-live="polite"></span>',
+        )
+        column = ui.column(
+            "Stripe", f"Card payments · {ENV_TITLE[env]}", f'<div class="pl">{body}</div>',
+            close=PATH, back=f"{PATH}/stripe", foot=foot,
+        )
+        return _page(svc, who, "Stripe", "stripe", column)
 
     return build
+
+
+def stripe_odoo_html(env: str):
+    def build(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
+        ui = console.consoleui
+        body = (
+            _segs(PATH + "/stripe/{env}/odoo", env)
+            + _note(msg, err)
+            + '<p class="intro">Every payment, refund, fee and payout of your Stripe account as a '
+            "bank statement line of one journal in your Odoo, with its customer, ready to match "
+            "with invoices. A payment is booked in full, with Stripe's fee as its own line.</p>"
+            + _sync_section(svc, E(who["csrf"]), env)
+        )
+        column = ui.column(
+            "Odoo sync",
+            f"Stripe · {ENV_TITLE[env]}",
+            f'<div class="pl">{body}</div>',
+            close=PATH,
+            back=f"{PATH}/stripe/{env}",
+        )
+        return _page(svc, who, "Stripe", "stripe", column)
+
+    return build
+
+
+def odoo_html(env: str = "live"):
+    """Odoo, one environment at a time: its connection, then its picks read from that database."""
+
+    def build(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
+        ui = console.consoleui
+        csrf = E(who["csrf"])
+        st = sales.settings(svc, env)
+        about = (
+            "Real invoices, VAT and payments (Odoo Online works)."
+            if env == "live"
+            else "A separate Odoo database for testers' orders: its own connection and its own "
+            "picks, since a test database has other ids."
+        )
+        key = _secret_field(
+            svc, "odoo_api_key", env, "key", "API key", "Paste the key",
+            "Kept on the server, never shown again.",
+        )
+        clears = _clears(svc, csrf, ("odoo_api_key",), env, f"odoo/{env}")
+        conn = f"""<form id="pl-odoo" class="cform" method="post" action="{PATH}/odoo/{env}" data-track>
+<input type="hidden" name="csrf" value="{csrf}">{ui.cap("Connection")}
+{ui.label("URL", "pl-url")}<input id="pl-url" type="text" name="url" inputmode="url" placeholder="https://yourorg.odoo.com" value="{E(st["odoo_url"] or "")}">
+{ui.label("Database", "pl-db")}<input id="pl-db" type="text" name="db" value="{E(st["odoo_db"] or "")}">
+{key}</form>{f'<div class="actions">{clears}</div>' if clears else ""}"""
+        picks = ""
+        if sales.odoo_ready(svc, env):
+            picks = ui.cap("What Belfry uses in this Odoo") + _picks_form(svc, csrf, env)
+        body = (
+            _segs(PATH + "/odoo?env={env}", env)
+            + _note(msg, err)
+            + '<p class="intro">Invoices, VAT and payments live in your Odoo. Optional: without '
+            "Odoo a paid order gets Belfry's own receipt by mail and no invoice, and bank "
+            "transfers are marked paid by hand on the Sales page.</p>"
+            + f'<p class="hint" style="margin-top:-8px">{E(about)}</p>'
+            + conn
+            + picks
+        )
+        foot = (
+            f'<a class="btn ghost" href="{PATH}">Cancel</a><span class="end"><button class="btn" '
+            'type="submit" form="pl-odoo" data-save="pl-odoo" data-busy-label="Checking…">'
+            "Check and save</button></span>"
+        )
+        column = ui.column(
+            "Odoo",
+            f"Invoices, VAT and payments · {ENV_TITLE[env]}",
+            f'<div class="pl">{body}</div>',
+            close=PATH,
+            foot=foot,
+        )
+        return _page(svc, who, "Odoo", "odoo", column)
+
+    return build
+
+
+def email_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
+    """The mail provider: Setup's E-mail form, saved through POST /setup and answered here."""
+    from . import setup
+
+    ui = console.consoleui
+    st = setup.state(svc.settings)
+    if not st.get("available"):
+        body = (
+            "<p>This belfry has no setup folder: set the mail provider on the server with "
+            "<code>belfry config</code>.</p>"
+        )
+        column = ui.column("E-mail", "The belfry's mail provider", body, close=PATH)
+    else:
+        key_err = err if err and err not in setup.GENERAL_ERRORS else ""
+        column = setup.mail_column(
+            st, who["csrf"], key_err, PATH, back=f"{PATH}/email", sub="The belfry's mail provider"
+        )
+        note = _note(msg, "" if key_err else err)
+        if st["pending"] or st["applying"]:
+            note += (
+                '<p class="note-soft">Applying the changes: the belfry restarts what changed, '
+                "which can take a few minutes.</p>"
+            )
+        note += '<p class="hint" style="margin:0 0 14px">There is no test environment for e-mail.</p>'
+        column = column.replace('<div class="cbody">', f'<div class="cbody">{note}', 1)
+    return _page(svc, who, "E-mail", "email", column)
+
+
+def _clear(csrf: str, name: str, env: str, back: str) -> str:
+    return (
+        f'<form method="post" action="{PATH}/clear" class="inline">'
+        f'<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="secret" value="{E(name)}">'
+        f'<input type="hidden" name="env" value="{E(env)}"><input type="hidden" name="back" value="{E(back)}">'
+        '<button class="btn ghost" type="submit">Clear</button></form>'
+    )
+
+
+def _clears(svc: Services, csrf: str, names: tuple[str, ...], env: str, back: str) -> str:
+    return "".join(
+        _clear(csrf, n, env, back)
+        for n in names
+        if sales.secret_state(svc, n, env)["from"] == "console"
+    )
 
 
 def _money(minor: int, currency: str = "") -> str:
@@ -409,7 +606,7 @@ def _sync_section(svc: Services, csrf: str, env: str) -> str:
     if not sales.odoo_ready(svc, env):
         what = "your test Odoo" if env == "test" else "Odoo"
         return f"""<section class="env {env}" id="{env}">{head}<p>{what.capitalize()} is not connected.
-<a href="{PATH}/odoo#{env}">Connect {what}</a> first: the sync uses that connection.</p></section>"""
+<a href="{PATH}/odoo?env={env}">Connect {what}</a> first: the sync uses that connection.</p></section>"""
     try:
         names = stripesync.journals(svc, env)
     except stripesync.Stop:
@@ -529,23 +726,6 @@ total {_money(int(seen["total"]), str(seen.get("currency") or ""))}.</p><ul clas
     return out
 
 
-def stripe_odoo_html(env: str):
-    def build(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
-        other = "test" if env == "live" else "live"
-        badge = f'<span class="badge {env}">{"LIVE" if env == "live" else "TEST"}</span>'
-        crumbs = (
-            f'<a href="{PATH}">Plugins</a> › <a href="{PATH}/stripe">Stripe</a> › {ENV_TITLE[env]}'
-        )
-        body = f"""{salesconsole.STYLE}{STYLE}<div class="sales plugins"><p>{crumbs}</p><h1>Odoo sync {badge}</h1>
-<p class="muted">Every payment, refund, fee and payout of your Stripe account as a bank statement line of one journal in your Odoo,
-with its customer, ready to match with invoices. A payment is booked in full, with Stripe's fee as its own line.
-<a href="{PATH}/stripe/{other}/odoo">{ENV_TITLE[other]}'s sync ›</a></p>
-{_note(msg, err)}{_sync_section(svc, E(who["csrf"]), env)}</div>"""
-        return console.frame("Stripe", PATH, who, body)
-
-    return build
-
-
 def _picks_form(svc: Services, csrf: str, env: str) -> str:
     st = sales.settings(svc, env)
     try:
@@ -634,56 +814,6 @@ def _picks_form(svc: Services, csrf: str, env: str) -> str:
 <div class="actions"><button class="btn" type="submit">Save</button></div></form>"""
 
 
-def odoo_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
-    csrf = E(who["csrf"])
-    parts = ""
-    for env in sales.ENVS:
-        st = sales.settings(svc, env)
-        about = (
-            "Real invoices, VAT and payments (Odoo Online works)."
-            if env == "live"
-            else "A separate Odoo database for testers' orders: its own connection and its own "
-            "picks, since a test database has other ids."
-        )
-        picks = _picks_form(svc, csrf, env) if sales.odoo_ready(svc, env) else ""
-        parts += f"""<section class="env {env}" id="{env}">{_env_head(env)}<p class="hint">{E(about)}</p>
-<form method="post" action="{PATH}/odoo/{env}" class="f">
-<input type="hidden" name="csrf" value="{csrf}">
-<label>URL <input type="text" name="url" inputmode="url" placeholder="https://yourorg.odoo.com" value="{E(st["odoo_url"] or "")}"></label>
-<label>Database <input type="text" name="db" value="{E(st["odoo_db"] or "")}"></label>
-<label>API key <input type="password" name="key" autocomplete="off" placeholder="leave empty to keep the one set"></label>
-<div class="actions">{_secret_line(svc, "odoo_api_key", env)}</div>
-<div class="actions"><button class="btn" type="submit">Check</button></div></form>
-<div class="actions" style="margin-top:8px">{_clears(svc, csrf, ("odoo_api_key",), env, "odoo")}</div>
-{picks}</section>"""
-    body = f"""{salesconsole.STYLE}{STYLE}<div class="sales plugins"><p><a href="{PATH}">‹ Plugins</a></p><h1>Odoo</h1>
-<p class="muted">Invoices, VAT and payments live in your Odoo. Optional: without Odoo a paid order gets Belfry's own receipt by mail and no invoice, and bank transfers are marked paid by hand on the Sales page.</p>{_note(msg, err)}{parts}</div>"""
-    return console.frame("Odoo", PATH, who, body)
-
-
-def email_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
-    from . import setup
-
-    st = setup.state(svc.settings)
-    if not st.get("available"):
-        form = (
-            "<p>This belfry has no setup folder: set the mail provider on the server with "
-            "<code>belfry config</code>.</p>"
-        )
-    else:
-        _done, row = setup.mail_row(st, who["csrf"], "mail", back=f"{PATH}/email")
-        form = f'{setup.SETUP_STYLE}<div class="list">{row}</div>'
-        if st["pending"] or st["applying"]:
-            form = (
-                '<p class="note">Applying the changes: the belfry restarts what changed, which '
-                "can take a few minutes.</p>" + form
-            )
-    body = f"""{salesconsole.STYLE}{STYLE}<div class="sales plugins"><p><a href="{PATH}">‹ Plugins</a></p><h1>E-mail</h1>
-<p class="muted">The service that sends the belfry's mail (sign-in codes, invites, receipts). There is no test environment for e-mail.</p>
-{_note(msg, err)}{form}</div>"""
-    return console.frame("E-mail", PATH, who, body)
-
-
 # ── saving ──────────────────────────────────────────────────────────────────────────────────
 def stripe_refusal(key: str, hook: str, env: str) -> str:
     """The MSG key refusing this Stripe key or secret for ENV, or ""."""
@@ -741,8 +871,9 @@ def register(app: FastAPI) -> None:
         return await page(request, "Stripe", stripe_env_html(env))
 
     @app.get("/console/plugins/odoo", response_class=HTMLResponse)
-    async def odoo_page(request: Request):
-        return await page(request, "Odoo", odoo_html)
+    async def odoo_page(request: Request, env: str = "live"):
+        # the environment is one of two fixed words; anything else is production
+        return await page(request, "Odoo", odoo_html(env if env in sales.ENVS else "live"))
 
     @app.get("/console/plugins/email", response_class=HTMLResponse)
     async def email_page(request: Request):
@@ -862,7 +993,7 @@ def register(app: FastAPI) -> None:
 
     @app.post("/console/plugins/odoo/{env}")
     async def odoo_save(request: Request, env: str):
-        to = f"{PATH}/odoo"
+        to = f"{PATH}/odoo?env={env}" if env in sales.ENVS else f"{PATH}/odoo"
         me, form = await admin_form(request)
         if me is None or env not in sales.ENVS:
             return back(request, to, err="expired")
@@ -899,7 +1030,7 @@ def register(app: FastAPI) -> None:
 
     @app.post("/console/plugins/odoo/{env}/picks")
     async def odoo_picks(request: Request, env: str):
-        to = f"{PATH}/odoo"
+        to = f"{PATH}/odoo?env={env}" if env in sales.ENVS else f"{PATH}/odoo"
         me, form = await admin_form(request)
         if me is None or env not in sales.ENVS:
             return back(request, to, err="expired")
@@ -938,6 +1069,8 @@ def register(app: FastAPI) -> None:
             "stripe/live": f"{PATH}/stripe/live",
             "stripe/test": f"{PATH}/stripe/test",
             "odoo": f"{PATH}/odoo",
+            "odoo/live": f"{PATH}/odoo?env=live",
+            "odoo/test": f"{PATH}/odoo?env=test",
         }.get(str(form.get("back") or ""), PATH)
         name, env = str(form.get("secret") or ""), str(form.get("env") or "")
         if me is None or name not in sales.BASE_SECRETS or env not in sales.ENVS:

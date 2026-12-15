@@ -1062,8 +1062,8 @@ def test_the_pages(world_):
     with TestClient(create_app(rsvc), base_url="https://belfry.belfry.test") as c:
         signed_in(c, rsvc, ada_id)
         t = c.get("/plugins/stripe", headers=H).text
-        # the main page: a summary, no form, no webhook address
-        assert "<form" not in t.split('class="sales plugins"')[1]
+        # the main page: a summary, no form, no webhook address (the column at the list's right)
+        assert "<form" not in t.split('class="rcol"')[1] and "hooks/stripe" not in t
         assert 'href="/plugins/stripe/live"' in t and 'href="/plugins/stripe/test"' in t
         assert 'href="/plugins/stripe/live/odoo"' in t and 'href="/plugins/stripe/test/odoo"' in t
         assert "Off: no journal picked" in t and "Odoo is not connected" in t  # live, test

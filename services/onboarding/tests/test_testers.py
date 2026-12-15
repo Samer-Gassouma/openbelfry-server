@@ -128,7 +128,8 @@ def test_plugins_pages_and_key_refusals(envs, world, monkeypatch):
         signed_in(c, rsvc, ada_id)
         t = c.get("/plugins", headers=H).text
         assert "Stripe" in t and "Odoo" in t and "E-mail" in t
-        assert "Live, with a test environment" in t and "The test environment is ready" in t
+        # a short state per plugin in the list (board console_new-plugins); the testers below
+        assert '<span class="chip-s ok">Live</span>' in t and "The test environment is ready" in t
         assert LIVE_KEY not in t and TEST_KEY not in t
         t = c.get("/plugins/stripe", headers=H).text
         assert "Production" in t and "Test" in t and "/plugins/stripe/test" in t
