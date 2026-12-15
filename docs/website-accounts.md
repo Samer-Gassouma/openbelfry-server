@@ -831,13 +831,15 @@ Can, for its own account only: read `/site/me`; change name, about, picture, tag
 its profile and (a guest) its page's name; read the profiles its account may see; choose
 which e-mails it gets; comment on public
 requests and edit its own comments, title and text; open a request (an offer); order through
-the checkout and read its own orders; check a code; take a free open ticket; read events as
+the checkout and read its own orders; check a code; take a free open ticket; apply for a ticket and read, comment and react on
+its own applications (docs/event-applications.md); a host's session reads, comments and reacts on
+the event's applications (never decides); read events as
 the account; read an event's conversation, photos, links and participants and write in it,
 when the account has the event's group (§6b); log out.
 
 Cannot: get a signer session or a `bunker_url`; read or post in any other channel or group;
 edit or delete a message; send or read direct messages or mail; invite; administer anything (an admin's site session has no admin rights
-anywhere); change the account's e-mail address or username; apply for a ticket; reach any
+anywhere); decide an application; change the account's e-mail address or username; reach any
 endpoint not named in this document as the account.
 
 ## 9. Known limits, not verified

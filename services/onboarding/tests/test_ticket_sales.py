@@ -732,3 +732,45 @@ def test_saving_the_odoo_connection_or_the_picks_makes_the_product(fair, world, 
         test_odoo.refuse_create = set()
         post(c, "/plugins/odoo/live", url="https://xl.odoo.test", db="xl-new", key="")
         assert sales.settings(rsvc)["ticket_product"] == 2  # found again by its name
+
+
+def test_an_approved_application_is_paid_then_admitted(fair, keycast):
+    """A ticket that takes an application and has a price (docs/event-applications.md): the
+    checkout takes it only from someone the hosts approved, and lets them in once paid. Someone
+    new whose only pass waits for the hosts pays on that account, never on a new one."""
+    from belfry_onboarding import eventapps
+
+    rsvc, w, ada, _live, _t, _made = fair
+    tk(w, ada, "pro", "Pro", ["price", "50", "EUR"], ["closed"])
+    sales.save_settings(rsvc, {"tickets": True})
+    pro = f"{D}:pro"
+    # Ivy applied as someone new: a contact with her proven address, a pending pass
+    made = rsvc.odoo.event_guest(GROUP, "Ivy", "ivy@example.org", "", "2099-01-01", "pending")
+    ivy = PrivateKey()
+    rsvc.odoo.write("belfry.pass", [made["pass_id"]], {"keycast_pubkey": pk(ivy)})
+    rsvc.odoo.write("res.partner", [made["partner_id"]], {"email": "ivy@example.org"})
+    with TestClient(create_app(rsvc)) as c:
+        r = order(c, ivy, ticket=pro, email="ivy@example.org")
+        assert r.status_code == 409 and r.json()["error"] == "needs_application"
+        ev = events.load(rsvc, D)
+        t = next(x for x in events.tickets(rsvc, ev) if x.d == pro)
+        assert ticketsales.sells(rsvc, ev, t, pk(ivy)) is True
+        row, _ = eventapps.record(rsvc, ev, t, pk(ivy), "I teach", False)
+        got = eventapps.decide(rsvc, ev, pk(ada), row, {"action": "approve"})
+        assert got["state"] == "approved" and admissions(w, pro) == []
+        tkt = next(
+            x for x in call(c, ivy, f"/events/{D}", method="GET").json()["tickets"] if x["d"] == pro
+        )
+        assert tkt["can_pay"] is True
+        r = order(c, ivy, ticket=pro, email="ivy@example.org")
+        assert r.status_code == 201, r.text
+        o = sales.store(rsvc).order(r.json()["order"])
+        assert o["account"] == made["partner_id"]  # her account, not a new guest
+        assert admissions(w, pro) == []  # nothing before the money
+        assert pay_card(c, r.json(), 5000, "evt_app").json()["result"] == "paid"
+        (e,) = admissions(w, pro)
+        assert ["p", pk(ivy), "member"] in e["tags"] and ["by", "checkout"] in e["tags"]
+        state = rsvc.odoo.read_one("belfry.pass", made["pass_id"], ["state"])["state"]
+        assert state == "active"
+        mine = call(c, ivy, f"/events/{D}/application", method="GET").json()
+        assert mine["state"] == "in"

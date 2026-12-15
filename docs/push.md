@@ -151,6 +151,15 @@ Plaintext (JSON, at most 2 KB before encryption; `body` cut to 180 characters):
   type; an app that does not know it still shows the title and body (iOS files it under "All
   messages"), and a tap opens the event where the app reads `#/events/<link>`, else its home.
 
+- *(built 2026-12-15)* event_application: sent by the server (eventapps.py,
+  docs/event-applications.md §5), not the watcher. To the event's hosts for a new application
+  and for the applicant's comments; to the applicant for a host's comment and for the approval
+  of a priced ticket. `title` = "<Name> applied to <event>" / "<Name> wrote about …" / "You can
+  now get your ticket for <event>", `body` = the ticket's title or the comment's start,
+  `channel` = `ev-<d>`, `url` = `https://chat.<domain>/#/events/<link>`, no `event` / `from`;
+  `collapse` = the group id, `urgent` true. Sent when a mention in `ev-<d>` would be, as
+  event_invite. An app that does not know the type shows the title and body.
+
 ## 5. What triggers a notification (the belfry's watcher)
 
 A live subscription (reconnecting with backoff, 1 s to 5 min). *(built)* The groups relay is read

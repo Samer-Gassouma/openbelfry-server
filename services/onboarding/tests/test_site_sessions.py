@@ -690,11 +690,16 @@ def test_a_site_session_applies_as_its_account(site, monkeypatch):
         mailer.SENT.clear()
         r = call(c, kim, f"/events/{D}/apply", {"ticket": "fam", "answer": " Two kids "})
         assert r.status_code == 200, r.text
-        assert r.json() == {"applied": True, "waitlist": False, "ticket": f"{D}:fam"}
-        # the join request, signed as the account (not the session's key), handed in
-        req = w.grp.events[-1]
-        assert (req["kind"], req["pubkey"], req["content"]) == (9021, acct["pubkey"], "Two kids")
-        assert ["h", "ev-" + D] in req["tags"] and ["ticket", f"{D}:fam"] in req["tags"]
+        got = r.json()
+        assert got.pop("application").startswith("ap_")
+        assert got == {"applied": True, "waitlist": False, "ticket": f"{D}:fam"}
+        # recorded for the account (not the session's key), for the hosts only: nothing in
+        # the event's group (docs/event-applications.md)
+        assert not [e for e in w.grp.events if e["kind"] == 9021]
+        from belfry_onboarding import eventapps
+
+        row = eventapps.find(rsvc, D, acct["pubkey"])
+        assert (row["answer"], row["state"], row["ticket"]) == ("Two kids", "pending", f"{D}:fam")
         assert any("applied to" in m["Subject"] for m in mailer.SENT)  # the hosts are told
         # no new identity: a pending guest pass of the event on the account's own key
         mine = passes(rsvc, acct["pubkey"])
@@ -706,11 +711,10 @@ def test_a_site_session_applies_as_its_account(site, monkeypatch):
         r = call(c, kim, f"/events/{D}/apply", {"ticket": "fam", "answer": "Two kids"})
         assert r.status_code == 200 and r.json()["already"] is True
         assert len(w.grp.events) == n
-        # someone who holds their own key applies with it, in the chat
-        leo = guest(c, LEO, "Leo")
-        monkeypatch.setattr(community, "member_signer", lambda svc, pid: None)
-        r = call(c, leo, f"/events/{D}/apply", {"ticket": "fam"})
-        assert r.status_code == 409 and r.json()["error"] == "own_key"
+        # their application as a thread: "My application"
+        mine = call(c, kim, f"/events/{D}/application", method="GET").json()
+        assert mine["state"] == "pending" and mine["answer"] == "Two kids"
+        assert "pubkey" not in mine  # the applicant's own view names nobody by a key
 
 
 def test_an_unreadable_requires_tag_admits_nobody(site):

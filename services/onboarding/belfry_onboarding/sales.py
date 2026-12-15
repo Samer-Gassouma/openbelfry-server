@@ -2026,7 +2026,7 @@ def _checkout(
 
         if data.get("product") is not None or not isinstance(data["ticket"], str):
             raise ApiError(422, "invalid", 'Send "product" or "ticket", one of them.')
-        wanted = ticketsales.find(svc, data["ticket"])
+        wanted = ticketsales.find(svc, data["ticket"], key=key)
         p = ticketsales.as_product(wanted)
         pid = p["id"]
     elif data.get("items"):
@@ -2119,6 +2119,12 @@ def _checkout(
         evcodes.refusals_ok(svc, key)
     # an account whose address is not proven has one address: the one it waits to prove
     acct = account_of(svc, key)
+    if acct is None and wanted is not None and not gift_only:
+        # an approved applicant whose only pass waits for the hosts (eventapps.py): the order
+        # is on their account, never on a new guest made from this key
+        from . import eventapps
+
+        acct = eventapps.checkout_account(svc, key, wanted.t.d)
     if acct and not acct["verified"] and acct["pending"] and acct["pending"] != email.lower():
         raise ApiError(
             409, "email_mismatch", "Use the address this account was made with, or confirm it."

@@ -155,15 +155,16 @@ def test_a_new_address_gets_a_saved_guest_and_a_pending_application(rsvc, world,
         r = call(c, session, "POST", f"/{D}/apply/verify", {"email": MAIL, "code": other(right)})
         assert r.status_code == 410 and r.json()["error"] == "expired"
 
-        # the application itself, as before: the identity signs its request (a key of ours
-        # stands in for the signer's), the belfry hands it in and tells the hosts
+        # the application itself (an older client: its signed request; a key of ours stands
+        # in for the signer's): recorded for the hosts, never handed to the group
         gus = PrivateKey()
         rsvc.odoo.write("belfry.pass", [row["id"]], {"keycast_pubkey": pk(gus)})
         req = request_of(gus)
         mailer.SENT.clear()
+        n = len(world.grp.events)
         r = call(c, gus, "POST", f"/{D}/apply", {"ticket": "sp", "request": req})
         assert r.status_code == 200 and r.json()["applied"] is True
-        assert world.grp.events[-1]["id"] == req["id"]
+        assert len(world.grp.events) == n
         assert "applied to Garden day" in mailer.SENT[-1]["Subject"]
         assert counts(rsvc) == after
 
@@ -316,7 +317,7 @@ def test_someone_with_an_account_applies_without_a_code(rsvc, world, keycast):
         # their request is handed in at once, as before: no code for someone with an account
         assert r.status_code == 200 and r.json()["applied"] is True, r.json()
         r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp"})
-        assert r.status_code == 409 and r.json()["error"] == "publish_yourself"
+        assert r.status_code == 200 and r.json()["applied"] is True  # a member: the same way
         assert not [m for m in mailer.SENT if "code" in m["Subject"]]
         assert rsvc.odoo.search_read("belfry.key.code", [], ["id"]) == []
 

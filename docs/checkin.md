@@ -496,6 +496,14 @@ for every `/api/*` (the chat's origin is allowed). Cached 60 s by clients.
 `POST /api/v1/events/<d>/apply`, NIP-98. For a ticket that takes an application (`closed`,
 or a price to ask for) or a full one (the waitlist). Rule EV-70.
 
+**Since 2026-12-15 an application is recorded at the belfry for the hosts only and is a
+thread** (docs/event-applications.md, EV-73 … EV-78): nothing goes to the event's group, a
+member applies here too (no more `publish_yourself`), `answer` replaces the signed `request`
+(still accepted: its content is the answer, it is not handed in), and someone new may send
+`answer` in the first call so that the right code records the application at once. What
+follows describes the code step, which is unchanged; where it says a 9021 is handed in, read
+"recorded".
+
 **Refusals, always first** (before any mail, before anything is stored): 404 `not_found` (no
 such event), 409 `cancelled`, 410 `ended`, 404 `no_ticket`, 403 `members_only`, 409
 `not_on_sale`, 409 `requires`, 409 `use_join` (the ticket is open and has places), 409

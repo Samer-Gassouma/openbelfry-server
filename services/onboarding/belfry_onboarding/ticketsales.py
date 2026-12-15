@@ -324,7 +324,10 @@ def fields(
     out: dict[str, dict[str, Any]] = {}
     for t in tks:
         lft = left(t, ppl, holds)
-        ok = _why_not(svc, ev, t, st["currency"]) is None and (lft is None or lft > 0) and sold(t)
+        why = _why_not(svc, ev, t, st["currency"])
+        if why == "needs_application" and _approved(svc, viewer, t):
+            why = None  # the hosts approved the viewer's application: they may pay now
+        ok = why is None and (lft is None or lft > 0) and sold(t)
         if ok and t.requires is not None:
             got = events.required(svc, t, viewer)  # only who holds the ticket it needs
             ok = bool(got and got[1])
@@ -335,6 +338,39 @@ def fields(
         url = checkout_url(svc, ev, t, st["checkout_url"]) if ok else ""
         out[t.d] = {"left": lft, "can_pay": bool(ok), "checkout_url": url or None}
     return out
+
+
+def _approved(svc: Services, key: str | None, t: events.Ticket) -> bool:
+    """Whether KEY's application for T is approved (eventapps.py): a ticket that takes an
+    application is then sold to them (docs/event-applications.md)."""
+    if not key:
+        return False
+    from . import eventapps
+
+    try:
+        return eventapps.approved_for(svc, key, t.d)
+    except Exception as exc:  # noqa: BLE001 — not approved then
+        log.warning("ticket sales: an application was not read: %s", type(exc).__name__)
+        return False
+
+
+def sells(svc: Services, ev: events.Event, t: events.Ticket, who: str) -> bool:
+    """Whether the checkout takes the money of the priced ticket T from WHO once the hosts
+    approve their application: the switch (or a tester's test environment), the price in the
+    sales currency, on sale now. Places are not counted: a full ticket is paid when one frees
+    up. False: the hosts settle it themselves (EV-21)."""
+    if not sales.own(svc):
+        return False
+    st = sales.settings(svc)
+    why = _why_not(svc, ev, t, st["currency"])
+    if why not in (None, "needs_application"):
+        return False
+    vat = bool(Decimal(t.vat or "0"))
+    if st["tickets"] and can_sell(svc, "live", vat):
+        return True
+    from . import testers
+
+    return testers.is_tester_key(svc, who) and can_sell(svc, "test", vat)
 
 
 def can_pay(svc: Services, ev: events.Event, t: events.Ticket, viewer: str | None) -> bool:
@@ -379,7 +415,7 @@ def _why_no_offer(ev: events.Event, t: events.Ticket, currency: str) -> str | No
     return None
 
 
-def find(svc: Services, d: str, offer: bool = False) -> Wanted:
+def find(svc: Services, d: str, offer: bool = False, key: str | None = None) -> Wanted:
     """The ticket ``POST /checkout`` names, when the checkout sells it; ApiError otherwise.
     OFFER: the ticket ``POST /offers`` names (it need not be on sale now)."""
     from .holder_invites import ApiError
@@ -398,6 +434,8 @@ def find(svc: Services, d: str, offer: bool = False) -> Wanted:
         raise ApiError(404, "unknown_ticket", "No such ticket.")
     currency = sales.settings(svc)["currency"]
     why = _why_no_offer(w.ev, w.t, currency) if offer else _why_not(svc, w.ev, w.t, currency)
+    if why == "needs_application" and not offer and _approved(svc, key, w.t):
+        why = None  # KEY's application for it is approved: they pay for it now
     if why:
         status, text = {
             "event_over": (409, "This event is over or cancelled."),
