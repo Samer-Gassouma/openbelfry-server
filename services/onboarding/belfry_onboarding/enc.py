@@ -538,7 +538,8 @@ def people_message(
     receipt: bool = False,
     kind: int = MSG,
 ) -> list[dict[str, Any]]:
-    """§6 people: one 8572 (or 28572 for typing) per person (sender's own copy silent; receipts add silent+receipt)."""
+    """§6 people: one 8572 (or 28572 for typing) per person. The sender's own copy is silent;
+    a receipt's copies are all silent and marked ``receipt``."""
     r = with_id(rumor)
     seal = _json(_seal_for(device, r, K, f, 0))
     out = []
@@ -608,7 +609,7 @@ def group_typing(
     group: str,
     f: Fixed | None = None,
 ) -> dict[str, Any]:
-    """docs/typing.md §7: one unsigned 28572 for a private group (signed by the sender's account)."""
+    """docs/typing.md §7: one unsigned 28572 for a private group (the sender's account signs)."""
     return group_message(device, rumor, K, group, f, kind=TYPING)
 
 
