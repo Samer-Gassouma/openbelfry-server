@@ -257,3 +257,12 @@ Encryption rules are in encryption.md.
   horizontal line and date. The header of Notes to myself is the title and one line,
   "Encrypted for your N devices", with nothing empty between them. (Owner, 2026-12-14.)
 
+
+- **MSG-108** [all] Pictures attached to a message show in ONE row, each in its own shape
+  (its width / height ratio kept: no square crop, no grid, no "+2" tile); the row scrolls
+  sideways when they don't fit. Same height for every picture of the row; the `dim` of the
+  imeta sizes it before the picture has loaded. Tapping one opens it full size. Applies to
+  every message with pictures (channels, threads, DMs, notes, website notes with screenshots).
+  Owner, 2026-12-15, on a "Website updated" message with four screenshots shown as a 2×2 grid
+  with a "+2": "when there are pictures attached, keep them in one row and respect their
+  format / proportion. Make them horizontally scrollable if needed."
