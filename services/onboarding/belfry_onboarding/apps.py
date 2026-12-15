@@ -233,6 +233,21 @@ def admin_pubkeys(svc: Services) -> set[str]:
     return _admin_keys["keys"]
 
 
+def name_givers(svc: Services) -> set[str]:
+    """Who may give an event or a channel a plain address (no random end): the belfry's admins
+    and their own agents (Xavier, 2026-12-15: "Agents of admins should also be able to give an
+    event or group a plain address"). An agent loses it with its owner."""
+    admins = set(admin_pubkeys(svc))
+    owners = getattr(svc.odoo, "agent_owners", None)
+    if owners is None:
+        return admins
+    try:
+        return admins | {a for a, o in owners().items() if o in admins}
+    except Exception as exc:  # noqa: BLE001 — the admins alone
+        log.warning("apps: agents unknown: %s", exc)
+        return admins
+
+
 # ── the events ───────────────────────────────────────────────────────────────────────────────
 _lock = threading.Lock()
 _cache: dict[str, Any] = {"at": 0.0, "events": None}

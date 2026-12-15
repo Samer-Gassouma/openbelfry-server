@@ -77,6 +77,13 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
 
 ## Tickets and prices
 
+- **EV-15** [all] "Agents should by default not show as a host." (owner, 2026-12-15, relayed by
+  the votc agent; confirmed to the lead the same day) An event an agent made shows its co-hosts
+  as "Hosted by", or the agent's owner when it has none; never the agent. The agent keeps its
+  creator's powers. Server: events.shown_hosts / `hosted_by`; apps showing the creator follow.
+- **EV-16** [server] "Agents of admins should also be able to give an event or group a plain
+  address." (owner, 2026-12-15, relayed by the votc agent) A belfry admin's own agent picks an
+  address without the random end, like its owner; it loses that with its owner's admin role.
 - **EV-20** [all] A ticket is shown as a QR ("Show my ticket"), kept on the device; the phone
   turns the brightness up. Hosts don't see "Show my ticket" for their own event.
   (owner, 2026-11-15 / 2026-11-24)
@@ -134,6 +141,20 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   same way a message to a private group is encrypted: for a public key, never by sharing a
   secret. The belfry carries them and can never read them. The hosts' group is not deleted
   after the event. People can apply until the event ends, and perhaps up to two days after.
+- **EV-67a** [all] (owner, 2026-12-15, to the lead) The private answers are encrypted for the
+  group chat of the event's hosts. A co-host who is a guest is a co-host like any other and reads
+  them. A co-host added later sees earlier answers only when a host shares them (as earlier
+  messages are shared); nothing is shared automatically. Starting point: Friedger's proposal
+  docs/hosts-answers.md (open-belfry/server PR #2). Contract and build to come.
+- **EV-67b** [all] (owner, 2026-12-15, to the lead) An application can be updated by its author:
+  new versions are accepted until the event ends. After applying, the person gets one e-mail
+  with the weeks/tickets and the PUBLIC answers only (the belfry never reads the private ones),
+  saying the private answers are stored encrypted, with a way to sign in and change them. The
+  applicant's own client keeps the private answers readable for the applicant (a copy encrypted
+  for them), so editing never needs the belfry to read them.
+- **EV-67c** [all] (owner, 2026-12-15, to the lead) A skill teaches agents to build such an
+  application process on a belfry and to handle personal data (what goes where, what never to
+  put in a prompt, a log, a join request or a clear e-mail).
 - **EV-68** [server] (owner, 2026-12-07, said to the lead) An offer in kind asks for 25, 50, 75
   or 100 % off (one step per volunteer shift: 1 shift 25 %, 4 shifts a free pass). This
   replaces 20, 40, 60, 100 (2026-12-05); offers made at an older step are approved at it.

@@ -184,6 +184,7 @@ def _read_sites(svc: Services, relay: Any, sign: Any) -> dict[str, dict[str, Any
     if not latest:
         return {}
     belfry_admins = set(apps.admin_pubkeys(svc))
+    namers = apps.name_givers(svc)  # the admins and their own agents
     channels = sorted(latest)
     meta = relay.query(
         [{"kinds": [39000, 39001], "#d": channels, "limit": 2 * len(channels)}], sign
@@ -214,12 +215,12 @@ def _read_sites(svc: Services, relay: Any, sign: Any) -> dict[str, dict[str, Any
         slug = str(conf.get("slug") or "").lower()
         if not conf.get("on") or not SLUG.match(slug) or slug in RESERVED:
             continue
-        # a nice address (no random end, not the channel's own id) only from a belfry admin
-        # (#issues 2026-11-15: no squatting names)
+        # a nice address (no random end, not the channel's own id) only from a belfry admin or
+        # an admin's own agent (#issues 2026-11-15: no squatting names; Xavier 2026-12-15)
         if (
             slug != ch
             and not RANDOM_END.search(slug)
-            and e["pubkey"] not in belfry_admins
+            and e["pubkey"] not in namers
             and e["pubkey"] != _groups_pubkey(svc)
             and e.get("created_at", 0) >= SLUG_RULE_SINCE
         ):

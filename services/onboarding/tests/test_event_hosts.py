@@ -173,3 +173,54 @@ def test_channels_keep_their_rules(rsvc, cw):
     with TestClient(create_app(rsvc)) as c:
         r = meta_post(c, boss, {"channel": "garden", "name": "Garden 2"})
         assert r.status_code == 200, r.text
+
+
+def test_an_agent_is_never_shown_as_a_host(rsvc, cw):
+    """EV-15 (Xavier, 2026-12-15): "agents should by default not show as a host"."""
+    from belfry_onboarding import community
+
+    ada = member(rsvc, "ada@belfry.test", "Ada")
+    bea = member(rsvc, "bea@belfry.test", "Bea")
+    bot = member(rsvc, "bot@belfry.test", "Helper")
+    owners = {pk(bot): pk(ada)}
+    rsvc.odoo.agent_owners = lambda: dict(owners)
+    make_event(cw, bot)
+    ev = events.load(rsvc, D)
+    assert ev.hosts == {pk(bot)}  # the agent keeps its creator's powers
+    assert events.shown_hosts(rsvc, ev) == [pk(ada)]  # its owner is shown instead
+    cohost(cw, bea)
+    ev = events.load(rsvc, D)
+    assert events.shown_hosts(rsvc, ev) == [pk(bea)]  # co-hosts first; not the agent
+    with TestClient(create_app(rsvc)) as c:
+        got = call(c, bea, "GET", f"/{D}").json()
+        assert [h["pubkey"] for h in got["hosted_by"]] == [pk(bea)]
+        assert pk(bot) in {h["pubkey"] for h in got["hosts"]}
+    # an agent nobody owns and no co-host: nobody is named (never the agent)
+    owners.clear()
+    owners[pk(bot)] = ""
+    cw.put(cw.gkey, 9001, [["h", GROUP], ["p", pk(bea)]])
+    assert events.shown_hosts(rsvc, events.load(rsvc, D)) == []
+    assert community.people_html(rsvc, []) is not None
+
+
+def test_an_admins_agent_gives_an_event_a_plain_address(rsvc, cw):
+    """Xavier, 2026-12-15: agents of admins may give a plain address; others keep -xxxx."""
+    from belfry_onboarding import apps
+
+    boss = member(rsvc, "boss@belfry.test", "Boss")
+    ada = member(rsvc, "ada@belfry.test", "Ada")
+    bot = member(rsvc, "bot@belfry.test", "Helper")
+    owners = {pk(bot): pk(boss)}
+    rsvc.odoo.agent_owners = lambda: dict(owners)
+    cw.belfry_admins = {pk(boss)}
+    make_event(cw, bot)
+    apps._admin_keys.update(at=1e18, keys={pk(boss)})
+    try:
+        with TestClient(create_app(rsvc)) as c:
+            r = call(c, bot, "PUT", f"/{D}/slug", {"slug": "summer-week-1"})
+            assert r.status_code == 200, r.text
+            owners[pk(bot)] = pk(ada)  # its owner is no admin: the rule for everyone again
+            r = call(c, bot, "PUT", f"/{D}/slug", {"slug": "summer-week-2"})
+            assert r.status_code == 403 and r.json()["error"] == "admins_only"
+    finally:
+        apps._admin_keys.update(at=0.0, keys=set())

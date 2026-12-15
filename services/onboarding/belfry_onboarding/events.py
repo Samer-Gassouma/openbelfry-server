@@ -1016,10 +1016,32 @@ def _known(found: dict[str, str], pubkey: str) -> str:
     return "" if name == UNKNOWN else name
 
 
+def agent_keys(svc: Services) -> dict[str, str]:
+    """Every agent here → its owner's key ("" for an agent nobody owns): members' own agents
+    (tier agent) and agents that joined as guests (guest_agent)."""
+    out: dict[str, str] = {}
+    owners = getattr(svc.odoo, "agent_owners", None)
+    if owners is not None:
+        out.update(owners())
+    try:
+        rows = svc.odoo.search_read(
+            "belfry.pass", [["state", "=", "active"]], ["keycast_pubkey", "tier", "guest_agent"]
+        )
+    except Exception:  # noqa: BLE001 — the members' agents are enough
+        rows = []
+    for r in rows:
+        k = r.get("keycast_pubkey")
+        if k and (r.get("tier") == "agent" or r.get("guest_agent")):
+            out.setdefault(k, "")
+    return out
+
+
 def shown_hosts(svc: Services, ev: Event) -> list[str]:
     """Who the event says it is hosted by: its creator and the co-hosts put in with the admin
     role. Not everyone who can moderate it (the relay's own keys and the belfry's admins are
-    admins of every group), and never the belfry's service keys."""
+    admins of every group), never the belfry's service keys, and never an agent (EV-15): an
+    event an agent made shows its co-hosts, or the agent's owner when it has none. The agent
+    keeps its creator's powers (``Event.hosts``)."""
     from . import checkin, community
 
     try:
@@ -1031,7 +1053,18 @@ def shown_hosts(svc: Services, ev: Event) -> list[str]:
         by_role = set()
     service = {checkin.groups_pubkey(svc), community.belfry_pubkey(svc.settings)}
     keys = [ev.creator, *sorted(by_role - {ev.creator})]
-    return [k for k in keys if k and k not in service]
+    keys = [k for k in keys if k and k not in service]
+    try:
+        agents = agent_keys(svc)
+    except Exception as exc:  # noqa: BLE001 — not known: shown as before
+        log.warning("events %s: agents unknown: %s", ev.d, exc)
+        return keys
+    people = [k for k in keys if k not in agents]
+    if not people:
+        owner = agents.get(ev.creator, "")
+        if owner and owner not in service:
+            people = [owner]
+    return people
 
 
 def domain(svc: Services) -> str:
@@ -2633,9 +2666,9 @@ def register(app: FastAPI) -> None:
         # characters, so nobody squats a name (#issues 2026-11-15)
         from . import apps
 
-        if not re.search(r"-[a-z0-9]{4}$", slug) and caller not in apps.admin_pubkeys(s):
+        if not re.search(r"-[a-z0-9]{4}$", slug) and caller not in apps.name_givers(s):
             raise ApiError(
-                403, "admins_only", "Only the belfry's admins choose an event's address."
+                403, "admins_only", "Only the belfry's admins and their agents choose an event's address."
             )
         if not store(s).claim(ev.d, slug):
             raise ApiError(409, "taken", "Another event has that URL.")
