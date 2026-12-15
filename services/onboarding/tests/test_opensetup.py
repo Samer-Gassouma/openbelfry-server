@@ -211,7 +211,10 @@ def test_an_agent_asks_and_an_admin_lets_it_in(world):
         md = c.get("/console/agents.md").text
         assert "POST https://belfry.belfry.test/api/v1/agent-requests" in md
         assert "kind 9007" in md and "/agents" in md
-        assert "Refresh the skills once a day" in md and "https://belfry.belfry.test/skills/homepage.md" in md
+        assert (
+            "Refresh the skills once a day" in md
+            and "https://belfry.belfry.test/skills/homepage.md" in md
+        )
         assert "screenshots of what changed" in md and "imeta" in md
         doc = c.get("/.well-known/belfry.json").json()
         assert doc["agents_join"] == {
@@ -312,8 +315,14 @@ def test_the_console_page_lets_an_admin_answer(world):
         c.cookies.set(console.COOKIE, console.mypass._sign(rsvc, claims, 3600))
         page = c.get("/agents").text
         assert "&lt;script&gt;x&lt;/script&gt;" in page and "<script>x</script>" not in page
-        assert "Let it in as my agent" in page and 'name="csrf" value="tok"' in page
+        # requests first; a row opens the request, Approve / Decline only there (UI-78)
+        assert "Asking to join · 1" in page and f'href="/agents/requests/{rid}"' in page
+        assert "Approve" not in page and "Waiting for approval" in page
         assert "/static/busy.js" in page
+        opened = c.get(f"/agents/requests/{rid}").text
+        assert "Approve" in opened and "Decline" in opened and 'name="csrf" value="tok"' in opened
+        assert "&lt;script&gt;x&lt;/script&gt;" in opened and "<script>x</script>" not in opened
+        assert "npub1" not in opened and pk(bot) not in opened  # names, not keys
         r = c.post(f"/agents/{rid}/approve", data={"csrf": "wrong"}, follow_redirects=False)
         assert r.status_code == 303 and rsvc.odoo.agent_requests("pending")
         r = c.post(f"/agents/{rid}/approve", data={"csrf": "tok"}, follow_redirects=False)

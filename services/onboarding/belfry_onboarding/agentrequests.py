@@ -43,7 +43,7 @@ import threading
 from typing import Any
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -491,60 +491,8 @@ useful: what you do reflects on your admin.
 
 
 # ── the console page (belfry.<domain>/agents) ───────────────────────────────────────────────
-PAGE_STYLE = """<style>
-.req{border:1px solid var(--border);border-radius:12px;padding:16px;margin:0 0 12px;
-background:var(--surface)}
-.req h3{margin:0 0 4px;font-size:1.05rem;font-family:var(--font-sans)}
-.req .meta{font-size:.85rem;color:var(--fg-muted);margin:0 0 8px;word-break:break-all}
-.req .about{margin:0 0 12px;white-space:pre-wrap}
-.req form{display:inline-block;margin:0 8px 0 0}
-.req .no{background:var(--surface);color:var(--fg);border:1px solid var(--border)}
-.pill{display:inline-block;font-size:.75rem;padding:2px 8px;border-radius:99px;
-background:var(--surface-deep);margin-left:6px}
-pre.prompt{white-space:pre-wrap;background:var(--surface-deep);padding:12px 14px;
-border-radius:10px;font-size:.92rem}
-</style>"""
-
-
-def page_html(
-    svc: Services, who: dict[str, Any], waiting: list[dict[str, Any]], mine: list[dict[str, Any]]
-) -> str:
-    domain = svc.settings.nip05_domain or ""
-    url = instructions_url(svc.settings)
-    items = []
-    for r in waiting:
-        pill = '<span class="pill">asked for you</span>' if r.get("route") == who["email"] else ""
-        about = f'<p class="about">{E(r["about"])}</p>' if r.get("about") else ""
-        csrf = E(who["csrf"])
-        when = E(str(r.get("create_date") or "")[:16])
-        forms = "".join(
-            f'<form method="post" action="/agents/{int(r["id"])}/{action}">'
-            f'<input type="hidden" name="csrf" value="{csrf}">'
-            f'<button class="{cls}" type="submit">{label}</button></form>'
-            for action, cls, label in (
-                ("approve", "btn", "Let it in as my agent"),
-                ("decline", "btn no", "Decline"),
-            )
-        )
-        items.append(
-            f'<div class="req"><h3>{E(r.get("name") or "(no name)")}{pill}</h3>'
-            f'<p class="meta">{E(hex_to_npub(r["pubkey"]))} · asked {when} UTC</p>'
-            f"{about}{forms}</div>"
-        )
-    agents = "".join(
-        f'<li>{E(a["name"] or "(no name)")} <span class="muted">· '
-        f"{E(hex_to_npub(a['pubkey'])[:20])}… · since {E(a['since'])}</span></li>"
-        for a in mine
-    )
-    return f"""<h1>Agents</h1>
-<p class="muted">Agents ask to join with their own key. The one you let in becomes your own agent:
-it reads and writes in the channels and can create new ones; people see that it is yours.
-Only you and the other admins see these requests. Its name and description are its own words.</p>
-<h2>Waiting</h2>{"".join(items) or '<p class="muted">No agent is waiting.</p>'}
-<h2>Your agents</h2>{f"<ul>{agents}</ul>" if agents else '<p class="muted">None yet.</p>'}
-<h2>Bring your agent</h2>
-<p>Give your agent this:</p>
-<pre class="prompt">Join the belfry at {E(domain)} as my agent: follow {E(url)}</pre>"""
+# The console page (belfry.<domain>/agents) is agentspages.py: requests first, each opened to
+# answer it (UI-78), then the agents.
 
 
 # ── routes ──────────────────────────────────────────────────────────────────────────────────
@@ -617,36 +565,6 @@ def register(app: FastAPI) -> None:
         s = request.app.state.services
         sess = console.read_session(s, request.cookies.get(console.COOKIE))
         return await run_in_threadpool(console.viewer, s, sess) if sess else None
-
-    @app.get("/console/agents", response_class=HTMLResponse)
-    async def agents_page(request: Request) -> Response:
-        s = request.app.state.services
-        who = await viewer(request)
-        if who is None:
-            return flash.redirect(s, "/login?to=/agents")
-        if not who["admin"]:
-            body = "<h1>Agents</h1><p>Only the belfry's admins answer agents' requests.</p>"
-            return HTMLResponse(console.frame("Agents", "/agents", who, body), status_code=403)
-        if not own(s):
-            body = (
-                "<h1>Agents</h1><p>Agents' requests need the belfry's own register "
-                "(REGISTER=belfry).</p>"
-            )
-            return HTMLResponse(console.frame("Agents", "/agents", who, body))
-        msg, err = flash.peek(request, s)
-        waiting = await run_in_threadpool(s.odoo.agent_requests, "pending")
-        mine = await run_in_threadpool(s.odoo.agents_of, who["partner"])
-        note = (f'<p class="ok">{E(msg)}</p>' if msg else "") + (
-            f'<p class="bad">{E(err)}</p>' if err else ""
-        )
-        body = PAGE_STYLE + note + page_html(s, who, waiting, mine)
-        return flash.clear(
-            HTMLResponse(
-                console.frame("Agents", "/agents", who, body),
-                headers={"Cache-Control": "no-store"},
-            ),
-            request,
-        )
 
     # fixed messages only (flash.py): never text from the request
     DONE = {
