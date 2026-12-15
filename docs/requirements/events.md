@@ -210,3 +210,26 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   `GET /events/<link>/applications`, deciding with `/decide`.
 - **EV-78** [server] Deciding an application needs a host's own key (an app); a host's website
   session may read, comment and react, never decide.
+
+- **EV-79** [all] An application is a private conversation between the applicant and the
+  event's hosts (creator + co-hosts): its own private group, end-to-end encrypted like any
+  private group (the answers, the comments, the reactions); the belfry can't read it. Owner,
+  2026-12-15: "application is basically a private thread with the co-hosts (so a dedicated
+  group) so it should be encrypted, same for responses." Replaces the readable thread of EV-74.
+- **EV-80** [web] Hosts approve and decline from the community's website too (status, the list,
+  Approve / Decline); the encrypted conversation opens in the web chat. Owner, 2026-12-15:
+  "approving or declining should be able to do from the website as well." Replaces EV-78.
+- **EV-81** [all] Co-hosts ask the participants questions, part of applying like the
+  agreements: a short answer, a long answer, or a list of options (one or several answers),
+  each with a "required" switch. A question added later, or to someone already approved, is
+  asked in their private conversation; hosts see who hasn't answered. Answers live only in the
+  encrypted conversation. Owner, 2026-12-15: "Add the option for co-hosts to ask a question to
+  the participants which should be part of the application process (like agreements), People
+  who have not responded (or questions that come after one has been approved). A question is
+  either a simple input, a textarea, or a list of options (with one or multiple answers
+  possible) and a toggle for required. Those questions should be part of the private
+  conversation between the participant / applicant and the co-hosts."
+- **EV-82** [all] Questions may ask private details (phone, diet, allergies, arrival…): the
+  answers are end-to-end encrypted. The conversations are NOT deleted automatically after the
+  event (owner, 2026-12-15, answering "may the questions ask private details?" yes, and "delete
+  each conversation 30 days after the event?" no).
