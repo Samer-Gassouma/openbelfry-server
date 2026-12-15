@@ -16,7 +16,7 @@ key of belfry.json) on the community relay: ``picture`` (the logo), ``banner`` (
   line under the name on the default homepage.
 - ``POST /api/branding``: NIP-98 by an admin, any of ``logo``, ``cover`` (https URLs, "" clears),
   ``primary``, ``secondary`` (``#rrggbb``, "" clears), ``description`` (plain text, at most 500
-  characters, "" clears). The profile is republished with the rest
+  characters, "" clears), ``background`` (``"drawing"`` the default, or ``"none"``). The profile is republished with the rest
   of it kept.
 """
 
@@ -48,7 +48,11 @@ FIELDS = {
     "primary": "primary_color",
     "secondary": "secondary_color",
     "description": "about",
+    # the drawing of the belfry and its houses behind the apps on wide screens, or none
+    # (Branding canvas, Xavier's go 2026-12-15): "drawing" (default) | "none"
+    "background": "belfry_background",
 }
+BACKGROUNDS = ("drawing", "none")
 DEFAULT_DESCRIPTION = "A sovereign community with its own server and communication infrastructure"
 
 _cache: dict[str, Any] = {"at": 0.0, "profile": {}, "created_at": 0}
@@ -160,6 +164,8 @@ def colors(primary: str, secondary: str) -> dict[str, dict[str, str]]:
 def _view(profile: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {k: str(profile.get(v) or "") for k, v in FIELDS.items()}
     out["name"] = str(profile.get("name") or "")
+    if out["background"] not in BACKGROUNDS:
+        out["background"] = "drawing"
     if out["primary"] or out["secondary"]:  # nothing set: each app keeps its own look
         out["colors"] = colors(out["primary"], out["secondary"])
     return out
@@ -206,12 +212,16 @@ def _clean(data: dict[str, Any]) -> dict[str, str]:
             raise ApiError(400, "invalid", f"{k}: an https:// address of an image.")
         if k == "description" and len(v) > 500:
             raise ApiError(400, "invalid", "description: at most 500 characters.")
+        if k == "background" and v and v not in BACKGROUNDS:
+            raise ApiError(400, "invalid", 'background: "drawing" or "none".')
         if k in ("primary", "secondary") and v and not COLOR.match(v):
             raise ApiError(400, "invalid", f"{k}: a colour as #rrggbb.")
         change[k] = v.lower() if k in ("primary", "secondary") else v
     if not change:
         raise ApiError(
-            400, "invalid_json", 'Send any of {"logo","cover","primary","secondary","description"}.'
+            400,
+            "invalid_json",
+            'Send any of {"logo","cover","primary","secondary","description","background"}.'
         )
     return change
 

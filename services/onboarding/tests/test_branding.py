@@ -71,8 +71,10 @@ def test_admins_brand_the_belfry_in_its_own_profile(world):
             "primary": "",
             "secondary": "",
             "description": "Our place",
+            "background": "drawing",
             "name": "Belfry",
         }
+        assert post(c, ada, "/api/branding", {"background": "stars"}).status_code == 400
         want = {
             "logo": "https://blossom.belfry.test/logo.png",
             "cover": "https://blossom.belfry.test/cover.jpg",
