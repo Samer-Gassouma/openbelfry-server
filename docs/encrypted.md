@@ -150,7 +150,8 @@ its key; every device can fetch both.
 ## 6. Messages, kind 8572
 
 The rumor is unchanged: the real event, unsigned, `pubkey` = the account. In a people
-conversation kinds 14, 15, 7, 5, 1301 as today. In a private group **every** event of the
+conversation kinds 14, 15, 7, 5, 1301 as today. In Notes to myself (the conversation of one
+person) also the to-do kinds 2100–2103: personal to-dos (§30). In a private group **every** event of the
 group: messages, replies, reactions, edits, deletions, files, to-dos, events, polls, pins,
 labels (9, 1111, 7, 1010, 5, 2100–2103, 31923, 1068, 1018, 1985, …).
 
@@ -775,3 +776,24 @@ in a browser" for `Chat`), never "A device". Under it: the app when the name is 
 date AND time it signed in (`created_at`, the viewer's time zone), and when it was last active
 (`last_activity`). Each row but this device's own has Remove (§7.6). Other people's devices
 stay a person and a count.
+
+
+## 30. Personal to-dos (2026-12-15)
+
+Xavier, 2026-12-15, answering whether a to-do may belong to no channel ("To-dos for you" + on
+wide screens): "yes for personal todos". No new kind and no new place: a personal to-do is the
+usual to-do (kind 2100 with its title, and 2101–2103 for claim / done / comments, as in a
+channel) carried as a rumor inside **Notes to myself** (§4: the conversation of one person,
+format 3, one 8572 copy to the account, the sender's own key). So it is end-to-end encrypted,
+on every device of the person, and the belfry can't read it.
+
+- The rumor has no `h` tag (it is in no group); 2101–2103 point at the 2100 with `e` as in a
+  channel. A personal to-do is always the person's own: it is never assigned to someone else
+  (no `p` other than the person) and nobody else sees it.
+- Apps show it in "To-dos for you" with "Just me" where a channel's name goes, and in the
+  Notes conversation as a to-do card. Moving a personal to-do into a channel = a new 2100 in
+  that channel and a 2102 (done) or 5 (deleted) on the personal one: not done in this round.
+- Format 1 belfries (none today) or a person with no list: no personal to-dos (the + then
+  only offers channels).
+- Readers that don't know it (older builds) ignore unknown rumor kinds in a people
+  conversation; they show nothing, they don't break.

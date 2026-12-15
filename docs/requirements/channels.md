@@ -278,3 +278,8 @@ home.
   Link previews: such a note carries the sender-built preview tags exactly as a kind 9 does, and
   readers show them the same way, under the same limits (never in an encrypted conversation or a
   private group; `["preview","none"]` when dismissed).
+
+
+- **CH-102** [all] A to-do may belong to no channel: a personal to-do, only for its maker,
+  end-to-end encrypted in Notes to myself (docs/encrypted.md §30). The + of "To-dos for you"
+  offers "Just me" first, then channels. Owner, 2026-12-15: "yes for personal todos".
