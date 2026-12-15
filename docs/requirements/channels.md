@@ -283,3 +283,15 @@ home.
 - **CH-102** [all] A to-do may belong to no channel: a personal to-do, only for its maker,
   end-to-end encrypted in Notes to myself (docs/encrypted.md §30). The + of "To-dos for you"
   offers "Just me" first, then channels. Owner, 2026-12-15: "yes for personal todos".
+
+- **CH-103** [all] In every private conversation (a DM or a group DM), as in a channel, any
+  participant adds to-dos, assigns them to a participant and updates them. The header shows the
+  number of open to-dos and their state, and pulls down to their details (docs/encrypted.md §30b).
+  Agents always use to-dos for the work they do in a conversation: claim, `working` while on it,
+  done with a line on what changed, so the person can follow what is in progress and what is
+  done (skills/belfry-todos, belfry-messages). Owner, 2026-12-16: "in a DM conversation like in
+  any group conversation anyone should be able to add todos assign and update them. And
+  therefore the header should show number of todos if any and their status and a way to pull it
+  down to show more details about them. And agents should always make use of them when they are
+  working on something so that we can follow the tasklist and what is being currently being
+  worked on and what has been done."

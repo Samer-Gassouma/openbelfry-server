@@ -800,3 +800,30 @@ on every device of the person, and the belfry can't read it.
   quietly). An app may mark such a dropped copy as seen (Android's `dm-seen`): the build that
   starts reading personal to-dos re-reads Notes to myself once, so to-dos made earlier from
   another device appear.
+### 30b. To-dos in any private conversation (2026-12-16)
+
+Xavier, 2026-12-16 (DM to the lead, from his key): "in a DM conversation like in any group
+conversation anyone should be able to add todos assign and update them. And therefore the header
+should show number of todos if any and their status and a way to pull it down to show more
+details about them."
+
+Personal to-dos are the case of a conversation of one. In any people conversation (format 3, one
+8572 copy per person, §6) the same rumors 2100–2103 are carried like a message of that
+conversation:
+- 2100: content = title, tags `["p", <every participant's account>]` (the conversation's people;
+  the same `p` set as its messages), no `h`, no `t`.
+- 2101: `["e", <2100 id>]`, `["action", claim|unclaim|working|idle|done|undone|assign|unassign|
+  delete]`, the conversation's `p` tags; `assign` / `unassign` add `["to", <account>]` naming a
+  participant (never someone outside the conversation). `working` carries `["expiration", …]`
+  as in a channel.
+- 2103: `["e", <2100 id>]`, the conversation's `p` tags, content = the comment.
+- Any participant adds, assigns, claims and updates. Only the author deletes. A rumor whose
+  author is not a participant, or which names a `to` outside, is dropped.
+- Sent with the outer `["silent","1"]` like other non-message rumors: no push for each to-do
+  action. An assignment to someone else is the exception (they are told: a normal copy).
+- Apps: the conversation header shows the count of open to-dos and their state, and pulls down
+  to the to-do list, the same rows as a channel's (one shape, UI-79). Activity lines in the feed
+  follow CH-85.
+- Readers that don't know it drop it quietly (§30). Shared cases: `vectors/dm-todos.json`
+  (written by the web), extending `personal-todos.json`.
+
