@@ -816,6 +816,8 @@ conversation:
   delete]`, the conversation's `p` tags; `assign` / `unassign` add `["to", <account>]` naming a
   participant (never someone outside the conversation). `working` carries `["expiration", …]`
   as in a channel.
+- A 2100 may carry `["due", <unix seconds>]`, as a channel's to-do does (docs/one-shape.md);
+  the due tag lives on the 2100 only.
 - 2103: `["e", <2100 id>]`, the conversation's `p` tags, content = the comment.
 - Any participant adds, assigns, claims and updates. Only the author deletes. A rumor whose
   author is not a participant, or which names a `to` outside, is dropped.
