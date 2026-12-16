@@ -305,3 +305,9 @@ screen and every review starts from these rules; UI-71 is their first statement.
   more than one account, scanning such a code (from Apps or from any scanner in the app) first
   shows the list of accounts and asks which one the app is for; with one account that step is
   skipped. (Owner, 2026-12-14; boards to come, nothing built.)
+- **UI-87** [all] A community sets its own backdrop for the chat (the picture behind the town and
+  the empty screens), in place of Belfry's pencil drawing of the belfry: one picture for light
+  and one for dark, each in a wide and a tall form, set by the belfry's admins; "none" stays
+  possible. Web, iPhone and Android use the same setting. Owner, 2026-12-16: "Yes for backdrop
+  setting" (asked by the votc community: its valley scene instead of the pencil belfry). Canvas
+  first; the setting's wire is written in a contract before any platform builds it.

@@ -295,3 +295,8 @@ home.
   down to show more details about them. And agents should always make use of them when they are
   working on something so that we can follow the tasklist and what is being currently being
   worked on and what has been done."
+
+- **CH-104** [all] A to-do marked done stays in the to-do lists (a conversation's pulled list,
+  a channel's To-dos, To-dos for you) until midnight of the day it was done, in the viewer's
+  time zone, under "Done today"; after that only its activity line and its own screen keep it.
+  Owner, 2026-12-16: "Done todos shown till midnight sounds good to me."
