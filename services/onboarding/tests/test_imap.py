@@ -45,10 +45,22 @@ def im(m, monkeypatch, tmp_path):  # noqa: F811
     held: dict = {}
 
     def doveadm(svc, command, params):
+        if command in ("mailboxList", "expunge", "mailboxDelete"):
+            # Dovecot finds the mailbox through the userdb: unknown there, nothing is done
+            if imap.userdb_answer(svc, {"user": params["user"]})[0] != "ok":
+                raise RuntimeError("User doesn't exist")
         calls.append((command, params))
         if command == "mailboxCryptokeyGenerate":
-            # what Dovecot's userdb is told while it makes the keys
-            held["during"] = imap.userdb_answer(svc, {"user": params["user"]})
+            # what Dovecot's userdb is told while it makes the keys: asked from another thread,
+            # as Dovecot asks over HTTP (a lock held across doveadm would hang here)
+            import threading
+
+            t = threading.Thread(
+                target=lambda: held.update(during=imap.userdb_answer(svc, {"user": params["user"]}))
+            )
+            t.start()
+            t.join(5)
+            assert not t.is_alive(), "the userdb lookup hung while the keys were made"
         if command == "mailboxList":
             return [{"mailbox": "INBOX"}, {"mailbox": "hello@belfry.test"}]
         return []

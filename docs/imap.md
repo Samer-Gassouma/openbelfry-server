@@ -59,7 +59,10 @@ The belfry keeps a mailbox only for members who turn it on, **encrypted** with D
   "waiting" (its public key only) and filled in the next time any working password logs in
   (or at once, when the member types a working one: `unlock`). The API says which.
 - **Turning off deletes the mailbox:** the password rows (and so every wrapped secret) are
-  deleted first, which makes the mailbox unreadable for good; then the folders are deleted.
+  deleted first, which makes the mailbox unreadable for good; then the folders are deleted
+  (best effort). What stays in the volume is the mailbox's directory with empty indexes and its
+  private key sealed by the deleted secret: nothing readable. Removing those directories is
+  for later (§10).
 - Deleting the last working password is refused (the mailbox would be lost): turn mail apps off
   instead.
 - On disk the mailbox lives under a random name (`m<16 hex>`), not the member's name or key.
@@ -72,7 +75,7 @@ disk; a login with the right password reads it; a wrong password is refused.
 
 - Made by the belfry, shown **once**: `xxxxx-xxxxx-xxxxx-xxxxx` (letters and digits without the
   look-alikes). The first group names the password (its id, not secret); the other 15
-  characters (75 bits) are the secret. Typed with or without the dashes, any case.
+  characters (about 74 bits) are the secret. Typed with or without the dashes, any case.
 - Named by the member ("Thunderbird on the laptop"), listed with the date made and last used,
   deletable one by one. Apps list them next to the member's devices.
 - At most 10 per member.
@@ -167,7 +170,8 @@ Image `dovecot/dovecot:2.3.21` (Debian; has `mail_crypt`, Lua auth and Pigeonhol
 
 1. **devops:** open **993, 465 and 587** (TCP, IPv4 and IPv6) in the box's Hetzner firewall.
    Nobody else does this.
-2. An admin: console → **Mail apps** → Turn on (or on the box: `IMAP=1` in `infra/.env`, then
+2. An admin: console → **Mail apps** (`belfry.<domain>/mail-apps`; not in the menu yet: there
+   is no canvas board for it) → Turn on (or on the box: `IMAP=1` in `infra/.env`, then
    `belfry apply`). The console writes `BELFRY_IMAP` through the setup page's pending settings;
    the host applies it (profile `imap`: containers `dovecot` and `mail-submit`, volume
    `imap-mail`).
@@ -178,19 +182,32 @@ encrypted) and come back when it is turned on again.
 
 ## 9. What is proven, what is not
 
-Proven on the belfry.brussels box on side ports (loopback only, removed afterwards), Dovecot
-2.3.21 with this design's `mail_crypt` settings, Lua passdb/userdb asking an HTTP stub:
-key generation through doveadm's HTTP API with the secret given only by the userdb during that
-call; LMTP delivery without the secret; no plaintext on disk; IMAP login with the password reads
-the mail; a wrong password is refused; a Sieve-filed group folder made by LMTP without the secret
-(the folder key is made with the public key only) and read after login; deleting folders
-through doveadm's API.
+Proven on the belfry.brussels box (isolated Docker network, no published ports, everything
+removed afterwards), with **this branch's code and files**: the real `infra/imap/` files
+(`start.sh`, `dovecot.conf`, `belfry.lua`, `belfry.sieve`) in `dovecot/dovecot:2.3.21`, the real
+`imap.py` / `mail.submit` in the belfry-onboarding image behind a stand-in app (fake register,
+names and outgoing SMTP), the real `mailsubmit.py`, a self-signed certificate in Caddy's layout:
 
-Not proven: the whole stack together on a real belfry (onboarding ↔ Dovecot on the Docker
-network, Caddy's certificate on 993, the submission listener with a real mail app, a real
-provider sending a group reply), behaviour under load, the `start.sh` certificate reload.
+- turning on makes the keys through doveadm's API while the userdb hands out the secret only for
+  that call; a waiting second password is refused, then works once the first one logged in;
+- LMTP delivery to the inbox and, through the Sieve rule, to a group's folder, made without the
+  secret; a sender's own `X-Belfry-Folder` header removed; no plaintext in the volume or the
+  store;
+- IMAP on 993 with the password reads both folders; a wrong password is refused; 143 closed;
+- submission: 465 TLS sends as the member's own address through `mail.submit`; 587 offers no
+  AUTH before STARTTLS; another member's From refused with 550 5.7.1; a wrong password 535;
+- turning off: passwords gone, login refused, messages gone.
+
+Two bugs were found this way and fixed (with tests): the API held the store's lock while doveadm
+asked the userdb, which waited for the same lock (doveadm gave up after 30 s); and turning off
+forgot the mailbox before deleting its folders, so Dovecot no longer knew it.
+
+Not proven: a real belfry (real register, Caddy's real certificate and its six-hourly reload, a
+member's real address on several domains), a real mail app (Thunderbird, Apple Mail), a group
+reply through a real provider and its sent card in the chat, behaviour under load, a real
+unverified sender left out.
 
 ## 10. Later
 
-Flag sync with the chat; unverified senders' folder for stewards; private groups (would need
+Removing a turned-off mailbox's directory; flag sync with the chat; unverified senders' folder for stewards; private groups (would need
 the mail app to be a device); older mail; quotas per mailbox; an app screen (canvas first).

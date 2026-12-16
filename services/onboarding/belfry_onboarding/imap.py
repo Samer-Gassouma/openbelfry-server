@@ -140,6 +140,10 @@ class Store:
                 (account, box, int(time.time())),
             )
 
+    def drop_passwords(self, account: str) -> None:
+        with self.lock:
+            self._db.execute("DELETE FROM passwords WHERE account = ?", (account,))
+
     def drop(self, account: str) -> None:
         """Passwords first: without them the mailbox can never be opened again."""
         with self.lock:
@@ -570,6 +574,14 @@ def status(svc: Services, account: str) -> dict[str, Any]:
     return out
 
 
+_member_locks: dict[str, threading.Lock] = {}
+
+
+def _member_lock(account: str) -> threading.Lock:
+    with _lock:
+        return _member_locks.setdefault(account, threading.Lock())
+
+
 def api(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]:
     from . import whois
     from .holder_invites import ApiError
@@ -585,7 +597,9 @@ def api(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]:
         raise ApiError(403, "not_member", "Mail apps are for members.")
     action = str(data.get("action") or "status")
     st = store(svc)
-    with st.lock:
+    # one change at a time per member; never the store's own lock, which Dovecot's userdb
+    # lookup needs while doveadm makes the keys
+    with _member_lock(caller):
         box = st.box(caller)
         if action == "status":
             return status(svc, caller)
@@ -617,8 +631,11 @@ def api(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]:
         if not box:
             raise ApiError(409, "not_on", "Mail apps are off for you.")
         if action == "off":
-            st.drop(caller)
+            # the passwords first: from here the mailbox can never be opened again; the box
+            # stays known until its folders are deleted (doveadm asks the userdb for it)
+            st.drop_passwords(caller)
             wipe(svc, box)
+            st.drop(caller)
             log.info("imap: a member turned mail apps off; their mailbox is deleted")
             return {"on": False, "deleted": True}
         rows = st.passwords(caller)
