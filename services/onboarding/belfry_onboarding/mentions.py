@@ -312,9 +312,12 @@ def digest(
     community up top (people are in several), no grey page or framed card, the mentions grouped
     per channel (its name a link) with a thin bar in the community's colour, a Reply link under
     each, links, channels and #topics clickable, no big button."""
-    from . import branding, followers
+    from . import branding, followers, mailtheme
 
-    color = branding.primary()
+    lk = mailtheme.look(svc.settings)
+    lk = lk if lk.custom else None  # the community's own look (SRV-89), else Belfry's
+    color = lk.link if lk else branding.primary()
+    grey, faint = (lk.muted, lk.muted) if lk else ("#71717a", "#a1a1aa")
     chat = f"https://chat.{svc.settings.nip05_domain}/"
     n = len(evs)
     hello = f"Hello {name}".strip() if name else "Hello"
@@ -324,14 +327,15 @@ def digest(
         groups.setdefault(_tag(e, "h"), []).append(e)
     h: list[str] = []
     t: list[str] = [community, "", intro]
-    h.append(branding.mail_header(community, chat))
+    if lk is None:
+        h.append(branding.mail_header(community, chat))
     h.append(f'<p style="margin:0 0 16px;">{E(intro)}</p>')
     for channel, items in groups.items():
         label = followers.channel_label(svc, channel)
         curl = f"{chat}#/c/{quote(channel)}"
         h.append(
             f'<div style="margin:18px 0 6px;"><a href="{E(curl)}" style="font-size:13px;'
-            f'font-weight:600;color:#71717a;text-decoration:none;">{E(label)}</a></div>'
+            f'font-weight:600;color:{grey};text-decoration:none;">{E(label)}</a></div>'
         )
         t += ["", f"{label} ({curl})"]
         for e in items:
@@ -353,18 +357,22 @@ def digest(
             f'style="color:{color};">{E(more)}</a></p>'
         )
         t += ["", f"{more} {chat}"]
-    h.append(
-        '<p style="font-size:12px;color:#a1a1aa;margin:24px 0 0;">'
+    own = (
         f"You get these {E(SAID[freq])}. "
-        f'<a href="{E(links[other])}" style="color:#a1a1aa;">{E(other.capitalize())} instead</a> · '
-        f'<a href="{E(links["off"])}" style="color:#a1a1aa;">Stop them</a></p>'
+        f'<a href="{E(links[other])}" style="color:{faint};">{E(other.capitalize())} instead</a> · '
+        f'<a href="{E(links["off"])}" style="color:{faint};">Stop them</a>'
     )
+    if lk is None:
+        h.append(f'<p style="font-size:12px;color:{faint};margin:24px 0 0;">{own}</p>')
     t += [
         "",
         "-- ",
         f"You get these {SAID[freq]}. {other.capitalize()} instead: {links[other]} · "
         f"Stop them: {links['off']}",
     ]
+    if lk is not None:
+        t.append(mailtheme.footer_text(lk))
+        return mailtheme.shell(lk, "".join(h), own, chat), "\n".join(t) + "\n"
     body = (
         "<div style=\"padding:16px 18px;max-width:600px;font-family:-apple-system,'Segoe UI',"
         'Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#18181b;">'

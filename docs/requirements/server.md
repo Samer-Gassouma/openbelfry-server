@@ -297,3 +297,10 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   their own unique URL"). Older preview links redirect to it. A host exists only for a site
   whose key this belfry knows (its own key, an account); the certificate is made at the first
   visit and only for such a host.
+- **SRV-89** [server] A belfry's mails take the community's own look, without Belfry's name: when
+  the belfry has a theme folder of its own (a `theme.json` in infra/data/theme), every mail it
+  sends (codes and other system mails, follow confirmations, announcements, summaries, mention
+  digests) uses its colours (the light, or only, `:root` variables of `custom.css`), its logo
+  (`logo.png`; an SVG-only theme shows the name in text, mail apps don't show SVG) and its
+  `theme.json` footer line instead of Belfry's. A belfry without one keeps today's mails
+  unchanged (Xavier, 2026-12-16). One mail frame for all of them (`mailtheme.py`).

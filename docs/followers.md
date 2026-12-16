@@ -60,3 +60,27 @@ what)`, `what` = `monthly` | `weekly`, kept apart, so a Monday that is the 1st s
   follows the channel(s) of the guest's passes; the answer carries `"summary"`. When the address
   has an account and the device signs in to it (`session_key`), that account follows the
   channel the guest was reading. Not given: no follow (older clients unchanged).
+
+## In the community's look
+
+The follow mails, like every other mail of the belfry (SRV-89), take the community's look when
+it has a theme folder of its own (`belfry theme set DIR`: a `theme.json` in infra/data/theme).
+One frame, `mailtheme.py`, used by `mailer.py` (system mails), `followers.py` (confirmation,
+announcements, summaries) and `mentions.py` (the mention digest):
+
+- colours: the `:root` variables of `custom.css` outside any `@media` rule (`--bg`, `--fg`,
+  `--fg-muted`, `--border`, `--accent`, `--on-accent`, `--font-sans`, `--font-title`), over the
+  base theme's light ones. Only hex colours reach the mail (an alpha is laid on the page
+  colour); dark-mode rules are left out. No `--accent`: the branding's primary colour. No
+  `--on-accent`: black or white, whichever reads on the accent. Links take the accent only when
+  it reads on the page, else the text colour.
+- logo: `logo.png` (or `.jpg`) of the folder, served from `belfry.<domain>/theme/custom/`; an
+  SVG-only folder uses the branding's logo when that is a picture, else the community's name
+  in text (Gmail and Outlook don't show SVG). `"wordmark": true` leaves the name out next to it.
+- footer: `theme.json`'s `footer` line (`[words](https://…)` links; paths made absolute on the
+  website), in the HTML and the text part, under the mail's own lines (unsubscribe links).
+  Without a footer: "name · domain". No "Belfry" anywhere unless the community writes it.
+
+Without a theme folder of its own, every mail is byte for byte as before
+(`tests/test_mail_theme.py`). The page of a follow link that no longer works says "Subscribe
+again on the <name> website", linking `theme.json`'s `url`, else the website of the domain.

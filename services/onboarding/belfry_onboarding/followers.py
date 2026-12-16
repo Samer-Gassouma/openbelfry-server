@@ -109,6 +109,17 @@ def name(svc: Services) -> str:
     return theme.current().name or domain(svc)
 
 
+def website(svc: Services) -> str:
+    """The community's website: theme.json's url, else https://<domain>/."""
+    from . import theme
+
+    t = theme.current()
+    if t.custom and t.url.startswith("https://") and not any(c in t.url for c in ' "<>'):
+        return t.url
+    site = (svc.settings.site_url or "").rstrip("/")
+    return f"{site}/" if site else f"https://{svc.settings.nip05_domain}/"
+
+
 def link(svc: Services, token: str, choice: str = "") -> str:
     q = {"t": token} | ({"f": choice} if choice else {})
     return f"{base_url(svc)}/follow?{urllib.parse.urlencode(q)}"
@@ -356,7 +367,20 @@ def announcements(
 INK, MUTED, LINE, BG = "#1c1917", "#6b6460", "#e7e2d9", "#f4f0e8"
 
 
+def _look(svc: Services):
+    """The community's look for these mails, or None: Belfry's own look below (SRV-89)."""
+    from . import mailtheme
+
+    lk = mailtheme.look(svc.settings)
+    return lk if lk.custom else None
+
+
 def _shell(svc: Services, body: str, footer: str) -> str:
+    lk = _look(svc)
+    if lk is not None:
+        from . import mailtheme
+
+        return mailtheme.shell(lk, body, footer, base_url(svc) + "/")
     return f"""<div style="margin:0;padding:28px 12px;background:{BG};font-family:-apple-system,'Segoe UI',Inter,Arial,sans-serif;font-size:15px;line-height:1.55;color:{INK}">
 <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid {LINE};border-radius:12px;padding:28px">
 <p style="margin:0 0 20px;font:600 20px/1.2 Georgia,'Source Serif 4',serif;color:{INK}"><a href="{E(base_url(svc))}/" style="color:{INK};text-decoration:none">{E(name(svc))}</a></p>
@@ -366,17 +390,25 @@ def _shell(svc: Services, body: str, footer: str) -> str:
 </div>"""
 
 
+def _colors(svc: Services) -> tuple[str, str, str]:
+    """(muted, line, link) of the mails: the community's look, else Belfry's."""
+    lk = _look(svc)
+    return (lk.muted, lk.line, lk.link) if lk else (MUTED, LINE, "#a4532b")
+
+
 def footer(svc: Services, token: str, frequency: str, channel: str = GENERAL) -> str:
     """The digest's footer: the current frequency in bold, the others and unsubscribe as links."""
+    lk = _look(svc)
+    muted = lk.muted if lk else MUTED
     parts = []
     for choice in CHOICES:
         if choice == frequency:
             parts.append(f"<strong>{LABEL[choice]}</strong>")
         else:
             parts.append(
-                f'<a href="{E(link(svc, token, choice))}" style="color:{MUTED}">{LABEL[choice]}</a>'
+                f'<a href="{E(link(svc, token, choice))}" style="color:{muted}">{LABEL[choice]}</a>'
             )
-    parts.append(f'<a href="{E(link(svc, token, "stop"))}" style="color:{MUTED}">unsubscribe</a>')
+    parts.append(f'<a href="{E(link(svc, token, "stop"))}" style="color:{muted}">unsubscribe</a>')
     if frequency in SUMMARIES:
         return (
             f"You receive this e-mail because you follow {E(whose(svc, channel))}."
@@ -419,7 +451,7 @@ def md_inline(escaped: str) -> str:
     return escaped
 
 
-def text_html(text: str) -> str:
+def text_html(text: str, color: str = "#a4532b") -> str:
     """A message as HTML: escaped, basic Markdown, links clickable, image links shown, line
     breaks kept."""
     out, last = [], 0
@@ -432,7 +464,7 @@ def text_html(text: str) -> str:
                 f'<br><img src="{E(url)}" alt="" style="max-width:100%;height:auto;border-radius:8px;margin:8px 0"><br>'
             )
         else:
-            out.append(f'<a href="{E(url)}" style="color:#a4532b">{E(url)}</a>')
+            out.append(f'<a href="{E(url)}" style="color:{color}">{E(url)}</a>')
         out.append(md_inline(E(rest)))
         last = m.end()
     out.append(md_inline(E(text[last:])))
@@ -446,13 +478,15 @@ def confirm_mail(
     where = whose(svc, channel)
     what = f"{WHAT[choice]} of {E(where)} {SAID[choice]}" if choice in CHOICES else ""
     what = what or f"the announcements of {E(where)}"
+    lk = _look(svc)
+    accent, on, muted = (lk.accent, lk.on_accent, lk.muted) if lk else ("#a4532b", "#ffffff", MUTED)
     body = f"""<p style="margin:0 0 12px">Hello,</p>
 <p style="margin:0 0 12px">Someone (we hope you) asked to receive {what} at this address.</p>
-<p style="margin:20px 0"><a href="{E(link(svc, token, choice if choice in CHOICES else ""))}" style="display:inline-block;background:#a4532b;color:#ffffff;font-weight:600;padding:11px 20px;border-radius:8px;text-decoration:none">Confirm</a></p>
-<p style="margin:0;color:{MUTED}">If you did not ask for this, ignore this mail: nothing is sent without your confirmation.</p>"""
-    return f"Confirm the announcements of {where}", _shell(
-        svc, body, f"{E(name(svc))} · {E(domain(svc))}"
-    )
+<p style="margin:20px 0"><a href="{E(link(svc, token, choice if choice in CHOICES else ""))}" style="display:inline-block;background:{accent};color:{on};font-weight:600;padding:11px 20px;border-radius:8px;text-decoration:none">Confirm</a></p>
+<p style="margin:0;color:{muted}">If you did not ask for this, ignore this mail: nothing is sent without your confirmation.</p>"""
+    # the community's look puts its own footer line under the mail (mailtheme.shell)
+    foot = "" if lk else f"{E(name(svc))} · {E(domain(svc))}"
+    return f"Confirm the announcements of {where}", _shell(svc, body, foot)
 
 
 def digest_mail(
@@ -460,15 +494,16 @@ def digest_mail(
 ) -> tuple[str, str]:
     channel = f.get("channel") or GENERAL
     where = whose(svc, channel)
+    muted, line, color = _colors(svc)
     items = []
     for e in posts:
         when = dt.datetime.fromtimestamp(e["created_at"], ZoneInfo(svc.settings.digest_tz))
         who = names.get(e["pubkey"]) or ""
         meta = when.strftime("%a %-d %b, %H:%M") + (f" · {E(who)}" if who else "")
         items.append(
-            f'<div style="border-top:1px solid {LINE};padding:16px 0 4px">'
-            f'<p style="margin:0 0 6px;font-size:13px;color:{MUTED}">{meta}</p>'
-            f'<p style="margin:0">{text_html(e["content"])}</p></div>'
+            f'<div style="border-top:1px solid {line};padding:16px 0 4px">'
+            f'<p style="margin:0 0 6px;font-size:13px;color:{muted}">{meta}</p>'
+            f'<p style="margin:0">{text_html(e["content"], color)}</p></div>'
         )
     first = posts[-1]["content"].strip().splitlines()[0][:80] if posts else ""
     subject = f"{where}: {first}" if len(posts) == 1 else f"{len(posts)} announcements from {where}"
@@ -642,18 +677,19 @@ def summary_mail(
     label = channel_label(svc, channel)
     period = "week" if f["frequency"] == "weekly" else "month"
     named = _Named(names)
+    muted, line, color = _colors(svc)
     tz = ZoneInfo(svc.settings.digest_tz)
     items = []
     for e in posts[:SUMMARY_MAX]:
         when = dt.datetime.fromtimestamp(e["created_at"], tz)
         meta = when.strftime("%a %-d %b, %H:%M") + f" · {E(named.get(e['pubkey']))}"
-        text = mentions._html_text(svc, e, named, "#a4532b", limit=SUMMARY_SNIPPET)
+        text = mentions._html_text(svc, e, named, color, limit=SUMMARY_SNIPPET)
         items.append(
-            f'<div style="border-top:1px solid {LINE};padding:14px 0 4px">'
-            f'<p style="margin:0 0 4px;font-size:13px;color:{MUTED}">{meta}</p>'
+            f'<div style="border-top:1px solid {line};padding:14px 0 4px">'
+            f'<p style="margin:0 0 4px;font-size:13px;color:{muted}">{meta}</p>'
             f'<p style="margin:0 0 4px">{text}</p>'
             f'<p style="margin:0;font-size:13px"><a href="{E(mentions.link(svc, e))}" '
-            f'style="color:#a4532b">Open in the chat</a></p></div>'
+            f'style="color:{color}">Open in the chat</a></p></div>'
         )
     n = len(posts)
     more = ""
@@ -661,19 +697,19 @@ def summary_mail(
         rest = n - SUMMARY_MAX
         more = (
             f'<p style="margin:16px 0 0"><a href="{E(chat_link(svc, channel))}" '
-            f'style="color:#a4532b">and {rest} more in {E(label)}</a></p>'
+            f'style="color:{color}">and {rest} more in {E(label)}</a></p>'
         )
     followers_line = ""
     if joined > 0:
         who = "person" if joined == 1 else "people"
         followers_line = (
-            f'<p style="margin:0 0 8px;color:{MUTED}">{joined} new {who} started following '
+            f'<p style="margin:0 0 8px;color:{muted}">{joined} new {who} started following '
             f"{E(label)} this {period}.</p>"
         )
     count = f"{n} new {'message' if n == 1 else 'messages'}"
     body = (
         f'<h1 style="margin:0 0 4px;font-size:20px">This {period} in {E(label)}</h1>'
-        f'<p style="margin:0 0 12px;color:{MUTED}">{count}</p>'
+        f'<p style="margin:0 0 12px;color:{muted}">{count}</p>'
         + followers_line
         + "".join(items)
         + more
@@ -924,14 +960,13 @@ def _button(token: str, choice: str, label: str, cls: str) -> str:
 
 
 def state_page(svc: Services, token: str, state: dict[str, Any], want: str, msg: str) -> str:
-    where = E(domain(svc))
     note = f'<p class="msg">{E(msg)}</p>' if msg else ""
     s, freq = state.get("state"), state.get("frequency") or DEFAULT
     freq = freq if freq in CHOICES else DEFAULT
     if s == "unknown":
         body = f"""<h1>This link does not work</h1>
-<p class="muted">It may be cut off, or the subscription is gone. Subscribe again on the
-<a href="{E(base_url(svc))}/">website of {where}</a>.</p>"""
+<p class="muted">It may be cut off, or the subscription is gone.
+<a href="{E(website(svc))}">Subscribe again on the {E(name(svc))} website</a>.</p>"""
         return page("Announcements", f'<div class="card follow">{body}</div>')
     where = E(whose(svc, state.get("channel") or GENERAL))
     if s == "active":

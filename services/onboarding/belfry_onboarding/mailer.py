@@ -149,6 +149,11 @@ class Mailer:
             text += "\n\n" + _text(x)
         if footer:
             text += f"\n\n-- \n{footer}"
+        from . import mailtheme
+
+        lk = mailtheme.look(self.s)
+        if lk.custom:
+            text += ("\n" if footer else "\n\n-- \n") + mailtheme.footer_text(lk)
         msg.set_content(text + "\n")
         msg.add_alternative(self._html(paragraphs, button, footer, after), subtype="html")
         for fname, data, mime in attachments or []:
@@ -226,8 +231,11 @@ class Mailer:
         footer: str,
         after: list[Paragraph] | None = None,
     ) -> str:
-        from . import branding
+        from . import branding, mailtheme
 
+        lk = mailtheme.look(self.s)
+        if lk.custom:  # the community's own look, no Belfry branding (SRV-89)
+            return self._themed(lk, paragraphs, button, footer, after)
         color = branding.primary()
         p = "".join(f'<p style="margin:0 0 14px;">{_para(x)}</p>' for x in paragraphs)
         if button:
@@ -250,3 +258,22 @@ class Mailer:
             'Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#18181b;">'
             f"{branding.mail_header(self.name)}{p}{foot}</div>"
         )
+
+    def _themed(
+        self,
+        lk: Any,
+        paragraphs: list[Paragraph],
+        button: tuple[str, str] | None,
+        footer: str,
+        after: list[Paragraph] | None,
+    ) -> str:
+        from . import mailtheme
+
+        def para(x: Paragraph) -> str:
+            return f'<p style="margin:0 0 14px;">{_para(x)}</p>'
+
+        body = "".join(para(x) for x in paragraphs)
+        if button:
+            body += mailtheme.button(lk, button[0], button[1])
+        body += "".join(para(x) for x in after or [])
+        return mailtheme.shell(lk, body, escape(footer) if footer else "")
