@@ -101,3 +101,19 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
   volume (agents-secrets.json, mode 600), never returned by any API or page, never logged, never
   in a backup's listing; removing an agent deletes its own key. (lead, 2026-12-15) →
   docs/belfry-agents.md §2
+
+## Mailboxes for mail apps
+
+- **PRIV-48** [server] A member's mailbox (docs/imap.md) is kept only when they turn it on, and is
+  stored encrypted (Dovecot mail_crypt): new mail is encrypted with the mailbox's public key; its
+  private key is locked by a random mailbox secret that is stored only wrapped by the member's
+  app passwords. The belfry can add mail but can read the mailbox only while one of the member's
+  mail apps is logged in. (owner, 2026-12-16, "option 1")
+- **PRIV-49** [server] App passwords are made by the belfry, shown once, named and revocable,
+  stored only as a check value and a public key; several per member (at most 10).
+- **PRIV-50** [server] Turning mail apps off deletes the mailbox: the wrapped secrets go first
+  (the mailbox can never be opened again), then the folders. The last working password can't be
+  deleted on its own.
+- **PRIV-51** [server] A mailbox is stored under a random name, never the member's name or key.
+- **PRIV-52** [server] No plaintext login: TLS on 993 and 465, STARTTLS required on 587 before
+  AUTH.

@@ -304,3 +304,24 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   (`logo.png`; an SVG-only theme shows the name in text, mail apps don't show SVG) and its
   `theme.json` footer line instead of Belfry's. A belfry without one keeps today's mails
   unchanged (Xavier, 2026-12-16). One mail frame for all of them (`mailtheme.py`).
+
+## Mail apps (IMAP and SMTP)
+
+- **SRV-90** [server] A belfry setting lets members read and send their mail with an ordinary mail
+  app (IMAP 993, SMTP 465 / 587). Off by default (`IMAP=0`): no container, no port, nothing in
+  belfry.json, mail-in unchanged. When on, each member turns it on for themselves; members only,
+  never guests or agents. (owner, 2026-12-16) → docs/imap.md
+- **SRV-91** [server] A member's mailbox holds their own address's mail and one folder per closed
+  group they are in that takes e-mail, named after the group's address; only mail from proven
+  senders goes to a group folder; no open channels, private groups, events or older mail (v1).
+- **SRV-92** [server] Mail sent from a mail app leaves from the member's own address, or from a
+  closed group's address when they may answer as the group (the chat's rule); any other From is
+  refused. A mail sent as a group is posted in the group's chat like a reply from the app.
+- **SRV-93** [server] Each member has their own copy: read, unread and deletions are theirs alone;
+  no flag sync with the chat in v1.
+- **SRV-94** [server] Copies to mailboxes are made after mail-in's answer: a sending server's
+  answer never depends on the mailbox service.
+- **SRV-95** [server] Turning mail apps on for a belfry needs ports 993, 465 and 587 open in the
+  box's firewall (devops); the mailbox volume is in the backups.
+- **SRV-96** [server] The mailbox service's passdb and userdb ask the onboarding service on the
+  internal network only (hook token); never reachable from outside.
