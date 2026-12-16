@@ -186,3 +186,16 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   used, and totals. A buyer is named only with their consent (`public_name`), else counted
   anonymously; never an address, an amount or an order. Test, unpaid and refunded orders never
   count. (docs/sales.md §17)
+- **EV-73** [all] Discount codes for an event's tickets. A host of the event (its creator or a
+  co-host, EV-14) makes them; never a belfry admin who is not a host, never through the console.
+  A code takes a percentage OR a fixed amount off each ticket (never below zero), for all of the
+  event's tickets or chosen ones, with any of: a limit on the number of tickets, a limit on the
+  total value given, an expiry date and time; the first limit reached closes it. The code is
+  chosen by the host or made at random, unique on the belfry, case does not matter. One person
+  may use it any number of times within the limits. It never combines with another reduction
+  (an approved offer, a grant, a given-away pass): an order carries one reduction or none. Event
+  tickets only, never the belfry's own products. The hosts see each code's use: who used it,
+  tickets, value given, what is left; they pause or delete it. A use is held while its order
+  waits for payment and released if the order is cancelled or never paid. Owner, 2026-12-16:
+  "codes can't be combined, belfry admins can't issue them, they have to be issued by one
+  co-host. … any amount of times within limits … event tickets only … hosts".
