@@ -538,7 +538,7 @@ def test_a_reply_as_a_group_is_posted_in_its_thread(im, monkeypatch):
     monkeypatch.setattr(
         mail,
         "sent_card",
-        lambda svc, ch, sender, msg, rcpts, reply_to: cards.append((ch, sender, reply_to)),
+        lambda svc, ch, sender, msg, rcpts, reply_to, via="": cards.append((ch, sender, reply_to, via)),
     )
     raw = message(
         frm="Hello <hello@belfry.test>",
@@ -546,7 +546,7 @@ def test_a_reply_as_a_group_is_posted_in_its_thread(im, monkeypatch):
         extra="In-Reply-To: <m0@example.org>\r\n",
     )
     assert imap.send(im, ANA_PUB, "hello@belfry.test", ["marie@example.org"], raw)[0] == 250
-    assert cards == [("hello-1234", ANA_PUB, "f" * 64)]
+    assert cards == [("hello-1234", ANA_PUB, "f" * 64, "mail-client")]
     # a member who does not run the group may not answer as it
     monkeypatch.setattr(mail, "group_admins", lambda svc, c: set())
     assert imap.send(im, ANA_PUB, "hello@belfry.test", ["marie@example.org"], raw)[0] == 550

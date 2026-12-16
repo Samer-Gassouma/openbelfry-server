@@ -824,7 +824,9 @@ def send(
         except Exception:  # noqa: BLE001
             root = None
         try:
-            mail.sent_card(svc, channel, account, msg, rcpts, (root or {}).get("id", ""))
+            mail.sent_card(
+                svc, channel, account, msg, rcpts, (root or {}).get("id", ""), via="mail-client"
+            )
         except Exception as exc:  # noqa: BLE001 — the mail is gone; the card is a courtesy
             log.warning("imap: sent card in %s failed: %r", channel, exc)
     return code, answer

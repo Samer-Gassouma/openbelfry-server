@@ -1445,6 +1445,7 @@ def sent_card(
     reply_to: str,
     draft: str = "",
     email_id: str = "",
+    via: str = "",
 ) -> None:
     """What went out as the channel, in the channel: only the bridge posts these. ``draft`` is
     the id of the internal draft this mail was sent from (docs/one-shape.md): apps hide it."""
@@ -1463,6 +1464,9 @@ def sent_card(
     if email_id:
         # the id its delivery and opened reports name (docs/receipts.md §4)
         tags_.append(["email-id", email_id[:128]])
+    if via == "mail-client":
+        # sent from a member's mail app (docs/imap.md §6): the chat says "Sent from a mail client"
+        tags_.append(["via", "mail-client"])
     text = text_of(msg)[:8000] or "(empty)"
     post_card(svc, channel, text, tags_, "belfry-mail-out", private_group(svc, channel))
 

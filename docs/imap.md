@@ -301,3 +301,11 @@ unverified sender left out.
 - Removing a turned-off mailbox's directory; flag sync with the chat; unverified senders' folder
   for stewards; private groups (would need the mail app to be a device); older mail; quota
   per member set by admins; an app screen (canvas first).
+
+## 11. The sent card says where it came from (2026-12-16)
+
+A mail a member sends as a group from a mail app is posted in the group like a reply from the
+app (§6), with one more tag on the card: `["via", "mail-client"]`. The chat then shows "Sent from
+a mail client · as <address>" (board home/mail-client-group-reply). Cards sent from the apps
+carry no `via` tag.
+
