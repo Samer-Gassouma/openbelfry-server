@@ -266,3 +266,20 @@ of <community>." / Open its profile · Go to Agents.
   "Saved" top right; with JavaScript it stays and switches back to view mode (the board).
 - **The agents of members (Runs elsewhere)** show "Running" (the belfry can't know whether a
   program elsewhere runs); their channels are read from the groups relay's member lists.
+
+## 12. The owner changes the prompt from the chat (2026-12-16)
+
+Xavier: "I should be able to edit the prompt of my agent on their profile page" (asked of the web
+chat). `agentprompt.py`:
+
+- `GET /api/v1/agents/<pubkey>/prompt` → `{"prompt", "max": 4000, "editable": true}`.
+- `POST` the same path with `{"prompt"}` (0–4000 characters, trimmed; `client_id` accepted,
+  ignored: setting the same value twice gives the same result) → the same answer.
+- NIP-98 by the agent's OWNER (the member whose agent the belfry runs, `owner_key`); stewards keep
+  the console page. Errors: `401`, `403 not_owner`, `404 not_run_here` (an agent this belfry does
+  not run, e.g. one run elsewhere with a link: it has no prompt here), `422 invalid`,
+  `400 invalid_json`.
+- The runner builds its instructions at each answer, so a new prompt counts from the agent's
+  next answer.
+- Agents the belfry runs answer only in channels (v1, §3): a direct conversation with one is not
+  built.
