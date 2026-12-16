@@ -866,9 +866,6 @@ services:
     entrypoint: ["/usr/bin/tini", "--", "/bin/sh", "/etc/dovecot/start.sh"]
     # the hook token: its passdb asks the onboarding service; its own key for doveadm's API
     secrets: [hook_token, imap_doveadm_key]
-    depends_on:
-      onboarding:
-        condition: service_started
     environment:
       IMAP_HOST: ${IMAP_HOST:-${NIP05_DOMAIN:-localhost}}
     volumes:
@@ -894,9 +891,6 @@ services:
     group_add: *secret-group
     secrets: [hook_token]
     command: ["python", "-m", "belfry_onboarding.mailsubmit"]
-    depends_on:
-      onboarding:
-        condition: service_started
     environment:
       NIP05_DOMAIN: ${NIP05_DOMAIN:-localhost}
       IMAP_HOST: ${IMAP_HOST:-${NIP05_DOMAIN:-localhost}}
