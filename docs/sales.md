@@ -1389,3 +1389,221 @@ answer is kept 60 seconds per event (`Cache-Control: public, max-age=60`).
 - Sorted by passes (two_week + day), most first, then by name.
 - Errors: 404 `unknown_event` (no such event, no `event`, or an event that is not public),
   409 `unsupported` (Odoo as the register), 503 `relay` / `unavailable`.
+
+## 18. Discount codes for an event (contract, 2026-12-16)
+
+A host of an event makes codes that take a percentage or an amount off that event's tickets.
+Rule EV-73. Code to be: `evcodes.py` (host API, the math) next to `sales.py` (the checkout).
+Not built yet: this section is what the server and the website build from.
+
+### 18.1 Who
+
+- **Hosts only**: `cohost.is_host(ev, caller)` = the event's creator and its co-hosts by role
+  (EV-14). A belfry admin who is not a host gets 403 `not_host` like anyone else. Nothing in
+  the console makes, edits or lists event codes.
+- Own register only (409 `unsupported` with Odoo as the register). Codes can be made while the
+  sales switch is off; they only work once tickets are sold (§10).
+
+### 18.2 Stored
+
+A row of the existing `codes` table (its primary key makes a code unique on the belfry, against
+every older code too). Fields of an event code:
+
+```json
+{"code": "SUMMER25", "event": "<event d>", "product": "event:<event d>",
+ "kind": "percent", "value": 25, "currency": null,
+ "scope": null, "max_tickets": 40, "max_value": null, "expires_at": 1767225599,
+ "state": "active", "made_by": "<host hex>", "made_at": 1765900000, "note": "",
+ "taken": {"o_…": {"tickets": 2, "value": 15000, "gross": 15000, "at": 1765901000,
+                   "state": "held"}},
+ "test_taken": {}}
+```
+
+- `kind` `percent` (`value` 1–100, whole) or `amount` (`value` in cents, `currency` = the sales
+  setting's currency at creation). Never both.
+- `scope`: null = every ticket of the event, else a list of 30402 `d` tags of that event. (Not
+  the stays field `tickets`, which holds `ticket:<d>` ids and means something else.)
+- `max_tickets` (1–10 000), `max_value` (cents, in the same units as `value`, see 18.4),
+  `expires_at` (unix seconds): each optional; the first one reached closes the code.
+- `state` `active` | `paused` | `deleted`. A deleted row stays: the code is never made again.
+- `taken`: one entry per live order holding or having used the code, `held` while it waits for
+  payment, `paid` once paid. `test_taken` the same for testers' orders (§9): never counted in
+  the limits nor shown to hosts.
+- `product: "event:<d>"` matches no product or ticket id, so every older code path
+  (`_usable`, `POST /codes/check` with `product`) refuses an event code as `unknown_code`.
+  The console's code list leaves out rows with `event`.
+
+**Normalisation**: `norm_code` as today (spaces removed, upper case, so case never matters). A
+chosen code must then match `^[A-Z0-9][A-Z0-9-]{2,31}$` (422 `invalid_code`); taken by any row
+in `codes`, of any kind or state: 409 `code_taken`. No code given: `new_code()`
+(`XXXX-XXXX-XXXX`, the existing alphabet).
+
+### 18.3 Host API
+
+All NIP-98 on `belfry.<domain>/api/v1`, `<link>` = the event's slug or `d`. Errors JSON with a
+fixed `error` (SRV-40). 404 `unknown_event`, 403 `not_host`, 409 `unsupported` on every call.
+
+`POST /events/<link>/codes` — create. Takes `client_id` (docs/retries.md).
+
+```json
+{"code": "summer25", "kind": "percent", "value": 25,
+ "tickets": ["b6d3db"], "max_tickets": 40, "max_value": null,
+ "expires_at": 1767225599, "note": "for the newsletter", "client_id": "k3j…"}
+```
+
+`kind: "amount"` takes `value` in euros as prices are typed (`50`, `"12.50"`; `sales.cents`
+rules, > 0); `max_value` likewise. → 201 the code (shape in 18.10; amounts in euros). Errors: 422 `invalid`
+(a field; the answer names it), 422 `invalid_code`, 422 `unknown_ticket` (a `tickets` entry not
+a ticket of this event), 409 `code_taken`, 409 `event_over` (ended or cancelled), 429
+`too_many` (30 creates an hour per key; 200 codes per event).
+
+`GET /events/<link>/codes` — `{"codes": [ … ]}`, newest first; deleted ones only with
+`?deleted=1`.
+
+`GET /events/<link>/codes/<CODE>` — the code plus who used it:
+
+```json
+{"code": "SUMMER25", …, "uses": [
+  {"name": "Lina Moreau", "tickets": 2, "state": "paid", "at": 1765901000},
+  {"name": "Somebody", "tickets": 1, "state": "held", "at": 1765902000}]}
+```
+
+A use = one order. `name` = the buyer's profile name when they have an account, else the name
+given at checkout; one that looks like an address or a key reads "Somebody". Never an address,
+an order id, a key, or an amount per person (value is only in the code's totals).
+
+`POST /events/<link>/codes/<CODE>` `{"state": "paused" | "active"}` — pause / resume; the
+same state again is the same 200. A deleted code: 409 `deleted`.
+
+`POST /events/<link>/codes/<CODE>/delete` — `{"deleted": true}`, again the same. Neither pause
+nor delete changes an order: held uses keep their discount until the order is paid or ends,
+paid ones stay counted.
+
+### 18.4 The discount
+
+For each ticket the code applies to (one unit at a time, 18.6):
+
+1. `A` = the ticket's price now, as the 30402 states it (its `price` / `price_at` amount:
+   before VAT when the ticket says `["vat", rate]`, VAT included with `"included"`, §10).
+2. `off` = `round_half_up(A × value / 100)` for a percent code, `value` for an amount code;
+   then `off = min(off, A, max_value − value taken)`. Never below zero.
+3. The ticket is priced from `A − off` exactly as `ticketsales.amounts` / `unit` price `A`
+   today: the VAT split comes after (a person pays with VAT, an organisation before VAT).
+4. The code's `value` counts `off` (the price's own units); the order also records `gross` =
+   what the buyer pays less, VAT included.
+
+`A − off = 0` for every ticket of the order = the free path that exists (step `activate`,
+nothing to pay), with two differences from an approved offer: the address is confirmed first
+(state `confirm`, as a free product without a code: a code shared with many must not make
+accounts from nothing) unless the signing key's account has that address proven; and the sales
+switch counts (409 `tickets_off`; only a 100% offer goes through with it off). The admission's
+9000 carries `["paid", "code"]` when the code covered the whole order, else `["paid", "paid"]`.
+
+### 18.5 Buyer side
+
+`POST /codes/check` takes a ticket for an event code (NIP-98, 10 an hour per key, as today):
+
+```json
+{"ticket": "b6d3db", "code": "summer25", "count": 1}
+```
+```json
+{"kind": "percent", "value": 25, "currency": null,
+ "price": {"amount": 300.0, "vat": 21, "vat_included": false},
+ "price_after": {"amount": 225.0, "vat": 21, "vat_included": false},
+ "tickets": 1, "expires_at": 1767225599, "tickets_left": 38}
+```
+
+`count` (1–51, default 1) = how many tickets the order will have; `tickets` = how many of them
+the code covers. `tickets_left` only when the code has `max_tickets`; the value left is never
+shown. `{"product", "code"}` works as before for belfry products.
+
+`POST /checkout` (§10, §16) takes the event code in `code`, with `ticket` and/or `items`.
+`GET /checkout/<order>` and the answer gain `"discount": {"code": "SUMMER25", "tickets": 2,
+"amount": 60.5}` (euros, VAT included: what was taken off the total).
+
+Refusals, the same in both calls, checked in this order:
+
+| Code | When |
+|---|---|
+| 404 `unknown_code` | no such code, deleted, or a code of another event |
+| 409 `not_combinable` | the body also names `offer` or `invite` (one reduction per order) |
+| 409 `paused` | paused |
+| 409 `expired` | `expires_at` passed |
+| 409 `not_for_ticket` | no ticket of the order is in the code's scope ("day" passes never are) |
+| 409 `currency` | an amount code and a ticket in another currency |
+| 409 `used_up` | `max_tickets` or `max_value` reached (held uses count) |
+
+Older codes keep `unknown_code` / `code_used`. Every other refusal of §10 / §16 is unchanged.
+
+**One reduction**: an event code never goes with an approved offer or a grant (§13: typing a
+code skips the own-grant lookup, as today) nor with a pass given away (`invite`: today
+`gifts.redeem` ignores `code`; it must refuse it first). `/codes/check` adds `"grant": true`
+when the buyer has an unused grant of their own for that ticket, so the page can say that the
+code replaces it.
+
+### 18.6 Several tickets, limits, holds
+
+- Units in order: the buyer's own ticket, then each `items` line, one unit at a time. A unit
+  gets the discount when its ticket is in scope and the code still has room (tickets and
+  value); `"day"` units never (their ticket is picked when the link is used). Event codes are
+  the one discount that goes with `items` (§16's `items_with_code` stays for offers and grants).
+- The last unit may get a part (`max_value` reached). No unit gets anything: 409 `used_up`.
+  Units past a limit are sold at full price; the answer says how many were covered.
+- A line whose units are not all priced the same is split into lines of equal units (at most
+  three: full discount, a part, none), so the invoice, Stripe and gift links stay per line.
+- Taken under `_checkout_lock` and the store's transaction together with the order: two buyers
+  never take the last use. `taken[order] = held` at checkout, `paid` when paid; `_give_back`
+  removes it when the order is cancelled or expires. Paid late (§5 reopen): written back even
+  past a limit, flag `code_over` on the order. A refund leaves the use counted.
+- A retry of the same order (same key, ticket, address, items, code) gets that order. An open
+  unpaid order of the same key and ticket with another code, or none, is cancelled (place and
+  use released) and replaced, while it has no invoice; else 409 `order_open`.
+- `expires_at` and `paused` count at checkout only: an order holding the code keeps it.
+
+### 18.7 Invoice, card, receipt
+
+- **Odoo**: the ticket lines at full price as today (`discount` 0), plus one line per VAT rate
+  of the discounted lines: the ticket product, name `Discount SUMMER25`, quantity 1,
+  `price_unit` = −(the units' reductions as Odoo's line takes them: VAT included for a person,
+  before VAT for an organisation, the same `on_top` rule), the same tax. Odoo's total stays
+  the truth (`odoo_total` flag on a cent's difference).
+- **Stripe**: Checkout takes no negative line: each line goes at its discounted amount, named
+  `<ticket> · code SUMMER25`; when lines don't add up, one line of the total (as today).
+- **Receipt / confirmation mail**: each ticket line at full price, `Discount (code SUMMER25):
+  −€60.50`, the total. The invoice PDF is Odoo's.
+
+### 18.8 Who else sees what
+
+- Belfry admins: the console's Orders show the code on an order as they do today (`code`
+  column), nothing else; no code management.
+- `GET /events/<link>` gains `"codes": true` when the event has an active code, so a page shows
+  a code field only then. Never the codes themselves.
+
+### 18.9 Not in v1
+
+Codes for the belfry's own products; editing a code's value, scope or limits (make another);
+a limit per person; several codes on one order; codes on `/join` or `/apply`; a code giving
+back its use on a refund; the host screens in the apps (web chat first, from boards); codes
+in links (`?code=` prefilling is the website's own business, nothing on the server).
+
+### 18.10 Example
+
+```
+POST /api/v1/events/opensourcevillage2027/codes
+{"kind": "amount", "value": "50", "tickets": ["b6d3db"], "max_value": "500"}
+→ 201 {"code": "K7QM-2HXP-9RTA", "kind": "amount", "value": 50.0, "currency": "EUR",
+       "tickets": ["b6d3db"], "max_tickets": null, "max_value": 500.0, "expires_at": null,
+       "state": "active", "note": "", "made_at": 1765900000,
+       "used": {"tickets": 0, "value": 0.0, "orders": 0, "held": 0},
+       "left": {"tickets": null, "value": 500.0}, "closed": null}
+
+POST /api/v1/checkout
+{"ticket": "b6d3db", "code": "k7qm-2hxp-9rta", "name": "Ada", "email": "ada@example.org",
+ "billing": {"kind": "person", …}, "items": [{"ticket": "b6d3db", "count": 2}]}
+  ticket 300 + 21% VAT; three units, 50 off each before VAT
+→ 201 {…, "total": {"net": 75000, "vat": 15750, "gross": 90750},
+       "discount": {"code": "K7QM-2HXP-9RTA", "tickets": 3, "amount": 181.5}}
+  the code now: used {"tickets": 3, "value": 150.0, "held": 3}, left {"value": 350.0}
+```
+
+`closed` in a host's row: null, `paused`, `expired`, `used_up` or `deleted`.

@@ -198,4 +198,5 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   tickets, value given, what is left; they pause or delete it. A use is held while its order
   waits for payment and released if the order is cancelled or never paid. Owner, 2026-12-16:
   "codes can't be combined, belfry admins can't issue them, they have to be issued by one
-  co-host. … any amount of times within limits … event tickets only … hosts".
+  co-host. … any amount of times within limits … event tickets only … hosts". Contract:
+  docs/sales.md §18 (not built).
