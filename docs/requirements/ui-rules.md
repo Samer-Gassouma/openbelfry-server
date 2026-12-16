@@ -319,3 +319,16 @@ screen and every review starts from these rules; UI-71 is their first statement.
   picture, video, SVG, live page; one upload makes the other three forms, each replaceable; set
   by the belfry's stewards in the chat's Belfry settings › Branding, not in the console. A live
   page never reaches the chat's storage, keys or session and never acts as anyone (lead).
+- **UI-88** [all] The belfry has a homepage of its own in the chat (a generic one, next to the
+  personal home "Today"), opened by tapping the belfry's name (top of the left bar on a laptop,
+  top of the Town drawer on a phone): its name, description and logo (a steward edits them
+  there), a way to the backdrop settings and to the console for stewards, stats such as the
+  number of members; for a member also the most active members lately and the groups and
+  channels. Not signed in, it is the belfry's homepage, with Apply, Follow updates and the latest
+  public updates. Owner, 2026-12-16: "I'd make it clickable to open the homepage of the Belfry
+  in the chat app (… name, description, logo and edit them if logged as steward, go to the
+  settings to edit backdrop, open the Belfry console, see some stats about number of members,
+  and if logged in as a member, most active members lately and groups and channels. Like a
+  generic homepage (whereas today is the personal homepage). If not logged in that page should
+  be the homepage with the option to apply or follow updates and see latest public updates."
+  Boards: Branding canvas, note n-bhome (drafts).
