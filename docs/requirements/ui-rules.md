@@ -332,3 +332,5 @@ screen and every review starts from these rules; UI-71 is their first statement.
   generic homepage (whereas today is the personal homepage). If not logged in that page should
   be the homepage with the option to apply or follow updates and see latest public updates."
   Boards: Branding canvas, note n-bhome (drafts).
+  The homepage sits on the belfry's backdrop (UI-87), never a cover of its own; signed out, the
+  visitor can follow updates by e-mail (Owner, 2026-12-16, boards approved).

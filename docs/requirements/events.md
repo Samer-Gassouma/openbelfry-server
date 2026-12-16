@@ -200,3 +200,15 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   "codes can't be combined, belfry admins can't issue them, they have to be issued by one
   co-host. … any amount of times within limits … event tickets only … hosts". Contract:
   docs/sales.md §18 (not built).
+- **EV-74** [all] An event's questions are answered at checkout too (the website's and the
+  apps'), and the answers go into a private conversation between the buyer and the event's hosts
+  (end-to-end encrypted, docs/event-applications.md), which the buyer sees with their other
+  direct messages. Owner, 2026-12-16 (for CHAOSScon's dietary question): "both, at checkout one
+  should be able to answer those questions and those questions should be sent as part of a
+  conversation between that user and the hosts, so the user should be able to see that as part
+  of their direct messages."
+- **EV-75** [all] Discount codes (EV-73), the lead's choices the owner approved with the boards
+  (2026-12-16): the code field sits in a "Your order" step between Buy and payment; no code on a
+  ticket the hosts must approve; a paused code tells the buyer "This code is paused"; when a buyer
+  already has an approved reduction, that reduction applies and a code is refused ("This order
+  already has a reduction.").

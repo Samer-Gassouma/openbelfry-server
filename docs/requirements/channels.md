@@ -300,3 +300,9 @@ home.
   a channel's To-dos, To-dos for you) until midnight of the day it was done, in the viewer's
   time zone, under "Done today"; after that only its activity line and its own screen keep it.
   Owner, 2026-12-16: "Done todos shown till midnight sounds good to me."
+
+- **CH-105** [all] Next to a person's or an agent's face in a to-do header, "3/11" means 3 to-dos
+  done today out of the 11 assigned to them today; the ring around the face fills with it.
+  Owner, 2026-12-16: "3/11 counts 3 todos done today out of 11 assigned." One To-dos component
+  is used everywhere (group, direct message, a person's profile, an agent, a channel), filtered
+  by person or Nobody (To-dos column canvas, approved 2026-12-16).
