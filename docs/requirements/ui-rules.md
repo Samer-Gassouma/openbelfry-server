@@ -311,3 +311,11 @@ screen and every review starts from these rules; UI-71 is their first statement.
   possible. Web, iPhone and Android use the same setting. Owner, 2026-12-16: "Yes for backdrop
   setting" (asked by the votc community: its valley scene instead of the pencil belfry). Canvas
   first; the setting's wire is written in a contract before any platform builds it.
+  Owner, 2026-12-16, on the boards: (a) "A community should be able to set a fixed image
+  backdrop, a video, a svg, or an html page which would listen to the belfry relay and do stuff
+  based on events received." (b) "Allow for setting just one and derive the other 3 from it,
+  while allowing to customize it for each mode." (c) "Branding for stewards of the belfry within
+  the chat app since it's where it's being applied." So: kinds Belfry's drawing (default), none,
+  picture, video, SVG, live page; one upload makes the other three forms, each replaceable; set
+  by the belfry's stewards in the chat's Belfry settings › Branding, not in the console. A live
+  page never reaches the chat's storage, keys or session and never acts as anyone (lead).
