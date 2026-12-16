@@ -334,3 +334,5 @@ screen and every review starts from these rules; UI-71 is their first statement.
   Boards: Branding canvas, note n-bhome (drafts).
   The homepage sits on the belfry's backdrop (UI-87), never a cover of its own; signed out, the
   visitor can follow updates by e-mail (Owner, 2026-12-16, boards approved).
+  Contract for UI-87 and UI-88: `docs/branding.md` (wire, limits, the live page's rules, the
+  homepage's data per audience, the most-active switch).

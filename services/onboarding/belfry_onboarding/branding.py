@@ -16,8 +16,9 @@ key of belfry.json) on the community relay: ``picture`` (the logo), ``banner`` (
   line under the name on the default homepage.
 - ``POST /api/branding``: NIP-98 by an admin, any of ``logo``, ``cover`` (https URLs, "" clears),
   ``primary``, ``secondary`` (``#rrggbb``, "" clears), ``description`` (plain text, at most 500
-  characters, "" clears), ``background`` (``"drawing"`` the default, or ``"none"``). The profile is republished with the rest
-  of it kept.
+  characters, "" clears), ``background`` (``"drawing"`` the default, or ``"none"``; it sets
+  the backdrop's kind, backdrop.py). The profile is republished with the rest of it kept.
+- ``backdrop`` in the answer: the community's backdrop (backdrop.py, docs/branding.md §2).
 """
 
 from __future__ import annotations
@@ -162,10 +163,14 @@ def colors(primary: str, secondary: str) -> dict[str, dict[str, str]]:
 
 
 def _view(profile: dict[str, Any]) -> dict[str, Any]:
+    from . import backdrop
+
     out: dict[str, Any] = {k: str(profile.get(v) or "") for k, v in FIELDS.items()}
     out["name"] = str(profile.get("name") or "")
-    if out["background"] not in BACKGROUNDS:
-        out["background"] = "drawing"
+    # the backdrop (backdrop.py, docs/branding.md §2); ``background`` is what older builds
+    # read: "drawing" only while the backdrop is Belfry's drawing
+    out["backdrop"] = backdrop.view(profile)
+    out["background"] = backdrop.background(out["backdrop"])
     if out["primary"] or out["secondary"]:  # nothing set: each app keeps its own look
         out["colors"] = colors(out["primary"], out["secondary"])
     return out
@@ -221,7 +226,7 @@ def _clean(data: dict[str, Any]) -> dict[str, str]:
         raise ApiError(
             400,
             "invalid_json",
-            'Send any of {"logo","cover","primary","secondary","description","background"}.'
+            'Send any of {"logo","cover","primary","secondary","description","background"}.',
         )
     return change
 
@@ -237,6 +242,32 @@ def save(
     if caller not in apps.admin_pubkeys(svc):
         raise ApiError(403, "not_admin", "Only the belfry's admins change its branding.")
     change = _clean(data) if data or name is None else {}
+    raw: dict[str, Any] = {}
+    for k, v in change.items():
+        raw[FIELDS[k]] = v or None
+    if "background" in change:  # the older switch: the backdrop's kind follows it
+        from . import backdrop
+
+        kind = change["background"] or "drawing"
+        raw[backdrop.FIELD] = {"kind": kind, "by": caller, "at": int(time.time())}
+    out = _publish(svc, raw, name)
+    log.info(
+        "branding: %s changed %s",
+        caller[:12],
+        ", ".join(sorted([*change, *(["name"] if name else [])])),
+    )
+    return out
+
+
+def save_object(svc: Services, caller: str, raw: dict[str, Any]) -> dict[str, Any]:
+    """The belfry key's kind 0 with RAW's profile fields set (None removes one): for a field
+    that is not a plain string, such as the backdrop (backdrop.py). The caller checks who."""
+    return _publish(svc, raw, None)
+
+
+def _publish(svc: Services, raw: dict[str, Any], name: str | None) -> dict[str, Any]:
+    from .holder_invites import ApiError
+
     got = _signer(svc)
     if got is None:
         raise ApiError(503, "no_key", "This belfry has no key of its own to sign its profile with.")
@@ -247,11 +278,11 @@ def save(
         profile["name"] = name
     elif not profile.get("name"):
         profile["name"] = (svc.settings.community_name or "").strip() or svc.settings.nip05_domain
-    for k, v in change.items():
-        if v:
-            profile[FIELDS[k]] = v
+    for k, v in raw.items():
+        if v is None or v == "":
+            profile.pop(k, None)
         else:
-            profile.pop(FIELDS[k], None)
+            profile[k] = v
     event = sign(
         {
             "kind": 0,
@@ -263,11 +294,6 @@ def save(
     svc.relay.publish(event, sign)
     with _lock:
         _cache.update(at=time.monotonic(), profile=profile, created_at=event["created_at"])
-    log.info(
-        "branding: %s changed %s",
-        caller[:12],
-        ", ".join(sorted([*change, *(["name"] if name else [])])),
-    )
     return _view(profile)
 
 

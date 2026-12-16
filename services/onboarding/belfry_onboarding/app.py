@@ -38,6 +38,8 @@ from . import (
     applyverified,
     apps,
     appshome,
+    backdrop,
+    belfryhome,
     appsignin,
     avatar,
     blossom,
@@ -376,6 +378,8 @@ def create_app(services: Services | None = None) -> FastAPI:
     places.register(app)  # /api/places: cities for profiles, and ones members add (places.py)
     admins.register(app)  # /api/admins: admins give the admin role from the chat (admins.py)
     branding.register(app)  # /api/branding: logo, cover, colours (branding.py)
+    backdrop.register(app)  # /api/backdrop: the community's backdrop (backdrop.py, UI-87)
+    belfryhome.register(app)  # /api/belfry-home, /api/privacy, /api/follow (UI-88)
     agents.register(app)  # /api/agents: a member's own agents (agents.py)
     agentspages.register(app)  # belfry.<domain>/agents: the agents the belfry runs, requests
     agentprompt.register(app)  # /api/agents/<key>/prompt: an agent's prompt, by its owner

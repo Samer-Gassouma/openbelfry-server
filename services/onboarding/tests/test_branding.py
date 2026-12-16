@@ -72,6 +72,7 @@ def test_admins_brand_the_belfry_in_its_own_profile(world):
             "secondary": "",
             "description": "Our place",
             "background": "drawing",
+            "backdrop": {"kind": "drawing"},
             "name": "Belfry",
         }
         assert post(c, ada, "/api/branding", {"background": "stars"}).status_code == 400
