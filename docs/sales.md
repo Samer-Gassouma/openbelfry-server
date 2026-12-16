@@ -1526,7 +1526,7 @@ Refusals, the same in both calls, checked in this order:
 | Code | When |
 |---|---|
 | 404 `unknown_code` | no such code, deleted, or a code of another event |
-| 409 `not_combinable` | the body also names `offer` or `invite` (one reduction per order) |
+| 409 `not_combinable` | the body also names `offer` or `invite`, or the buyer has an unused grant of their own for the ticket (`"grant": true`); one reduction per order |
 | 409 `paused` | paused |
 | 409 `expired` | `expires_at` passed |
 | 409 `not_for_ticket` | no ticket of the order is in the code's scope ("day" passes never are) |
@@ -1535,11 +1535,13 @@ Refusals, the same in both calls, checked in this order:
 
 Older codes keep `unknown_code` / `code_used`. Every other refusal of §10 / §16 is unchanged.
 
-**One reduction**: an event code never goes with an approved offer or a grant (§13: typing a
-code skips the own-grant lookup, as today) nor with a pass given away (`invite`: today
-`gifts.redeem` ignores `code`; it must refuse it first). `/codes/check` adds `"grant": true`
-when the buyer has an unused grant of their own for that ticket, so the page can say that the
-code replaces it.
+**One reduction**: an event code never goes with an approved offer or a grant (§13) nor with a
+pass given away (`invite`: today `gifts.redeem` ignores `code`; it must refuse it first). A
+typed event code no longer skips the own-grant lookup: when the buyer has an unused grant of
+their own for that ticket (`stays.own_grant` with their key or proven address), the code is
+refused with 409 `not_combinable` ("This order already has a reduction.") and the grant stays
+theirs, untouched. `/codes/check` gives the same 409 `not_combinable` with `"grant": true` in
+the answer, so the page can say ahead that their approved request already covers the ticket.
 
 ### 18.6 Several tickets, limits, holds
 
