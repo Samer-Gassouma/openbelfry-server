@@ -212,3 +212,13 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   ticket the hosts must approve; a paused code tells the buyer "This code is paused"; when a buyer
   already has an approved reduction, that reduction applies and a code is refused ("This order
   already has a reduction.").
+- **EV-76** [all] A ticket is given (the buyer admitted) only once it is paid, individuals and
+  professionals alike; an invoice sent and not yet paid only holds the place (as the server
+  does: ticketsales HOLDING). Owner, 2026-12-16, on the old events canvas: "remove, should
+  only be when paid."
+- **EV-77** [server] Invoicing is a choice in the belfry's sales settings: (1) the belfry makes a
+  PDF invoice itself (setup: a Cc e-mail address, a preview), or (2) Odoo (setup: the Odoo
+  connection, a preview). Owner, 2026-12-16: "Show instead different options for invoicing:
+  Generate a PDF invoice (setup -> cc email address, preview) / Use Odoo (setup -> odoo
+  connection settings, preview)". Today only Odoo makes invoices; without it the buyer gets a
+  receipt (docs/sales.md §11). Boards first; not built.
