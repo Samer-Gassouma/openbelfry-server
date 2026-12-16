@@ -190,8 +190,11 @@ def test_what_buying_passes_to_give_away_refuses(fair, keycast):
         ):
             r = buy_with_gifts(c, me, items=bad)
             assert r.status_code == 422 and r.json()["error"] == "invalid", bad
-        r = buy_with_gifts(c, me, code="ABCD-EFGH")
+        # an offer's or a grant's code never goes with them (an event's code does: evcodes.py)
+        r = buy_with_gifts(c, me, code=sales.make_codes(rsvc, 50)[0]["code"])
         assert r.status_code == 422 and r.json()["error"] == "items_with_code"
+        r = buy_with_gifts(c, me, code="ABCD-EFGH")
+        assert r.status_code == 404 and r.json()["error"] == "unknown_code"
         r = call(c, me, "/checkout", {"product": "village-2027", "email": "a@b.co", "items": ITEMS})
         assert r.status_code == 422 and r.json()["error"] == "invalid"
         r = buy_with_gifts(c, me, items=[{"ticket": f"{D}:nope", "count": 1}])
@@ -563,8 +566,10 @@ def test_what_passes_to_give_away_only_refuse(fair, keycast, monkeypatch):
     setup(rsvc, w, ada)
     me = PrivateKey()
     with TestClient(create_app(rsvc)) as c:
-        r = buy_gifts_only(c, me, code="ABCD-EFGH")
+        r = buy_gifts_only(c, me, code=sales.make_codes(rsvc, 50)[0]["code"])
         assert r.status_code == 422 and r.json()["error"] == "items_with_code"
+        r = buy_gifts_only(c, me, code="ABCD-EFGH")
+        assert r.status_code == 404 and r.json()["error"] == "unknown_code"
         r = buy_gifts_only(c, me, offer="f_123")
         assert r.status_code == 422 and r.json()["error"] == "items_with_code"
         r = buy_gifts_only(c, me, items="day")

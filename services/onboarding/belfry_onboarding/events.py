@@ -1187,6 +1187,8 @@ def public_json(
             }
             for t in tks
         ],
+        # a discount code works for its tickets now (evcodes.py): a page shows a code field
+        "codes": _codes(svc, ev),
         "going": len(personas.hide(svc, ppl.going_keys(), ghosts)),
         "community": _community_name(),
         "me": me,
@@ -1195,6 +1197,12 @@ def public_json(
 
 
 NOT_SOLD = {"can_pay": False, "checkout_url": None}
+
+
+def _codes(svc: Services, ev: Event) -> bool:
+    from . import evcodes
+
+    return evcodes.has_active(svc, ev)
 
 
 def _needs(svc: Services, t: Ticket, viewer: str | None) -> dict[str, Any]:

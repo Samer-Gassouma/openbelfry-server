@@ -469,7 +469,8 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
         _opt(p["id"], p["name"], "") for p in sales.products(svc)
     )
     crow = ""
-    for c in sales.store(svc).codes()[:200]:
+    # an event's codes are its hosts' (evcodes.py): never listed here
+    for c in [c for c in sales.store(svc).codes() if not c.get("event")][:200]:
         r = sales.code_row(c)
         users = len(c["used"])
         act = (

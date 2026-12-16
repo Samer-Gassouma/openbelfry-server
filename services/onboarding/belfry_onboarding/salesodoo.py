@@ -419,11 +419,32 @@ def _post_invoice(svc: Services, o: dict[str, Any], partner: int | None = None) 
                 "tax_ids": [[6, 0, [int(tax)] if tax else []]],
             }
 
+        invoice_lines = [[0, 0, line_vals(x)] for x in lines]
+        # an event's discount code (docs/sales.md §18.7): the tickets at full price, then one
+        # negative line per VAT rate of the discounted lines, of the same product and tax
+        offs: dict[float, list[Any]] = {}
+        for x in lines:
+            if x.get("off"):
+                got = offs.setdefault(float(x.get("vat_rate") or 0), [0, x.get("code") or ""])
+                got[0] += int(x["off"]) * int(x["count"])
+        for _rate, (cents_off, code) in sorted(offs.items()):
+            invoice_lines.append(
+                [
+                    0,
+                    0,
+                    {
+                        **line_vals({"name": f"Discount {code}", "count": 1, "unit": cents_off}),
+                        "price_unit": -(
+                            round(cents_off / (100 + on_top), 2) if on_top else cents_off / 100
+                        ),
+                    },
+                ]
+            )
         vals: dict[str, Any] = {
             "move_type": "out_invoice",
             "partner_id": partner or _partner(svc, remote, o, st["company"]),
             "ref": ref,
-            "invoice_line_ids": [[0, 0, line_vals(x)] for x in lines],
+            "invoice_line_ids": invoice_lines,
         }
         b = o.get("billing") or {}
         if org and b.get("vat") and o.get("tax_id_on") in ("company_registry", "note"):

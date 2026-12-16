@@ -363,6 +363,14 @@ def redeem(svc: Services, key: str, data: dict[str, Any], ip: str = "") -> tuple
 
     if data.get("items"):
         raise ApiError(422, "items_with_code", "Passes to give away can't go with an invitation.")
+    if data.get("code"):
+        # one reduction per order (docs/sales.md §18.5): a pass given away takes no code
+        from . import evcodes
+
+        c = sales.store(svc).code(sales.norm_code(data["code"]))
+        if c is None or c.get("revoked") or c.get("state") == "deleted":
+            evcodes.refuse("unknown_code")
+        evcodes.refuse("not_combinable")
     got = _row(svc, data.get("invite"))
     if got is None:
         raise ApiError(404, "unknown_invite", "No such invitation.")

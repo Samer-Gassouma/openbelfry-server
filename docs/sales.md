@@ -1393,8 +1393,9 @@ answer is kept 60 seconds per event (`Cache-Control: public, max-age=60`).
 ## 18. Discount codes for an event (contract, 2026-12-16)
 
 A host of an event makes codes that take a percentage or an amount off that event's tickets.
-Rule EV-73. Code to be: `evcodes.py` (host API, the math) next to `sales.py` (the checkout).
-Not built yet: this section is what the server and the website build from.
+Rules EV-73, EV-75. Code: `evcodes.py` (host API, the math) next to `sales.py` (the checkout);
+tests `tests/test_event_codes.py`. Built 2026-12-16; the notes marked "As built" below are
+where the code made this section more exact. Never run against a real Stripe or Odoo 19.
 
 ### 18.1 Who
 
@@ -1458,8 +1459,11 @@ fixed `error` (SRV-40). 404 `unknown_event`, 403 `not_host`, 409 `unsupported` o
 ```
 
 `kind: "amount"` takes `value` in euros as prices are typed (`50`, `"12.50"`; `sales.cents`
-rules, > 0); `max_value` likewise. → 201 the code (shape in 18.10; amounts in euros). Errors: 422 `invalid`
-(a field; the answer names it), 422 `invalid_code`, 422 `unknown_ticket` (a `tickets` entry not
+rules, > 0); `max_value` likewise (euros for both kinds: it counts the price's own units).
+`expires_at` must be in the future (at most five years ahead); `note` at most 200 characters;
+`tickets` at most 100 entries, each a ticket's full d tag (`<event d>:<ticket id>`).
+→ 201 the code (shape in 18.10; amounts in euros). Errors: 422 `invalid`
+(a field; the answer names it in `field`), 422 `invalid_code`, 422 `unknown_ticket` (a `tickets` entry not
 `<event d>:<ticket d>` of this event or of a child the caller hosts), 409 `code_taken`, 409 `event_over` (ended or cancelled), 429
 `too_many` (30 creates an hour per key; 200 codes per event).
 
@@ -1509,7 +1513,9 @@ switch counts (409 `tickets_off`; only a 100% offer goes through with it off). T
 
 `POST /codes/check` takes a ticket and any code that works in `POST /checkout`'s `code`
 (NIP-98). Rate limit: 10 **refusals** an hour per key (unknown, expired, paused, used up…); a
-code that answers ok may be checked again by the same key without counting.
+code that answers ok may be checked again by the same key without counting. As built: the
+same count (kept in sales.sqlite) covers `POST /checkout` with an event code; a checkout with an
+older code keeps the older limit (every try counts).
 
 ```json
 {"ticket": "b6d3db", "code": "summer25", "count": 1}
@@ -1521,15 +1527,16 @@ code that answers ok may be checked again by the same key without counting.
  "tickets": 1, "expires_at": 1767225599, "tickets_left": 38}
 ```
 
-`count` (1–51, default 1) = how many tickets the order will have; `tickets` = how many of them
-the code covers. `tickets_left` only when the code has `max_tickets`; the value left is never
+`ticket` is the ticket's full d tag (`<event d>:<ticket id>`), as in `POST /checkout` (the
+short ids in these examples stand for it). `count` (1–51, default 1) = how many tickets the order
+will have; `tickets` = how many of them the code covers. `tickets_left` only when the code has `max_tickets`; the value left is never
 shown. `{"product", "code"}` works as before for belfry products.
 
 **Old mailed codes** (an approved offer's code, a grant, §12 / §13) keep working in the same
 `code` field of `POST /checkout`, with their own rules (bound to the requester, one ticket).
 `/codes/check` with a `ticket` answers them in the same shape: `kind: "percent"`, `value` =
 their percent, `price`, `price_after`, `tickets` = 1 (what they cover), `expires_at` from their
-date (end of that day, the belfry's time zone) or null, no `tickets_left`. Their refusals keep
+date (end of that day, UTC: the checkout reads their date in UTC) or null, no `tickets_left`. Their refusals keep
 `unknown_code` / `code_used`.
 
 `POST /checkout` (§10, §16) takes the event code in `code`, with `ticket` and/or `items`.
@@ -1548,7 +1555,11 @@ Refusals, the same in both calls, checked in this order:
 | 409 `currency` | an amount code and a ticket in another currency |
 | 409 `used_up` | `max_tickets` or `max_value` reached (held uses count) |
 
-Older codes keep `unknown_code` / `code_used`. Every other refusal of §10 / §16 is unchanged.
+Older codes keep `unknown_code` / `code_used`. Every other refusal of §10 / §16 is unchanged,
+and comes first: the ticket's own refusals (`tickets_off`, `members_only`, `needs_application`
+for a ticket the hosts must approve, EV-75, `already`…) before any of the code's. With `items`,
+a code that exists but is an offer's or a grant's is still 422 `items_with_code`; a code that
+doesn't exist is 404 `unknown_code`. A code with `product` (no ticket) is `unknown_code`.
 
 **One reduction**: an event code never goes with an approved offer or a grant (§13) nor with a
 pass given away (`invite`: today `gifts.redeem` ignores `code`; it must refuse it first). A
@@ -1574,7 +1585,14 @@ the answer, so the page can say ahead that their approved request already covers
   past a limit, flag `code_over` on the order. A refund leaves the use counted.
 - A retry of the same order (same key, ticket, address, items, code) gets that order. An open
   unpaid order of the same key and ticket with another code, or none, is cancelled (place and
-  use released) and replaced, while it has no invoice; else 409 `order_open`.
+  use released) and replaced, while it has no invoice; else 409 `order_open`. As built: this
+  applies when the new request or the open order has an event code; between two orders with
+  no event code the checkout behaves as before (§10). The replaced order is cancelled only once
+  the new one is sure to be made (the room is counted without its use).
+- On the order (as built): `code`, `event_code: true`, `discount` {`code`, `tickets`, `value`
+  (cents, the price's own units), `gross` (cents, VAT included)}, and `lines` (even for one
+  ticket): each line keeps `unit` at full price, a discounted one adds `off` (per unit, in the
+  line's units), `off_value`, `full` (the line at full price) and `code`.
 - `expires_at` and `paused` count at checkout only: an order holding the code keeps it.
 
 ### 18.7 Invoice, card, receipt
@@ -1593,8 +1611,9 @@ the answer, so the page can say ahead that their approved request already covers
 
 - Belfry admins: the console's Orders show the code on an order as they do today (`code`
   column), nothing else; no code management.
-- `GET /events/<link>` gains `"codes": true` when the event has an active code, so a page shows
-  a code field only then. Never the codes themselves.
+- `GET /events/<link>` gains `"codes": true` when the event has an active code (its own, or of
+  an event it points at made by one of its hosts), else `false`, so a page shows a code field
+  only then. Never the codes themselves.
 
 ### 18.9 Not in v1
 

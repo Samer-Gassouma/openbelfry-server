@@ -89,8 +89,13 @@ def make_session(svc: Services, o: dict[str, Any]) -> None:
     if len(lines) < 2 or sum(int(x["total"]["gross"]) for x in lines) != int(o["total"]["gross"]):
         lines = [{"name": o["product_name"], "count": 1, "total": o["total"]}]
     items: dict[str, str] = {}
+    code = (o.get("discount") or {}).get("code")
+    if code:
+        name = f"{name} · code {code}"  # an event's discount code (docs/sales.md §18.7)
     for i, x in enumerate(lines):
         label = x["name"] if int(x["count"]) == 1 else f"{x['count']} × {x['name']}"
+        if x.get("off"):
+            label = f"{label} · code {x.get('code') or code}"
         if inv.get("number"):
             label = f"{label} ({inv['number']})"
         items[f"line_items[{i}][quantity]"] = "1"

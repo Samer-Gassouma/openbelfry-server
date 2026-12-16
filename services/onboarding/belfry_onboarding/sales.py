@@ -1308,8 +1308,8 @@ def _usable(
     proven, if any), or None. A personal code (an offer's) works only for the requester's key or
     an account proven with the requester's address (AUTHOR: the checkout named the offer and
     proved its author). An event ticket (PID "ticket:<d>") takes only a code made for it."""
-    if c is None or c.get("revoked"):
-        return "unknown_code"
+    if c is None or c.get("revoked") or c.get("event"):
+        return "unknown_code"  # an event's code (evcodes.py) never goes this way
     if (c.get("bound_key") or c.get("bound_email")) and not author:
         mine = key and key == c.get("bound_key")
         theirs = verified_email and verified_email.lower() == (c.get("bound_email") or "").lower()
@@ -1333,8 +1333,8 @@ def revoke_code(svc: Services, code: str) -> bool:
     st = store(svc)
     with st.tx() as db:
         c = st.code(norm_code(code), db)
-        if c is None:
-            return False
+        if c is None or c.get("event"):
+            return False  # an event's codes are its hosts' (evcodes.py)
         c["revoked"] = True
         st.put_code(c, db)
     return True
@@ -1347,6 +1347,11 @@ def _give_back(svc: Services, o: dict[str, Any]) -> None:
     st = store(svc)
     with st.tx() as db:
         c = st.code(o["code"], db)
+        if c and c.get("event"):
+            from . import evcodes
+
+            evcodes.give_back(st, db, c, o["id"])
+            return
         for k in ("used", "test_used"):
             if c and o["id"] in (c.get(k) or []):
                 c[k].remove(o["id"])
@@ -1804,6 +1809,10 @@ def answer(
         out["items"] = gifts.items_answer(o)
         if o["state"] in ("paid", "active"):
             out["invites"] = gifts.invites_answer(svc, o)
+    if o.get("discount"):
+        # an event's discount code (evcodes.py): what it took off, VAT included
+        d = o["discount"]
+        out["discount"] = {"code": d["code"], "tickets": d["tickets"], "amount": euros(d["gross"])}
     if o.get("reference"):
         # no Odoo, so no invoice: the order's own reference (a transfer's communication)
         out["reference"] = o["reference"]
@@ -2044,12 +2053,20 @@ def _checkout(
     public_name = public_name_flag(data)
     code = norm_code(data.get("code")) if data.get("code") else ""
     by_offer = data.get("offer") is not None  # the approved offer itself instead of its code
+    # an event's discount code (evcodes.py, docs/sales.md §18): its own rules, below
+    ec = store(svc).code(code) if code else None
+    event_code = bool(ec and ec.get("event"))
+    if event_code:
+        from . import evcodes
+
+        evcodes.refusals_ok(svc, key)
     gifts_wanted: list[dict[str, Any]] = []
     if data.get("items"):
-        # extra passes to give away (gifts.py, docs/sales.md §16): never with a discount
+        # extra passes to give away (gifts.py, docs/sales.md §16): never with an offer's or a
+        # grant's discount; an event's code goes with them
         from . import gifts
 
-        if code or by_offer:
+        if (by_offer and not event_code) or (ec is not None and not event_code):
             raise ApiError(
                 422, "items_with_code", "Passes to give away can't go with a code or a request."
             )
@@ -2065,7 +2082,7 @@ def _checkout(
             }
             pid = p["id"]
     items_key = [[g["ticket"], g["count"]] for g in gifts_wanted]
-    if by_offer:
+    if by_offer and not event_code:
         if code:
             raise ApiError(422, "invalid", 'Send "code" or "offer", one of them.')
         code = _offer_code(svc, key, data["offer"], thread_key, pid)
@@ -2082,6 +2099,8 @@ def _checkout(
             and (o["state"] != "active" or o["created"] >= recent)
             and (o.get("items") or []) == items_key
             and gifts_only(o) == gift_only
+            # with an event's code, a retry is one with the same code (docs/sales.md §18.6)
+            and (not (event_code or o.get("event_code")) or (o.get("code") or "") == code)
         ):
             if (
                 o["state"] in ("pending", "invoiced")
@@ -2155,6 +2174,30 @@ def _checkout(
         def lacks(env: str) -> str:
             return ticketsales.missing(svc, env, stated, billing["kind"])
 
+    ev_units: list = []
+    ev_rel = None
+    if event_code:
+        # refused in the contract's order (§18.5); each refusal counts toward the key's limit
+        from .holder_invites import ApiError as _ApiError
+
+        try:
+            if wanted is None:
+                evcodes.refuse("unknown_code")  # the belfry's own products take none (v1)
+            own_w = None if gift_only else wanted
+            ev_units = evcodes.units_of(own_w, gifts_wanted)
+            grant = own_w is not None and evcodes.own_grant(svc, key, pid, proven)
+            ev_rel = evcodes.check(
+                svc,
+                ec,
+                ev_units,
+                other=by_offer,
+                grant=grant,
+                currency=settings(svc)["currency"],
+            )
+        except _ApiError as exc:
+            if exc.status in (404, 409):
+                evcodes.refused(svc, key)
+            raise
     if (
         billing["kind"] == "organisation"
         and billing.get("vat")
@@ -2189,7 +2232,7 @@ def _checkout(
             raise ApiError(429, "too_many", "Too many orders for this address. Try again later.")
         if p.get("quantity") is not None and st.open_for("ip", ipt, pid) >= HOLDS_PER_IP:
             raise ApiError(429, "too_many", "Pay the orders you have before holding more places.")
-        if code and not by_offer and not CODE_CHECKS.allow("key:" + key):
+        if code and not by_offer and not event_code and not CODE_CHECKS.allow("key:" + key):
             raise ApiError(429, "too_many", "Too many codes tried. Try again in an hour.")
         if wanted is not None:
             # the ticket's price now, as this buyer is invoiced (a person: the amount with its
@@ -2210,14 +2253,14 @@ def _checkout(
         percent = 0
         offer_id = None
         with st.tx() as db:
-            if code:
+            if code and not event_code:
                 c = st.code(code, db)
                 why = _usable(c, pid, key, proven, by_offer)
                 if why and auto and not (wanted is not None and given):
                     # their own grant was taken by another order of theirs meanwhile: this
                     # one goes on without it (never a second use, never a refusal for that)
                     code, why, c = "", None, None
-            if code:
+            if code and not event_code:
                 if why:
                     raise ApiError(
                         404 if why == "unknown_code" else 409,
@@ -2243,6 +2286,37 @@ def _checkout(
                 None if gift_only else wanted, pr["amount"], gifts_wanted, billing["kind"]
             )
             total = gifts.total_of(order_lines)
+        discount = None
+        replaced: list[dict[str, Any]] = []
+        if wanted is not None and not by_offer:
+            # an open unpaid order of this key and ticket with another code, or none, gives way
+            # to this one while it has no invoice (docs/sales.md §18.6)
+            replaced = [
+                ro
+                for ro in st.orders(("confirm", "pending", "invoiced"), key=key)
+                if ro["product"] == pid
+                and gifts_only(ro) == gift_only
+                and (event_code or ro.get("event_code"))
+            ]
+            if any((ro.get("invoice") or {}).get("move_id") for ro in replaced):
+                raise ApiError(
+                    409, "order_open", "You have an order of this ticket waiting for payment."
+                )
+        if event_code:
+            from .holder_invites import ApiError as _ApiError
+
+            try:
+                offs = evcodes.plan(
+                    st.code(code) or ec, ev_rel, ev_units, {ro["id"] for ro in replaced}
+                )
+            except _ApiError:
+                evcodes.refused(svc, key)
+                raise
+            order_lines = evcodes.lines(
+                None if gift_only else wanted, gifts_wanted, offs, billing["kind"], code
+            )
+            total = evcodes.total_of(order_lines)
+            discount = evcodes.summary(code, order_lines)
         if total["gross"] > 0 and env == "test" and not sells(svc, "test"):
             # never a fall back to production
             _give_back(svc, {"id": oid, "code": code})
@@ -2274,8 +2348,13 @@ def _checkout(
             _give_back(svc, {"id": oid, "code": code})
             raise ApiError(409, "no_transfer", "Paying by transfer is not set up here.")
         created = now()
-        # a free product with no code makes no account from nothing: the address first
-        gate = total["gross"] == 0 and not code and not (owner and owner["verified"])
+        # a free product with no code makes no account from nothing: the address first. An
+        # event's code is shared with many: a free order with it waits for its address too,
+        # unless the signing account has that address proven (docs/sales.md §18.4)
+        proven_here = bool(owner and owner["verified"]) and (
+            not event_code or (owner.get("email") or "").lower() == email.lower()
+        )
+        gate = total["gross"] == 0 and (not code or event_code) and not proven_here
         hold = None
         if gate:
             hold = iso(created + dt.timedelta(hours=CONFIRM_HOURS))
@@ -2336,6 +2415,8 @@ def _checkout(
         }
         if wanted is not None:
             o.update(ticketsales.order_fields(wanted))
+        if discount is not None:
+            o.update(event_code=True, discount=discount)
         if order_lines:
             # several lines: the buyer's own ticket and the passes to give away (lines_of)
             o.update(
@@ -2345,7 +2426,15 @@ def _checkout(
             )
             if gift_only:
                 o["own"] = False  # nothing for the buyer: never admitted, takes no place
-        st.put_order(o)
+        for ro in replaced:
+            cancel(svc, ro["id"], "replaced by a new order")
+        if discount is not None:
+            # the code's use and the order in one transaction, under the checkout's lock
+            with st.tx() as db:
+                evcodes.take(st, db, code, o)
+                st.put_order(o, db)
+        else:
+            st.put_order(o)
     log.info(
         "sales: %sorder %s for %s (%s), %s",
         "test " if env == "test" else "",
@@ -2517,7 +2606,7 @@ def computed_gross(o: dict[str, Any]) -> int:
     kind = (o.get("billing") or {}).get("kind") or "person"
     return sum(
         split(
-            int(x["unit"]) * int(x["count"]),
+            (int(x["unit"]) - int(x.get("off") or 0)) * int(x["count"]),
             x.get("vat_rate") or 0,
             int(x.get("percent_off") or 0),
             kind,
@@ -2624,6 +2713,10 @@ def mark_paid(
             },
         )
         o = st.order(oid) or o
+        if o.get("event_code"):
+            from . import evcodes
+
+            evcodes.settle(svc, o)  # the code's use is paid (docs/sales.md §18.6)
         if o.get("extras"):
             from . import gifts
 
@@ -2672,7 +2765,13 @@ def _reopen(svc: Services, o: dict[str, Any]) -> dict[str, Any]:
     if o.get("code"):
         with st.tx() as db:
             c = st.code(o["code"], db)
-            if c and o["id"] not in (c.get(uses_key(o)) or []):
+            if c and c.get("event"):
+                from . import evcodes
+
+                # written back even past a limit (docs/sales.md §18.6)
+                if evcodes.reopen(st, db, c, o):
+                    vals["flags"] = _flag({"flags": vals["flags"]}, "code_over")
+            elif c and o["id"] not in (c.get(uses_key(o)) or []):
                 c.setdefault(uses_key(o), []).append(o["id"])
                 st.put_code(c, db)
     log.warning("sales: order %s paid after it ended (%s): reopened", o["id"], o["state"])
@@ -3895,6 +3994,15 @@ def register(app: FastAPI) -> None:
     @app.post(API + "/codes/check")
     async def api_code_check(request: Request) -> JSONResponse:
         s, key, data, _site = await _buyer(request)
+        if data.get("ticket") is not None:
+            # an event's ticket: its codes and the older mailed ones, one shape (evcodes.py,
+            # docs/sales.md §18.5); only refusals count toward the limit
+            from . import evcodes
+
+            if not own(s):
+                raise ApiError(409, "unsupported", "Selling needs the belfry's own register.")
+            out = await run_in_threadpool(evcodes.check_ticket, s, key, data)
+            return JSONResponse(out, headers=NO_STORE)
         if not CODE_CHECKS.allow("key:" + key):
             raise ApiError(429, "too_many", "Too many codes tried. Try again in an hour.")
         pid = str(data.get("product") or "")

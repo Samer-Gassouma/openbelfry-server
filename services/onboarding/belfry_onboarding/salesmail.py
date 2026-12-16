@@ -215,6 +215,10 @@ def _receipt(svc: Services, oid: str, address: str) -> Mail | None:
         lines.append(
             f"Paid: {_money(o['total']['gross'])}" + (f" (invoice {inv})." if inv else ".")
         )
+    elif o.get("discount"):
+        lines.append("Nothing to pay: your code covered it.")
+    if sales.booked(o) or not o["total"]["gross"]:
+        lines += discount_lines(o)  # without Odoo, the receipt's own lines say it
     if o.get("valid_from") or o.get("valid_until"):
         lines.append(f"Valid {o.get('valid_from') or 'now'} to {o.get('valid_until') or '—'}.")
     files = _pdf(svc, o, address)
@@ -264,6 +268,14 @@ def _rate(o: dict[str, Any]) -> str:
     return f"{float(o.get('vat_rate') or 0):g}"
 
 
+def discount_lines(o: dict[str, Any]) -> list[str]:
+    """An event's discount code on an order (docs/sales.md §18.7), VAT included."""
+    d = o.get("discount") or {}
+    if not d.get("gross"):
+        return []
+    return [f"Discount (code {d['code']}): −{_money(int(d['gross']))}"]
+
+
 def receipt_lines(svc: Services, o: dict[str, Any]) -> list[str]:
     """Belfry's own receipt of a paid order that has no invoice (no Odoo connected): what was
     bought, the amount with the VAT as the ticket (or the product) states it, how and when it
@@ -275,7 +287,9 @@ def receipt_lines(svc: Services, o: dict[str, Any]) -> list[str]:
         # several lines: the buyer's own ticket and the passes to give away (gifts.py)
         out.append(f"Event: {o.get('event_title') or ''}")
         for x in o["lines"]:
-            out.append(f"{x['count']} × {x['name']}: {_money(x['total']['gross'])}")
+            # at full price; an event code's discount on its own line below
+            gross = (x.get("full") or x["total"])["gross"]
+            out.append(f"{x['count']} × {x['name']}: {_money(gross)}")
     elif o.get("ticket"):
         out.append(f"Event: {o.get('event_title') or ''}")
         out.append(f"Ticket: {o.get('ticket_title') or o['product_name']}")
@@ -283,6 +297,7 @@ def receipt_lines(svc: Services, o: dict[str, Any]) -> list[str]:
         out.append(f"For: {o['product_name']}")
     if tot["percent_off"]:
         out.append(f"Discount: {tot['percent_off']}%")
+    out += discount_lines(o)
     if tot["vat"]:
         rate = _rate(o)
         out.append(

@@ -209,7 +209,12 @@ def amounts(t: events.Ticket) -> tuple[int, int, Decimal]:
     """(net, gross, VAT rate) of the ticket's price now, in cents. ``["vat", rate]``: the price
     is before VAT; ``["vat", rate, "included"]``: it includes it; no ``vat`` tag: rate 0, the
     price is the total."""
-    amount = sales.cents(t.amount)
+    return amounts_at(t, sales.cents(t.amount))
+
+
+def amounts_at(t: events.Ticket, amount: int) -> tuple[int, int, Decimal]:
+    """``amounts`` for AMOUNT cents stated the way the ticket states its price (an event code
+    takes its reduction off the stated price, then the VAT split follows: docs/sales.md §18.4)."""
     rate = Decimal(t.vat or "0")
     if rate and not t.vat_included:
         net = amount
@@ -557,7 +562,10 @@ def _admit(
         tags = events._ticket_tags(
             ev, pubkey, t, [["by", "checkout"], *([["e", app["id"]]] if app else []), *extra]
         )
-        if o.get("offer") and o["total"]["percent_off"] == 100:
+        if o.get("event_code") and o["total"]["gross"] == 0:
+            # an event's discount code covered the whole order (docs/sales.md §18.4)
+            tags = [["paid", "code"] if x[:1] == ["paid"] else x for x in tags]
+        elif o.get("offer") and o["total"]["percent_off"] == 100:
             # an approved request (in kind, sponsored) settled it, not a payment
             tags = [["paid", "offer"] if x[:1] == ["paid"] else x for x in tags]
         elif o.get("gift_of"):
@@ -662,6 +670,10 @@ def activate(svc: Services, o: dict[str, Any]) -> None:
         o = st.update(oid, bunker_url=bunker.get("bunker_url") or None)
     o = st.update(oid, state="active", activated=sales.iso(sales.now()), error=None)
     o = st.update(oid, step=sales.next_after_pass(o))
+    if o.get("event_code"):
+        from . import evcodes
+
+        evcodes.settle(svc, o)  # a free order's use counts as paid (docs/sales.md §18.6)
     if o.get("extras"):
         from . import gifts
 
@@ -681,6 +693,10 @@ def _activate_gifts_only(svc: Services, o: dict[str, Any]) -> None:
     st = sales.store(svc)
     o = st.update(o["id"], state="active", activated=sales.iso(sales.now()), error=None)
     o = st.update(o["id"], step=sales.next_after_pass(o))
+    if o.get("event_code"):
+        from . import evcodes
+
+        evcodes.settle(svc, o)
     gifts.ensure(svc, o)
     if o["step"] != "invoice":  # else the receipt waits for the invoice (with its PDF)
         salesmail.queue(svc, "receipt", o["id"], o["email"])
