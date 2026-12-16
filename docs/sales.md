@@ -1404,6 +1404,8 @@ where the code made this section more exact. Never run against a real Stripe or 
   the console makes, edits or lists event codes.
 - Own register only (409 `unsupported` with Odoo as the register). Codes can be made while the
   sales switch is off; they only work once tickets are sold (§10).
+- A code stays when its maker stops being a host: the event's other hosts see it and can
+  pause or delete it. (Child events still count only while the maker hosts them, 18.2.)
 
 ### 18.2 Stored
 
@@ -1441,7 +1443,8 @@ every older code too). Fields of an event code:
   The console's code list leaves out rows with `event`.
 
 **Normalisation**: `norm_code` as today (spaces removed, upper case, so case never matters). A
-chosen code must then match `^[A-Z0-9][A-Z0-9-]{2,31}$` (422 `invalid_code`); taken by any row
+chosen code must then match `^[A-Z0-9][A-Z0-9-]{4,31}$`, 5 to 32 characters, never short
+enough to guess (422 `invalid_code`); taken by any row
 in `codes`, of any kind or state: 409 `code_taken`. No code given: `new_code()`
 (`XXXX-XXXX-XXXX`, the existing alphabet).
 
@@ -1512,10 +1515,15 @@ switch counts (409 `tickets_off`; only a 100% offer goes through with it off). T
 ### 18.5 Buyer side
 
 `POST /codes/check` takes a ticket and any code that works in `POST /checkout`'s `code`
-(NIP-98). Rate limit: 10 **refusals** an hour per key (unknown, expired, paused, used up…); a
-code that answers ok may be checked again by the same key without counting. As built: the
-same count (kept in sales.sqlite) covers `POST /checkout` with an event code; a checkout with an
-older code keeps the older limit (every try counts).
+(NIP-98). It runs the ticket's own refusals first, in the checkout's order (unknown ticket,
+over, not on sale, `needs_application`, `tickets_off`, `members_only`, `already`…), so a page
+never offers a code where the checkout refuses the ticket. Rate limit: 10 **refusals** of a
+code an hour per key (unknown, expired, paused, used up…) AND, since a new key costs nothing,
+per IP (IPv6 as its /64) on the checkout's own counter of refused tries
+(`FAILS_PER_IP_HOUR`); a code that answers ok may be checked again without counting; the
+ticket's own refusals don't count. As built: the same counts cover `POST /checkout` with an
+event code, checked after a retry of an existing order is answered (a buyer at the limit
+still gets their own order back); a checkout with an older code keeps the older limit.
 
 ```json
 {"ticket": "b6d3db", "code": "summer25", "count": 1}
@@ -1551,7 +1559,7 @@ Refusals, the same in both calls, checked in this order:
 | 409 `not_combinable` | the body also names `offer` or `invite`, or the buyer has an unused grant of their own for the ticket (`"grant": true`); one reduction per order |
 | 409 `paused` | paused |
 | 409 `expired` | `expires_at` passed |
-| 409 `not_for_ticket` | no ticket of the order is in the code's scope, or the ticket's event is no longer a child of the code's event made by a host of it ("day" passes never are) |
+| 409 `not_for_ticket` | no ticket of the order is in the code's scope, or the ticket's event is no longer a child of the code's event made by a host of it ("day" passes never are), or the code takes off nothing (a percent of a price so small it rounds to 0 cents) |
 | 409 `currency` | an amount code and a ticket in another currency |
 | 409 `used_up` | `max_tickets` or `max_value` reached (held uses count) |
 
@@ -1584,15 +1592,20 @@ the answer, so the page can say ahead that their approved request already covers
   removes it when the order is cancelled or expires. Paid late (§5 reopen): written back even
   past a limit, flag `code_over` on the order. A refund leaves the use counted.
 - A retry of the same order (same key, ticket, address, items, code) gets that order. An open
-  unpaid order of the same key and ticket with another code, or none, is cancelled (place and
-  use released) and replaced, while it has no invoice; else 409 `order_open`. As built: this
-  applies when the new request or the open order has an event code; between two orders with
-  no event code the checkout behaves as before (§10). The replaced order is cancelled only once
-  the new one is sure to be made (the room is counted without its use).
+  unpaid order of the same key, ticket AND address with another code, or none, is cancelled
+  (place and use released) and replaced, while nothing of it went out to be paid; one with
+  `pay: "invoice"`, a transfer `reference`, an invoice or a Stripe session is never replaced:
+  409 `order_open`. Orders of another address are left alone. As built: this applies when the
+  new request or the open order has an event code; between two orders with no event code the
+  checkout behaves as before (§10). The replaced order is cancelled only once the new one is
+  sure to be made (the room is counted without its use); its calls out (Stripe, Odoo) happen
+  after the checkout's lock.
 - On the order (as built): `code`, `event_code: true`, `discount` {`code`, `tickets`, `value`
   (cents, the price's own units), `gross` (cents, VAT included)}, and `lines` (even for one
   ticket): each line keeps `unit` at full price, a discounted one adds `off` (per unit, in the
-  line's units), `off_value`, `full` (the line at full price) and `code`.
+  line's units), `off_value`, `full` (the line at full price) and `code`. The answer's `items`
+  (passes to give away, §16) keep `unit` at full price and add `off` (euros, per unit) on a
+  discounted line; `total` is what is paid.
 - `expires_at` and `paused` count at checkout only: an order holding the code keeps it.
 
 ### 18.7 Invoice, card, receipt

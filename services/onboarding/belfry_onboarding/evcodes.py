@@ -29,7 +29,7 @@ from .core import Services
 log = logging.getLogger(__name__)
 
 PREFIX = "event:"  # a code's ``product``: matches no product or ticket, so older paths refuse it
-CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
+CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{4,31}$")  # 5 to 32: never short enough to guess
 KINDS = ("percent", "amount")
 MAKES_PER_HOUR = 30  # codes made per key
 PER_EVENT = 200  # codes per event, deleted ones included
@@ -208,6 +208,7 @@ def plan(c: dict[str, Any], rel: Relations, units: Units, ignore: Any = ()) -> l
     room; the last one may get a part. Nothing for anyone: ``used_up``."""
     tl, vl = room(c, ignore)
     offs = []
+    nothing = False  # a unit the code covers, with room, where it takes off nothing at all
     for w, day in units:
         off = 0
         if not day and rel.covers(w) and (tl is None or tl > 0) and (vl is None or vl > 0):
@@ -216,9 +217,11 @@ def plan(c: dict[str, Any], rel: Relations, units: Units, ignore: Any = ()) -> l
             if off:
                 tl = None if tl is None else tl - 1
                 vl = None if vl is None else vl - off
+            else:
+                nothing = True  # a percent of a price so small it rounds to 0 cents
         offs.append(off)
     if not any(offs):
-        refuse("used_up")
+        refuse("not_for_ticket" if nothing else "used_up")
     return offs
 
 
@@ -385,15 +388,27 @@ def reopen(st: sales.Store, db: Any, c: dict[str, Any], o: dict[str, Any]) -> bo
     return over
 
 
-def refusals_ok(svc: Services, key: str) -> None:
+def refusals_ok(svc: Services, key: str, ip: str | None = None) -> None:
+    """Refused codes count per key (REFUSALS_PER_HOUR) and, with IP, per address (IPv6 as its
+    /64) on the checkout's own counter of refused tries (sales.FAILS_PER_IP_HOUR): new keys
+    cost nothing, so the key alone would never stop a guesser."""
     from .holder_invites import ApiError
 
-    if sales.store(svc).hits_count("evcode-refused:" + key, 3600) >= REFUSALS_PER_HOUR:
+    st = sales.store(svc)
+    if st.hits_count("evcode-refused:" + key, 3600) >= REFUSALS_PER_HOUR or (
+        ip is not None
+        and st.hits_count("fail-ip:" + sales.ip_tag(svc, ip), 3600) >= sales.FAILS_PER_IP_HOUR
+    ):
         raise ApiError(429, "too_many", "Too many codes tried. Try again in an hour.")
 
 
-def refused(svc: Services, key: str) -> None:
-    sales.store(svc).hit("evcode-refused:" + key, 10**9, 3600)
+def refused(svc: Services, key: str, ip: str | None = None) -> None:
+    """One refused code. IP: counted on the address too (the checkout counts every refusal
+    per address itself, sales.checkout, so it passes none)."""
+    st = sales.store(svc)
+    st.hit("evcode-refused:" + key, 10**9, 3600)
+    if ip is not None:
+        st.hit("fail-ip:" + sales.ip_tag(svc, ip), 10**9, 3600)
 
 
 def own_grant(svc: Services, key: str, pid: str, proven: str) -> bool:
@@ -413,9 +428,12 @@ def _price(t: events.Ticket, amount: int) -> dict[str, Any]:
     return {"amount": sales.euros(amount), "vat": _num(t.vat), "vat_included": t.vat_included}
 
 
-def check_ticket(svc: Services, key: str, data: dict[str, Any]) -> dict[str, Any]:
+def check_ticket(svc: Services, key: str, data: dict[str, Any], ip: str = "?") -> dict[str, Any]:
     """``POST /codes/check`` with a ``ticket``: an event code, or an older mailed one (an
-    approved offer's, a grant), in one shape. Only refusals count toward the limit."""
+    approved offer's, a grant), in one shape. The ticket's own refusals come first, as at the
+    checkout, so a page never offers a code where the checkout refuses the ticket. Only the
+    code's refusals count toward the limits (per key and per IP)."""
+    from . import testers
     from .holder_invites import ApiError
 
     d = data.get("ticket")
@@ -424,13 +442,26 @@ def check_ticket(svc: Services, key: str, data: dict[str, Any]) -> dict[str, Any
         raise ApiError(422, "invalid", 'Send "ticket", "code" and a whole "count".')
     if not 1 <= n <= COUNT_MAX:
         raise ApiError(422, "invalid", f"count: 1 to {COUNT_MAX}.")
-    refusals_ok(svc, key)
+    refusals_ok(svc, key, ip)
+    # the ticket first, in the checkout's order: find (over, free, not on sale, needs an
+    # application…), then the switch, members only, one ticket per person
     w = ticketsales.find(svc, d)
     st = sales.store(svc)
     code = sales.norm_code(data.get("code"))
     c = st.code(code) if code else None
     acct = sales.account_of(svc, key)
     proven = acct["email"] if acct and acct["verified"] else ""
+    tester = testers.tester_by_email(svc, proven) if proven else None
+    env = "test" if tester is not None else "live"
+    owner = acct if tester is None or (acct and acct["partner"] == tester) else None
+    given = bool(
+        c
+        and not is_event_code(c)
+        and c.get("offer")
+        and int(c.get("percent") or 0) == 100
+        and sales._usable(c, "ticket:" + w.t.d, key, proven) in (None, "code_used")
+    )
+    ticketsales.check(svc, w, key, env, tester, owner, switch=not given)
     amount = sales.cents(w.t.amount)
     try:
         if is_event_code(c):
@@ -476,7 +507,7 @@ def check_ticket(svc: Services, key: str, data: dict[str, Any]) -> dict[str, Any
         }
     except ApiError as exc:
         if exc.status in (404, 409):
-            refused(svc, key)
+            refused(svc, key, ip)
         raise
 
 

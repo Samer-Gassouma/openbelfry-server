@@ -140,7 +140,8 @@ def test_hosts_make_list_pause_and_delete_codes(fete, keycast, world):
             ({"kind": "percent", "value": 5, "expires_at": int(time.time()) - 5}, "invalid"),
             ({"kind": "percent", "value": 5, "note": "x" * 201}, "invalid"),
             ({"kind": "percent", "value": 5, "code": "ab"}, "invalid_code"),
-            ({"kind": "percent", "value": 5, "code": "-abc"}, "invalid_code"),
+            ({"kind": "percent", "value": 5, "code": "-abcd"}, "invalid_code"),
+            ({"kind": "percent", "value": 5, "code": "abcd"}, "invalid_code"),  # 5 at least
             ({"kind": "percent", "value": 5, "code": "summer25"}, "code_taken"),
             ({"kind": "percent", "value": 5, "code": old.lower()}, "code_taken"),
             ({"kind": "percent", "value": 5, "tickets": [f"{D}:nope"]}, "unknown_ticket"),
@@ -271,7 +272,7 @@ def test_an_amount_code_with_passes_to_give_away_and_a_value_limit(fete, keycast
         assert got["total"] == {"net": 750.0, "vat": 157.5, "gross": 907.5, "percent_off": 0}
         assert got["discount"] == {"code": code, "tickets": 3, "amount": 181.5}
         assert got["items"] == [
-            {"ticket": FULL, "count": 2, "unit": 363.0, "vat": 21.0, "total": 605.0}
+            {"ticket": FULL, "count": 2, "unit": 363.0, "vat": 21.0, "total": 605.0, "off": 60.5}
         ]
         f = made[-1]
         assert [f[f"line_items[{i}][price_data][unit_amount]"] for i in range(2)] == [
@@ -540,33 +541,125 @@ def test_a_code_that_covers_it_all_still_asks_for_the_address(fete, keycast):
         assert r.json()["state"] == "active"
 
 
-def test_a_retry_gets_its_order_and_another_code_replaces_it(fair, keycast):
+def test_a_retry_gets_its_order_and_an_order_sent_to_pay_stays(fair, keycast):
     rsvc, w, ada, _l, _t, _made = fair
     tickets(w, ada)
     sales.save_settings(rsvc, {"tickets": True, **BANK})
-    me = PrivateKey()
+    st = sales.store(rsvc)
     with TestClient(create_app(rsvc)) as c:
         a = mk(c, ada, kind="percent", value=10).json()["code"]
         b = mk(c, ada, kind="percent", value=20).json()["code"]
+        full = mk(c, ada, kind="percent", value=100).json()["code"]
+        # a retry: the same order
+        me = PrivateKey()
         first = order(c, me, ticket=FULL, code=a).json()["order"]
         assert order(c, me, ticket=FULL, code=a).json()["order"] == first
+        # a card session is open: never replaced
+        assert (st.order(first).get("stripe") or {}).get("id")
         r = order(c, me, ticket=FULL, code=b)
-        assert r.status_code == 201
-        second = r.json()["order"]
-        assert second != first
-        st = sales.store(rsvc)
-        assert st.order(first)["state"] == "cancelled"
-        assert code_of(rsvc, a)["taken"] == {} and second in code_of(rsvc, b)["taken"]
-        # no code at all: replaced too
-        r = order(c, me, ticket=FULL)
-        assert r.status_code == 201 and st.order(second)["state"] == "cancelled"
-        assert code_of(rsvc, b)["taken"] == {}
-        # an order with an invoice stays: 409 order_open
+        assert r.status_code == 409 and r.json()["error"] == "order_open"
+        assert first in code_of(rsvc, a)["taken"]
+        # by invoice: never replaced
         k = PrivateKey()
         r = order(c, k, ticket=FULL, code=a, pay="invoice")
         assert r.status_code == 201 and r.json()["invoice"]
         r = order(c, k, ticket=FULL, code=b)
         assert r.status_code == 409 and r.json()["error"] == "order_open"
+        # an order nothing was sent for yet (a free one to confirm) gives way, to another
+        # code or to none, and its use comes back
+        k2 = PrivateKey()
+        one = order(c, k2, ticket=FULL, code=full).json()["order"]
+        assert st.order(one)["state"] == "confirm"
+        r = order(c, k2, ticket=FULL, code=full, email="other@example.org")
+        assert r.status_code == 201  # another address: never replaced
+        two = r.json()["order"]
+        assert st.order(one)["state"] == "confirm"
+        r = order(c, k2, ticket=FULL)
+        assert r.status_code == 201
+        assert st.order(one)["state"] == "cancelled" and st.order(two)["state"] == "confirm"
+        assert set(code_of(rsvc, full)["taken"]) == {two}
+
+
+def test_a_transfer_with_its_reference_is_never_replaced(fete, keycast):
+    rsvc, w, ada, _made, _v = fete
+    tickets(w, ada)
+    sales.save_settings(rsvc, BANK)
+    me = PrivateKey()
+    with TestClient(create_app(rsvc)) as c:
+        a = mk(c, ada, kind="percent", value=10).json()["code"]
+        b = mk(c, ada, kind="percent", value=20).json()["code"]
+        r = order(c, me, ticket=FULL, code=a, pay="invoice")
+        assert r.status_code == 201 and r.json()["reference"], r.text
+        r = order(c, me, ticket=FULL, code=b)
+        assert r.status_code == 409 and r.json()["error"] == "order_open"
+        # a free order waiting for its address's confirmation gives way, its use comes back
+        k = PrivateKey()
+        full = mk(c, ada, kind="percent", value=100).json()["code"]
+        first = order(c, k, ticket=FULL, code=full).json()
+        assert first["state"] == "confirm"
+        r = order(c, k, ticket=FULL, code=a)
+        assert r.status_code == 201
+        assert sales.store(rsvc).order(first["order"])["state"] == "cancelled"
+        assert code_of(rsvc, full)["taken"] == {}
+
+
+def test_check_refuses_the_ticket_first_and_counts_per_address(fete, keycast, monkeypatch):
+    rsvc, w, ada, _made, _v = fete
+    tickets(w, ada)
+    tk(w, ada, "ask", "Ask us", ["price", "50", "EUR"], ["closed"])
+    tk(w, ada, "mem", "Members", ["price", "50", "EUR"], ["members"])
+    tk(w, ada, "tiny", "Tiny", ["price", "0.40", "EUR"])
+
+    def err(r):
+        return r.status_code, r.json().get("error")
+
+    with TestClient(create_app(rsvc)) as c:
+        code = mk(c, ada, kind="percent", value=1).json()["code"]
+        # the ticket's own refusals, as at the checkout, before anything about the code
+        assert err(check(c, PrivateKey(), code, f"{D}:ask")) == (409, "needs_application")
+        assert err(check(c, PrivateKey(), code, f"{D}:mem")) == (403, "members_only")
+        assert err(check(c, PrivateKey(), code, f"{D}:nope")) == (404, "unknown_ticket")
+        # 1% of 0.40 rounds to nothing: not for this ticket (never "used up")
+        assert err(check(c, PrivateKey(), code, f"{D}:tiny")) == (409, "not_for_ticket")
+        assert err(order(c, PrivateKey(), ticket=f"{D}:tiny", code=code)) == (
+            409,
+            "not_for_ticket",
+        )
+        sales.save_settings(rsvc, {"tickets": False})
+        assert err(check(c, PrivateKey(), code)) == (409, "tickets_off")
+        sales.save_settings(rsvc, {"tickets": True})
+
+
+def test_refused_codes_count_per_address(fete, keycast, monkeypatch):
+    rsvc, w, ada, _made, _v = fete
+    tickets(w, ada)
+
+    def err(r):
+        return r.status_code, r.json().get("error")
+
+    with TestClient(create_app(rsvc)) as c:
+        code = mk(c, ada, kind="percent", value=10).json()["code"]
+        # a new key for each guess changes nothing: refusals count per address too
+        monkeypatch.setattr(sales, "FAILS_PER_IP_HOUR", 4)
+        for _ in range(4):
+            assert err(check(c, PrivateKey(), "NOPE-NOPE")) == (404, "unknown_code")
+        assert err(check(c, PrivateKey(), code)) == (429, "too_many")
+        assert err(order(c, PrivateKey(), ticket=FULL, code=code)) == (429, "too_many")
+
+
+def test_a_buyer_at_the_limit_still_gets_their_order_back(fete, keycast):
+    rsvc, w, ada, _made, _v = fete
+    tickets(w, ada)
+    me = PrivateKey()
+    with TestClient(create_app(rsvc)) as c:
+        code = mk(c, ada, kind="percent", value=10).json()["code"]
+        first = order(c, me, ticket=FULL, code=code)
+        assert first.status_code == 201
+        for _ in range(evcodes.REFUSALS_PER_HOUR):
+            evcodes.refused(rsvc, pk(me))
+        r = order(c, me, ticket=FULL, code=code)
+        assert r.status_code == 200 and r.json()["order"] == first.json()["order"]
+        assert check(c, me, code).status_code == 429
 
 
 def test_checking_a_code_before_buying(fete, keycast):

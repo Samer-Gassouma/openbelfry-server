@@ -2058,8 +2058,6 @@ def _checkout(
     event_code = bool(ec and ec.get("event"))
     if event_code:
         from . import evcodes
-
-        evcodes.refusals_ok(svc, key)
     gifts_wanted: list[dict[str, Any]] = []
     if data.get("items"):
         # extra passes to give away (gifts.py, docs/sales.md §16): never with an offer's or a
@@ -2116,6 +2114,9 @@ def _checkout(
             if public_name and not o.get("public_name"):
                 o = st.update(o["id"], public_name=True)  # consent given on the retry: kept
             return answer(svc, o, key), 200
+    if event_code:
+        # after the retry above: a buyer at the limit still gets their own order back
+        evcodes.refusals_ok(svc, key)
     # an account whose address is not proven has one address: the one it waits to prove
     acct = account_of(svc, key)
     if acct and not acct["verified"] and acct["pending"] and acct["pending"] != email.lower():
@@ -2289,16 +2290,18 @@ def _checkout(
         discount = None
         replaced: list[dict[str, Any]] = []
         if wanted is not None and not by_offer:
-            # an open unpaid order of this key and ticket with another code, or none, gives way
-            # to this one while it has no invoice (docs/sales.md §18.6)
+            # an open unpaid order of this key, ticket and address with another code, or none,
+            # gives way to this one while nothing of it went out to be paid: no invoice, no
+            # transfer reference, no card session (docs/sales.md §18.6)
             replaced = [
                 ro
                 for ro in st.orders(("confirm", "pending", "invoiced"), key=key)
                 if ro["product"] == pid
+                and ro["email"].lower() == email.lower()
                 and gifts_only(ro) == gift_only
                 and (event_code or ro.get("event_code"))
             ]
-            if any((ro.get("invoice") or {}).get("move_id") for ro in replaced):
+            if any(_sent_to_pay(ro) for ro in replaced):
                 raise ApiError(
                     409, "order_open", "You have an order of this ticket waiting for payment."
                 )
@@ -2427,7 +2430,7 @@ def _checkout(
             if gift_only:
                 o["own"] = False  # nothing for the buyer: never admitted, takes no place
         for ro in replaced:
-            cancel(svc, ro["id"], "replaced by a new order")
+            _end(svc, ro["id"], "replaced by a new order")  # no call out under the lock
         if discount is not None:
             # the code's use and the order in one transaction, under the checkout's lock
             with st.tx() as db:
@@ -2435,6 +2438,9 @@ def _checkout(
                 st.put_order(o, db)
         else:
             st.put_order(o)
+    for ro in replaced:
+        # the replaced orders' calls out (a card session to expire…), after the checkout's lock
+        end_unpaid(svc, st.order(ro["id"]) or ro)
     log.info(
         "sales: %sorder %s for %s (%s), %s",
         "test " if env == "test" else "",
@@ -2951,16 +2957,36 @@ def confirm_order(svc: Services, oid: str) -> dict[str, Any]:
         return advance(svc, oid)
 
 
+def _sent_to_pay(o: dict[str, Any]) -> bool:
+    """Whether an unpaid order went out to be paid: by invoice, with a transfer reference, an
+    invoice made or a card session opened. Such an order is never replaced by a new one."""
+    return bool(
+        o.get("pay") == "invoice"
+        or o.get("reference")
+        or (o.get("invoice") or {}).get("move_id")
+        or (o.get("stripe") or {}).get("id")
+    )
+
+
 def cancel(svc: Services, oid: str, reason: str, by: str = "") -> dict[str, Any]:
     """An order that ends unpaid (an admin, or Odoo refused it): the code's use comes back; an
     invoice gets a credit note (the tick retries it). Under the order's lock, state read again."""
+    o, ended = _end(svc, oid, reason, by)
+    if ended:
+        end_unpaid(svc, o)
+    return store(svc).order(oid) or o
+
+
+def _end(svc: Services, oid: str, reason: str, by: str = "") -> tuple[dict[str, Any], bool]:
+    """The first half of ``cancel``: the order is cancelled and the code's use comes back, with
+    no call out (Stripe, Odoo: ``end_unpaid``), so it may run under the checkout's lock."""
     st = store(svc)
     with _order_lock(oid):
         o = st.order(oid)
         if o is None:
             raise KeyError(oid)
         if o["state"] not in ("confirm", "pending", "invoiced"):
-            return o
+            return o, False
         o = st.update(
             oid,
             state="cancelled",
@@ -2968,8 +2994,7 @@ def cancel(svc: Services, oid: str, reason: str, by: str = "") -> dict[str, Any]
             ended={"reason": reason[:200], "by": by[:100], "at": iso(now())},
         )
         _give_back(svc, o)
-        end_unpaid(svc, o)
-        return st.order(oid) or o
+        return st.order(oid) or o, True
 
 
 def end_unpaid(svc: Services, o: dict[str, Any]) -> None:
@@ -4001,7 +4026,7 @@ def register(app: FastAPI) -> None:
 
             if not own(s):
                 raise ApiError(409, "unsupported", "Selling needs the belfry's own register.")
-            out = await run_in_threadpool(evcodes.check_ticket, s, key, data)
+            out = await run_in_threadpool(evcodes.check_ticket, s, key, data, client_ip(request))
             return JSONResponse(out, headers=NO_STORE)
         if not CODE_CHECKS.allow("key:" + key):
             raise ApiError(429, "too_many", "Too many codes tried. Try again in an hour.")

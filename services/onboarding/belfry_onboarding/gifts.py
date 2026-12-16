@@ -203,17 +203,23 @@ def total_of(ls: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def items_answer(o: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
+    """The passes to give away of an order. ``unit`` is the full price; with an event's code
+    (evcodes.py) a line also says ``off``, what came off each unit (``total`` is paid)."""
+    out = []
+    for x in o.get("lines") or []:
+        if x.get("own"):
+            continue
+        y = {
             "ticket": x["ticket"],
             "count": x["count"],
             "unit": sales.euros(x["unit"]),
             "vat": x["vat_rate"],
             "total": sales.euros(x["total"]["gross"]),
         }
-        for x in o.get("lines") or []
-        if not x.get("own")
-    ]
+        if x.get("off"):
+            y["off"] = sales.euros(x["off"])
+        out.append(y)
+    return out
 
 
 # ── the codes, once paid ────────────────────────────────────────────────────────────────────
