@@ -196,6 +196,22 @@ class Settings(BaseSettings):
             return v.strip().lower() in ("1", "true", "yes", "on")
         return v
 
+    # docs/imap.md: members read and send their mail with a mail app (IMAP + SMTP). "1" / "0",
+    # default off: no Dovecot container (compose profile imap), nothing in belfry.json.
+    imap: bool = Field(default=False, alias="IMAP")
+    # the host mail apps connect to (Caddy's certificate for it); empty = the domain
+    imap_host: str = Field(default="", alias="IMAP_HOST")
+    imap_lmtp: str = Field(default="dovecot:24", alias="IMAP_LMTP")
+    imap_doveadm_url: str = Field(default="http://dovecot:8080", alias="IMAP_DOVEADM_URL")
+
+    @field_validator("imap", mode="before")
+    @classmethod
+    def _imap_text(cls, v: object) -> object:
+        """Docker passes environment values as text; empty = off."""
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "yes", "on")
+        return v
+
     # docs/encrypted.md §3: the belfry publishes every account's device list (kind 8570,
     # devices.py). Off: nothing is published.
     device_lists: bool = Field(default=False, alias="DEVICE_LISTS")

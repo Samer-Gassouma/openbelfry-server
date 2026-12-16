@@ -146,6 +146,27 @@ services:
     restart: unless-stopped
     volumes:
       - caddy-data:/caddy:ro
+  dovecot:
+    # docs/imap.md: IMAP over TLS for members' mail apps (the box's firewall must open 993)
+    ports: ["993:993"]
+    restart: unless-stopped
+    volumes:
+      - caddy-data:/caddy:ro
+    networks:
+      # as mail-in: IPv6 clients keep their address (the passdb's rate limit counts per address)
+      edge:
+        gw_priority: 1
+      default:
+  mail-submit:
+    # docs/imap.md: SMTP submission (firewall: 465 and 587)
+    ports: ["465:4465", "587:4587"]
+    restart: unless-stopped
+    volumes:
+      - caddy-data:/caddy:ro
+    networks:
+      edge:
+        gw_priority: 1
+      default:
   calendar:
     ports: !reset []
     restart: unless-stopped

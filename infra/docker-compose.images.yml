@@ -28,3 +28,5 @@ services:
     build: !reset null
   mail-in:
     image: ${BELFRY_IMAGES:-ghcr.io/open-belfry/belfry}-onboarding:${BELFRY_ONBOARDING_TAG:?set by belfry apply}
+  mail-submit:
+    image: ${BELFRY_IMAGES:-ghcr.io/open-belfry/belfry}-onboarding:${BELFRY_ONBOARDING_TAG:?set by belfry apply}

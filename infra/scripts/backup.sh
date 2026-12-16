@@ -80,9 +80,10 @@ project() { compose config --format json | jq -r .name; }
 # account, username and session, and the sealed keys that the custody seed cannot give back (keys
 # from before the seed, imported from Keycast). With it the backup needs infra/secrets/
 # signer_master_key (in FILES through infra/secrets): the sealed keys open with nothing else.
+# imap-mail: members' mailboxes for mail apps (IMAP=1, docs/imap.md), encrypted by mail_crypt.
 # A volume that does not exist on this belfry is skipped.
-VOLUMES=(odoo-data register-data signer-data mint-data vote-data blossom-data community-relay-data authentik-media git-data)
-PAUSE=(mint vote blossom relay git onboarding signer)
+VOLUMES=(odoo-data register-data signer-data mint-data vote-data blossom-data community-relay-data authentik-media git-data imap-mail)
+PAUSE=(mint vote blossom relay git onboarding signer dovecot)
 FILES=(infra/.env infra/data infra/keycast/master.key infra/issuer/keys infra/odoo/odoo.conf
   infra/issuer/config/issuer2-profiles.conf infra/issuer/config/issuer-service.conf
   infra/issuer/config/authentication-service.conf infra/verifier/config/verifier-service.conf

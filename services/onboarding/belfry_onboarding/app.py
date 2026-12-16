@@ -71,6 +71,7 @@ from . import (
     holder_invites,
     homepage,
     homes,
+    imap,
     invite,
     joinrequests,
     linkpreview,
@@ -419,6 +420,8 @@ def create_app(services: Services | None = None) -> FastAPI:
     sessionnames.register(app)  # POST /api/sessions/device (docs/encrypted.md §29)
     devices.register(app)  # /api/sessions/removed (docs/encrypted.md §16.6; devices.py)
     remoteapps.register(app)  # /api/remote-apps: sign in to other Nostr apps (remoteapps.py)
+    imap.register(app)  # /api/imap + /internal/imap/*: mail apps (imap.py, docs/imap.md)
+    imap.register_console(app)  # belfry.<domain>/mail-apps: admins turn it on or off
     outside.register(app)  # /api/outside-*: messages with other Nostr clients (outside.py)
     eventchat.register(app)  # /api/events/<link>/chat, photos, links, participants
     sitenotify.register(app)  # /api/site/notifications, /notifications/<token> (sitenotify.py)

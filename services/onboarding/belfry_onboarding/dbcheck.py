@@ -198,11 +198,13 @@ def _rebuild(svc: Any, name: str) -> None:
 
 def open_early(svc: Any) -> None:
     """Open the stores now, before the background threads start (see the module's text)."""
-    from . import devices, events, outside, sales
+    from . import devices, events, imap, outside, sales
 
     stores = [("events", events.store), ("sales", sales.store), ("devices", devices.store)]
     if outside.turned_on(svc.settings):  # off: outside.sqlite is not even made
         stores.append(("outside", outside.store))
+    if imap.turned_on(svc.settings):  # off: imap.sqlite is not even made
+        stores.append(("imap", imap.store))
     for name, opener in stores:
         try:
             opener(svc)

@@ -745,6 +745,9 @@ services:
       # docs/outside-messages.md: NIP-17 / NIP-04 messages with people outside the belfry
       OUTSIDE_MESSAGES: ${OUTSIDE_MESSAGES:-0}
       OUTSIDE_RELAYS: ${OUTSIDE_RELAYS:-wss://relay.damus.io wss://nos.lol wss://relay.primal.net}
+      # docs/imap.md: members' mail apps (IMAP + SMTP); off unless turned on per belfry
+      IMAP: ${IMAP:-0}
+      IMAP_HOST: ${IMAP_HOST:-}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_USER: ${SMTP_USER:-}
@@ -850,6 +853,51 @@ services:
       MAIL_PORT: "2525"
       MAIL_CERTS: /caddy/caddy/certificates
       MAIL_MAX_BYTES: ${MAIL_MAX_BYTES:-15000000}
+
+  # Mail apps (docs/imap.md): members' mailboxes for IMAP clients, only with IMAP=1 (the belfry
+  # command adds the profile). Encrypted by mail_crypt; passdb/userdb ask the onboarding service
+  # (infra/imap/belfry.lua). 993 is published in production; LMTP (24) and doveadm's HTTP API
+  # (8080) stay inside the Docker network.
+  dovecot:
+    image: dovecot/dovecot:2.3.21@sha256:1c18c756f20d03867077a1b509a6e2e3008ab1eafa56377b6f2eca12dc1ba581
+    profiles: ["imap"]
+    entrypoint: ["/usr/bin/tini", "--", "/bin/sh", "/etc/dovecot/start.sh"]
+    secrets: [hook_token]
+    depends_on:
+      onboarding:
+        condition: service_started
+    environment:
+      IMAP_HOST: ${IMAP_HOST:-${NIP05_DOMAIN:-localhost}}
+    volumes:
+      - imap-mail:/srv/mail
+      - ./imap/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+      - ./imap/belfry.lua:/etc/dovecot/belfry.lua:ro
+      - ./imap/belfry.sieve:/etc/dovecot/belfry.sieve:ro
+      - ./imap/start.sh:/etc/dovecot/start.sh:ro
+
+  # Mail apps send through the belfry (belfry_onboarding/mailsubmit.py): SMTP submission on
+  # 465 (TLS) and 587 (STARTTLS), AUTH with the members' app passwords; the onboarding service
+  # checks the sender and sends as the apps' mail goes out.
+  mail-submit:
+    image: belfry-onboarding
+    pull_policy: never
+    profiles: ["imap"]
+    <<: *nonroot
+    read_only: true
+    group_add: *secret-group
+    secrets: [hook_token]
+    command: ["python", "-m", "belfry_onboarding.mailsubmit"]
+    depends_on:
+      onboarding:
+        condition: service_started
+    environment:
+      NIP05_DOMAIN: ${NIP05_DOMAIN:-localhost}
+      IMAP_HOST: ${IMAP_HOST:-${NIP05_DOMAIN:-localhost}}
+      MAIL_BACKEND: http://onboarding:8100
+      MAIL_CERTS: /caddy/caddy/certificates
+      MAIL_MAX_BYTES: ${MAIL_MAX_BYTES:-15000000}
+      SUBMIT_PORT: "4587"
+      SUBMIT_TLS_PORT: "4465"
 
   # Community app: the Open Source Village calendar (Calendar by Form*, NIP-52), a static build
   # (infra/apps/calendar). The relay and brand URLs are baked in at build time: rebuild the image
@@ -1130,6 +1178,7 @@ secrets:
 
 volumes:
   git-data:
+  imap-mail:
   git-members:
   register-data:
   blossom-data:

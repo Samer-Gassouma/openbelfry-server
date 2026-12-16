@@ -1206,6 +1206,7 @@ def deliver(
         )
     done, errors = 0, []
     posted: list[str] = []  # channels that took it: their forward addresses get a copy
+    members: list[str] = []  # members it reached: their mail apps' mailboxes get a copy
     for rcpt in rcpts[:MAX_RCPT]:
         target = resolve(svc, rcpt)
         try:
@@ -1225,6 +1226,8 @@ def deliver(
             else:
                 for pubkey in target["pubkeys"]:
                     to_member(svc, pubkey, raw, msg, sender, auth)
+                    if target["kind"] == "member":
+                        members.append(pubkey)
             done += 1
             log.info("mail: in for %s (%s, auth %s)", target["kind"], rcpt, auth)
         except MailError as exc:
@@ -1244,6 +1247,11 @@ def deliver(
         from . import mailforward
 
         mailforward.forward(svc, posted, raw, sender, auth)
+    if members or posted:
+        from . import imap
+
+        # mail apps (docs/imap.md): copies behind this answer, nothing at all when off
+        imap.after_delivery(svc, members, posted, raw, auth)
     if done:
         return 250, "2.0.0 Delivered"
     worst = max(errors, key=lambda e: e.code) if errors else MailError(550, "5.1.1 No recipient")
@@ -1302,18 +1310,10 @@ def _send_each(svc: Services, mail_from: str, each: list[tuple[str, bytes]]) -> 
     return (later[0] if later else max(c for _, c, _ in refused)), words
 
 
-def outgoing(
-    svc: Services, sender: str, rumor: dict[str, Any], email_id: str = "", lb: str = ""
-) -> tuple[list[str], int, str, tuple[str, EmailMessage] | None]:
-    """Send a member's kind 1301: (recipients, SMTP code, answer, (channel, message) when sent
-    as a shared inbox). MailError: refused here. With EMAIL_ID (and LB, the letterbox its
-    delivery report is sealed to, "" for the account key) a mail with an HTML part leaves as
-    one copy per recipient, each with its own picture (docs/receipts.md §4), unless the rumor
-    says ``["receipts", "off"]``."""
-    # an app that still knows the belfry by an older name composes as name@old: the same
-    # mailbox, and the mail leaves as name@domain (docs/domains.md)
-    mail_from = home_address(svc, tag(rumor, "mail-from").lower())
-    rcpts = [r.strip() for r in tags(rumor, "rcpt-to") if "@" in r][:MAX_RCPT]
+def may_send(svc: Services, sender: str, mail_from: str, rcpts: list[str]) -> str | None:
+    """Whether SENDER may send as MAIL_FROM (already at the belfry's domain, home_address):
+    None for their own address, the channel when it is a shared inbox they answer for. Counts
+    the mail against their hourly limit. MailError: refused."""
     local, _, dom = mail_from.rpartition("@")
     if not rcpts:
         raise MailError(554, "No recipient (rcpt-to).")
@@ -1333,10 +1333,61 @@ def outgoing(
         as_channel = ch
     if _limited("out:" + sender, SENT_PER_HOUR, 3600):
         raise MailError(451, "Too many mails this hour; try again later.")
+    return as_channel
+
+
+def outgoing(
+    svc: Services, sender: str, rumor: dict[str, Any], email_id: str = "", lb: str = ""
+) -> tuple[list[str], int, str, tuple[str, EmailMessage] | None]:
+    """Send a member's kind 1301: (recipients, SMTP code, answer, (channel, message) when sent
+    as a shared inbox). MailError: refused here. With EMAIL_ID (and LB, the letterbox its
+    delivery report is sealed to, "" for the account key) a mail with an HTML part leaves as
+    one copy per recipient, each with its own picture (docs/receipts.md §4), unless the rumor
+    says ``["receipts", "off"]``."""
+    # an app that still knows the belfry by an older name composes as name@old: the same
+    # mailbox, and the mail leaves as name@domain (docs/domains.md)
+    mail_from = home_address(svc, tag(rumor, "mail-from").lower())
+    rcpts = [r.strip() for r in tags(rumor, "rcpt-to") if "@" in r][:MAX_RCPT]
+    as_channel = may_send(svc, sender, mail_from, rcpts)
     raw = rumor.get("content") or ""
     if not raw and tag(rumor, "x"):
         raise MailError(554, "Large mails cannot be sent yet.")
-    msg = parse(raw.encode("utf-8"))
+    return _send_checked(
+        svc, sender, mail_from, rcpts, raw.encode("utf-8"), as_channel, rumor, email_id, lb
+    )
+
+
+def submit(
+    svc: Services, sender: str, envelope_from: str, rcpts: list[str], raw: bytes
+) -> tuple[list[str], int, str, tuple[str, EmailMessage] | None]:
+    """A mail from a member's mail app (docs/imap.md §6): the same checks as the apps' mail.
+    The envelope sender and the From header must be the same address, the member's own or a
+    group's they answer for. No opened-picture copies (no report goes back to a mail app)."""
+    written = home_address(svc, address_of(parse(raw)["From"]))
+    mail_from = home_address(svc, (envelope_from or "").strip().lower()) or written
+    if not written or written != mail_from:
+        raise MailError(550, "5.7.1 The sender and the From header must be the same address.")
+    rcpts = [r.strip() for r in rcpts if "@" in r][:MAX_RCPT]
+    try:
+        as_channel = may_send(svc, sender, mail_from, rcpts)
+    except MailError as exc:
+        code = 451 if exc.code == 451 else 550
+        raise MailError(code, ("4.7.1 " if code == 451 else "5.7.1 ") + exc.message) from exc
+    return _send_checked(svc, sender, mail_from, rcpts, raw, as_channel, None, "", "")
+
+
+def _send_checked(
+    svc: Services,
+    sender: str,
+    mail_from: str,
+    rcpts: list[str],
+    raw: bytes,
+    as_channel: str | None,
+    rumor: dict[str, Any] | None,
+    email_id: str,
+    lb: str,
+) -> tuple[list[str], int, str, tuple[str, EmailMessage] | None]:
+    msg = parse(raw)
     written = address_of(msg["From"])
     if home_address(svc, written) != mail_from:
         raise MailError(554, "The From header must be your own address.")
@@ -1353,7 +1404,7 @@ def outgoing(
     if len(data) > svc.settings.mail_max_bytes:
         raise MailError(552, "This mail is too big.")
     each = None
-    if mailopened.wanted(svc, msg, rumor, email_id):
+    if rumor is not None and mailopened.wanted(svc, msg, rumor, email_id):
         each = mailopened.copies(svc, msg, sender, email_id, lb, rcpts, email.policy.SMTP)
     if each:
         code, answer = _send_each(svc, mail_from, each)

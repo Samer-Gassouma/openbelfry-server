@@ -93,6 +93,12 @@ def moved(settings: Any, headers: Any) -> dict[str, str] | None:
     return {"from": old, "to": to} if old and to else None
 
 
+def _imap(settings: Any) -> dict[str, Any] | None:
+    from . import imap
+
+    return imap.document(settings)
+
+
 def _outside(settings: Any) -> dict[str, Any] | None:
     from . import outside
 
@@ -202,6 +208,8 @@ def document(settings: Any) -> dict[str, Any]:
         # docs/outside-messages.md: members are reachable from any Nostr client (NIP-17,
         # NIP-04) on these relays; left out when the belfry has it off
         "outside": _outside(settings),
+        # docs/imap.md: where mail apps connect; only when the belfry has mail apps on
+        **({"imap": _imap(settings)} if _imap(settings) else {}),
         # docs/remote-apps.md: members use other Nostr apps with the belfry as their remote
         # signer; `bunker`: it also makes bunker links (POST /api/v1/remote-apps/bunker)
         "remote_apps": {"bunker": _bunker_links(settings)},
