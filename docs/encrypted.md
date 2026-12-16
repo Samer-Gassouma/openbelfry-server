@@ -827,7 +827,7 @@ conversation:
   to the to-do list, the same rows as a channel's (one shape, UI-79). Activity lines in the feed
   follow CH-85.
 - Readers that don't know it drop it quietly (§30). Shared cases: `vectors/dm-todos.json` on
-  open-belfry/chat main 08cf133 (sha256 29ee93de…4df76), extending `personal-todos.json`.
+  open-belfry/chat main bc6d58d (sha256 2730084f…1fec8; a due tag that is not digits is ignored, the to-do kept), extending `personal-todos.json`.
   Rulings: `p` is exactly the conversation's people (missing or extra → dropped; a people
   conversation is defined by its `p` set); unclaim / unassign clear the assignee only when it is
   that person; apps compare kept / dropped, not the drop reason's words.
