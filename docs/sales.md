@@ -1421,8 +1421,14 @@ every older code too). Fields of an event code:
 
 - `kind` `percent` (`value` 1–100, whole) or `amount` (`value` in cents, `currency` = the sales
   setting's currency at creation). Never both.
-- `scope`: null = every ticket of the event, else a list of 30402 `d` tags of that event. (Not
-  the stays field `tickets`, which holds `ticket:<d>` ids and means something else.)
+- `scope`: null = every ticket of the event and of its child events, else a list of
+  `<event d>:<ticket d>` (a ticket of the event or of one of its children). (Not the stays
+  field `tickets`, which holds `ticket:<d>` ids and means something else.)
+- **Child events**: kind 31922 / 31923 events whose `a` tag points at the code's event AND
+  whose hosts (EV-14) include the code's `made_by`. Checked when the code is made (for chosen
+  tickets) and again at each use: a child the maker no longer hosts, or that no longer points
+  at the event, is out of the code from then on. Limits (`max_tickets`, `max_value`) are one
+  count across the event and its children.
 - `max_tickets` (1–10 000), `max_value` (cents, in the same units as `value`, see 18.4),
   `expires_at` (unix seconds): each optional; the first one reached closes the code.
 - `state` `active` | `paused` | `deleted`. A deleted row stays: the code is never made again.
@@ -1447,14 +1453,14 @@ fixed `error` (SRV-40). 404 `unknown_event`, 403 `not_host`, 409 `unsupported` o
 
 ```json
 {"code": "summer25", "kind": "percent", "value": 25,
- "tickets": ["b6d3db"], "max_tickets": 40, "max_value": null,
+ "tickets": ["2026-j5l6m3:b6d3db"], "max_tickets": 40, "max_value": null,
  "expires_at": 1767225599, "note": "for the newsletter", "client_id": "k3j…"}
 ```
 
 `kind: "amount"` takes `value` in euros as prices are typed (`50`, `"12.50"`; `sales.cents`
 rules, > 0); `max_value` likewise. → 201 the code (shape in 18.10; amounts in euros). Errors: 422 `invalid`
 (a field; the answer names it), 422 `invalid_code`, 422 `unknown_ticket` (a `tickets` entry not
-a ticket of this event), 409 `code_taken`, 409 `event_over` (ended or cancelled), 429
+`<event d>:<ticket d>` of this event or of a child the caller hosts), 409 `code_taken`, 409 `event_over` (ended or cancelled), 429
 `too_many` (30 creates an hour per key; 200 codes per event).
 
 `GET /events/<link>/codes` — `{"codes": [ … ]}`, newest first; deleted ones only with
@@ -1501,7 +1507,9 @@ switch counts (409 `tickets_off`; only a 100% offer goes through with it off). T
 
 ### 18.5 Buyer side
 
-`POST /codes/check` takes a ticket for an event code (NIP-98, 10 an hour per key, as today):
+`POST /codes/check` takes a ticket and any code that works in `POST /checkout`'s `code`
+(NIP-98). Rate limit: 10 **refusals** an hour per key (unknown, expired, paused, used up…); a
+code that answers ok may be checked again by the same key without counting.
 
 ```json
 {"ticket": "b6d3db", "code": "summer25", "count": 1}
@@ -1517,6 +1525,13 @@ switch counts (409 `tickets_off`; only a 100% offer goes through with it off). T
 the code covers. `tickets_left` only when the code has `max_tickets`; the value left is never
 shown. `{"product", "code"}` works as before for belfry products.
 
+**Old mailed codes** (an approved offer's code, a grant, §12 / §13) keep working in the same
+`code` field of `POST /checkout`, with their own rules (bound to the requester, one ticket).
+`/codes/check` with a `ticket` answers them in the same shape: `kind: "percent"`, `value` =
+their percent, `price`, `price_after`, `tickets` = 1 (what they cover), `expires_at` from their
+date (end of that day, the belfry's time zone) or null, no `tickets_left`. Their refusals keep
+`unknown_code` / `code_used`.
+
 `POST /checkout` (§10, §16) takes the event code in `code`, with `ticket` and/or `items`.
 `GET /checkout/<order>` and the answer gain `"discount": {"code": "SUMMER25", "tickets": 2,
 "amount": 60.5}` (euros, VAT included: what was taken off the total).
@@ -1525,11 +1540,11 @@ Refusals, the same in both calls, checked in this order:
 
 | Code | When |
 |---|---|
-| 404 `unknown_code` | no such code, deleted, or a code of another event |
+| 404 `unknown_code` | no such code, deleted, or a code of another event that is not this ticket's event's parent |
 | 409 `not_combinable` | the body also names `offer` or `invite`, or the buyer has an unused grant of their own for the ticket (`"grant": true`); one reduction per order |
 | 409 `paused` | paused |
 | 409 `expired` | `expires_at` passed |
-| 409 `not_for_ticket` | no ticket of the order is in the code's scope ("day" passes never are) |
+| 409 `not_for_ticket` | no ticket of the order is in the code's scope, or the ticket's event is no longer a child of the code's event made by a host of it ("day" passes never are) |
 | 409 `currency` | an amount code and a ticket in another currency |
 | 409 `used_up` | `max_tickets` or `max_value` reached (held uses count) |
 
@@ -1592,9 +1607,9 @@ in links (`?code=` prefilling is the website's own business, nothing on the serv
 
 ```
 POST /api/v1/events/opensourcevillage2027/codes
-{"kind": "amount", "value": "50", "tickets": ["b6d3db"], "max_value": "500"}
+{"kind": "amount", "value": "50", "tickets": ["2026-j5l6m3:b6d3db"], "max_value": "500"}
 → 201 {"code": "K7QM-2HXP-9RTA", "kind": "amount", "value": 50.0, "currency": "EUR",
-       "tickets": ["b6d3db"], "max_tickets": null, "max_value": 500.0, "expires_at": null,
+       "tickets": ["2026-j5l6m3:b6d3db"], "max_tickets": null, "max_value": 500.0, "expires_at": null,
        "state": "active", "note": "", "made_at": 1765900000,
        "used": {"tickets": 0, "value": 0.0, "orders": 0, "held": 0},
        "left": {"tickets": null, "value": 500.0}, "closed": null}
