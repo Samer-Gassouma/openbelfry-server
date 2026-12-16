@@ -1,7 +1,7 @@
 #!/bin/sh
-# Belfry's Dovecot (docs/imap.md §7): Caddy's certificate for IMAP_HOST, doveadm's API key (the
-# hook token), the compiled Sieve script, then Dovecot. The certificate is copied again every
-# six hours (Caddy renews about every 60 days) and Dovecot reloaded.
+# Belfry's Dovecot (docs/imap.md §7): Caddy's certificate for IMAP_HOST, doveadm's API key (its
+# own secret), the internal listeners, the compiled Sieve script, then Dovecot. The certificate
+# is copied again every six hours (Caddy renews about every 60 days) and Dovecot reloaded.
 set -eu
 H="${IMAP_HOST:?IMAP_HOST}"
 RUN=/run/belfry-imap
@@ -26,11 +26,41 @@ until copy; do
   sleep 60
 done
 
+# this container's address in the internal default network (Compose alias dovecot-internal,
+# set only there): LMTP and doveadm listen on it alone, never on the edge network
+INTERNAL=""
+for _ in $(seq 1 30); do
+  INTERNAL=$(getent ahostsv4 dovecot-internal | awk 'NR==1 {print $1}')
+  [ -n "$INTERNAL" ] && break
+  sleep 2
+done
+if [ -z "$INTERNAL" ]; then
+  echo "belfry-imap: no address for dovecot-internal on the internal network; not starting" >&2
+  exit 1
+fi
+KEY=$(cat /run/secrets/imap_doveadm_key)
+if [ -z "$KEY" ]; then
+  echo "belfry-imap: the secret imap_doveadm_key is empty; not starting" >&2
+  exit 1
+fi
+
 umask 077
 {
   echo "ssl_cert = <$RUN/cert.pem"
   echo "ssl_key = <$RUN/key.pem"
-  echo "doveadm_api_key = $(cat /run/secrets/hook_token)"
+  echo "doveadm_api_key = $KEY"
+  echo "service lmtp {"
+  echo "  inet_listener lmtp {"
+  echo "    address = $INTERNAL"
+  echo "    port = 24"
+  echo "  }"
+  echo "}"
+  echo "service doveadm {"
+  echo "  inet_listener http {"
+  echo "    address = $INTERNAL"
+  echo "    port = 8080"
+  echo "  }"
+  echo "}"
 } > "$RUN/local.conf"
 cp /etc/dovecot/belfry.sieve "$RUN/belfry.sieve"
 chmod 644 "$RUN/belfry.sieve"

@@ -25,6 +25,7 @@ def im(m, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(imap, "SCRYPT_N", 2**10)
     monkeypatch.setattr(imap, "_stores", {})
     monkeypatch.setattr(imap, "_fails", {})
+    monkeypatch.setattr(imap, "_folders", {})
     monkeypatch.setattr(
         whois,
         "kinds",
@@ -70,6 +71,20 @@ def im(m, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(imap, "lmtp", lambda svc, box, data: delivered.append((box, data)))
     m.imap_calls, m.imap_held, m.delivered = calls, held, delivered
     return m
+
+
+def mails(im, notices=False) -> list:
+    """What reached the mailboxes: the members' mail, or only the belfry's notices."""
+    return [(b, d) for b, d in im.delivered if (b"postmaster@" in d) is notices]
+
+
+def wait_for(cond, seconds=2.0) -> None:
+    import time
+
+    for _ in range(int(seconds / 0.02)):
+        if cond():
+            return
+        time.sleep(0.02)
 
 
 def code_of(fn) -> tuple[int, str]:
@@ -158,7 +173,10 @@ def test_turning_on_makes_keys_locked_by_a_secret_only_a_password_opens(im):
     # Dovecot got the secret only while it made the keys
     state, during = im.imap_held["during"]
     assert state == "ok" and len(during["mail_crypt_private_password"]) == 64
-    assert imap.userdb_answer(im, {"user": box}) == ("ok", {"home": f"/srv/mail/{box}"})
+    assert imap.userdb_answer(im, {"user": box}) == (
+        "ok",
+        {"home": f"/srv/mail/{box}", "quota_rule": "*:storage=2G"},
+    )
     # the password opens it, and gives Dovecot the same secret
     state, fields = imap.auth_answer(im, {"user": "ana@belfry.test", "password": got["password"]})
     assert state == "ok" and fields["user"] == box
@@ -179,8 +197,7 @@ def test_a_login_that_does_not_pass(im, monkeypatch):
     assert imap.auth_answer(im, {"user": "ana@elsewhere.org", "password": pw})[0] == "unknown"
     assert imap.auth_answer(im, {"user": "bea@belfry.test", "password": pw})[0] == "unknown"
     # another member's password never opens this mailbox
-    turn_on(im, BEA)
-    bea_pw = imap.api(im, BEA, {"action": "create", "name": "x"})["password"]
+    bea_pw = turn_on(im, BEA)["password"]
     assert imap.auth_answer(im, {"user": "ana", "password": bea_pw})[0] == "fail"
     # no longer a member: refused
     monkeypatch.setattr(whois, "kinds", lambda svc: {ANA_PUB: "guest"})
@@ -188,55 +205,109 @@ def test_a_login_that_does_not_pass(im, monkeypatch):
 
 
 def test_too_many_wrong_passwords_lock_the_mailbox_for_a_while(im):
+    got = turn_on(im)
+    pw = got["password"]
+    wrong = got["id"] + "-bbbbb-ccccc-ddddd"  # one of her passwords' ids, a wrong secret
+    for i in range(imap.FAILS_PER_BOX):
+        ip = f"198.51.100.{i}"
+        assert imap.auth_answer(im, {"user": "ana", "password": wrong, "ip": ip})[0] == "fail"
+    assert imap.auth_answer(im, {"user": "ana", "password": pw, "ip": "192.0.2.9"})[0] == "fail"
+
+
+def test_made_up_passwords_never_lock_a_member_out(im):
+    """Security review P2-b: a stranger's tries with ids that are none of hers count against
+    the stranger's address only."""
     pw = turn_on(im)["password"]
-    for _ in range(imap.FAILS_PER_BOX):
-        assert imap.auth_answer(im, {"user": "ana", "password": "aaaaa-bbbbb-ccccc-ddddd"})[0] == (
-            "fail"
-        )
-    assert imap.auth_answer(im, {"user": "ana", "password": pw})[0] == "fail"
+    for i in range(imap.FAILS_PER_BOX * 3):
+        made_up = {"user": "ana", "password": "aaaaa-bbbbb-ccccc-ddddd", "ip": f"203.0.113.{i}"}
+        assert imap.auth_answer(im, made_up)[0] == "fail"
+    assert imap.auth_answer(im, {"user": "ana", "password": pw, "ip": "192.0.2.9"})[0] == "ok"
 
 
-def test_a_second_password_waits_until_a_working_one_logs_in(im):
+def test_wrong_tries_count_per_address_ipv6_by_its_64(im):
+    pw = turn_on(im)["password"]
+    for i in range(imap.FAILS_PER_IP):
+        ip = f"2001:db8:1:2::{i + 1:x}"
+        assert imap.auth_answer(im, {"user": "ana", "password": "x", "ip": ip})[0] == "fail"
+    # the same /64 is locked, even with the right password; another /64 is not
+    locked = {"user": "ana", "password": pw, "ip": "2001:db8:1:2:ffff::1"}
+    assert imap.auth_answer(im, locked)[0] == "fail"
+    assert imap.auth_answer(im, {"user": "ana", "password": pw, "ip": "2001:db8:1:3::1"})[0] == "ok"
+    assert imap.ip_key("::ffff:192.0.2.1") == "ip:192.0.2.1"
+    assert imap.ip_key("") == "" and imap.ip_key("nonsense") == ""
+
+
+def test_a_new_password_needs_a_working_one_typed_in(im):
+    """Security review P1: no password is ever "waiting" to be filled at the member's next
+    mail-app login (whoever can sign as the member could make one and read the mailbox)."""
     first = turn_on(im)["password"]
-    second = imap.api(im, ANA_PUB, {"action": "create", "name": "Phone"})
-    assert second["ready"] is False
-    assert imap.auth_answer(im, {"user": "ana", "password": second["password"]})[0] == "fail"
-    assert imap.auth_answer(im, {"user": "ana", "password": first})[0] == "ok"
-    ok, fields = imap.auth_answer(im, {"user": "ana", "password": second["password"]})
-    assert ok == "ok" and fields["userdb_mail_crypt_private_password"]
-    # with a working password typed in, a new one works at once
-    third = imap.api(im, ANA_PUB, {"action": "create", "name": "Tablet", "unlock": first})
-    assert third["ready"] is True
+    assert code_of(lambda: imap.api(im, ANA_PUB, {"action": "create", "name": "Phone"})) == (
+        422,
+        "unlock_needed",
+    )
+    assert len(imap.store(im).passwords(ANA_PUB)) == 1  # nothing was made
     assert code_of(
         lambda: imap.api(im, ANA_PUB, {"action": "create", "name": "x", "unlock": "nope"})
     ) == (401, "wrong_unlock")
-    assert code_of(lambda: imap.api(im, ANA_PUB, {"action": "create", "name": ""})) == (
-        422,
-        "invalid",
+    second = imap.api(im, ANA_PUB, {"action": "create", "name": "Tablet", "unlock": first})
+    assert second["ready"] is True
+    ok, fields = imap.auth_answer(im, {"user": "ana", "password": second["password"]})
+    assert ok == "ok" and fields["userdb_mail_crypt_private_password"]
+    assert code_of(
+        lambda: imap.api(im, ANA_PUB, {"action": "create", "name": "", "unlock": first})
+    ) == (422, "invalid")
+
+
+def test_a_row_without_the_key_never_works_and_no_login_fills_it(im):
+    """A password row without the sealed secret (none is made any more) stays refused, and a
+    working login leaves it as it is."""
+    first = turn_on(im)["password"]
+    st = imap.store(im)
+    password, row = imap.make_password(
+        ANA_PUB, "old", None, {r["id"] for r in st.passwords(ANA_PUB)}
     )
+    st.add_password(row)
+    assert imap.auth_answer(im, {"user": "ana", "password": password})[0] == "fail"
+    assert imap.auth_answer(im, {"user": "ana", "password": first})[0] == "ok"
+    assert st.password(row["id"])["wrap"] is None
+    assert imap.auth_answer(im, {"user": "ana", "password": password})[0] == "fail"
+
+
+def test_each_new_password_puts_a_notice_in_the_inbox(im):
+    first = turn_on(im, name="Laptop")["password"]
+    box = imap.store(im).box(ANA_PUB)
+    wait_for(lambda: mails(im, notices=True))
+    [(to, data)] = mails(im, notices=True)
+    assert to == box and b"Subject: Mail apps were turned on\r\n" in data
+    assert '"Laptop"' in mail.parse(data).get_content()
+    imap.api(im, ANA_PUB, {"action": "create", "name": "Phone", "unlock": first})
+    wait_for(lambda: len(mails(im, notices=True)) == 2)
+    to, data = mails(im, notices=True)[1]
+    assert to == box and b"A new mail-app password was made" in data
+    assert '"Phone"' in mail.parse(data).get_content()
+    assert first.encode() not in data  # never the password itself
 
 
 def test_passwords_are_deleted_one_by_one_but_never_the_last_working_one(im):
     got = turn_on(im)
-    waiting = imap.api(im, ANA_PUB, {"action": "create", "name": "Phone"})
     assert code_of(lambda: imap.api(im, ANA_PUB, {"action": "delete", "id": got["id"]})) == (
         409,
         "last_password",
     )
-    assert imap.api(im, ANA_PUB, {"action": "delete", "id": waiting["id"]}) == {
-        "deleted": waiting["id"]
+    second = imap.api(im, ANA_PUB, {"action": "create", "name": "Phone", "unlock": got["password"]})
+    assert imap.api(im, ANA_PUB, {"action": "delete", "id": second["id"]}) == {
+        "deleted": second["id"]
     }
-    assert imap.auth_answer(im, {"user": "ana", "password": waiting["password"]})[0] == "fail"
+    assert imap.auth_answer(im, {"user": "ana", "password": second["password"]})[0] == "fail"
     assert code_of(lambda: imap.api(im, ANA_PUB, {"action": "delete", "id": "zzzzz"})) == (
         404,
         "unknown_password",
     )
     for i in range(imap.MAX_PASSWORDS - 1):
-        imap.api(im, ANA_PUB, {"action": "create", "name": f"n{i}"})
-    assert code_of(lambda: imap.api(im, ANA_PUB, {"action": "create", "name": "x"})) == (
-        409,
-        "too_many",
-    )
+        imap.api(im, ANA_PUB, {"action": "create", "name": f"n{i}", "unlock": got["password"]})
+    assert code_of(
+        lambda: imap.api(im, ANA_PUB, {"action": "create", "name": "x", "unlock": got["password"]})
+    ) == (409, "too_many")
 
 
 def test_turning_off_deletes_the_mailbox(im):
@@ -292,16 +363,17 @@ def test_who_gets_which_copy(im, monkeypatch):
     raw = message(extra="X-Belfry-Folder: INBOX/../../evil\r\n")
     boxes = {imap.store(im).box(ANA_PUB): "ana", imap.store(im).box(BEA): "bea"}
     got = imap.copies(im, [ANA_PUB], ["hello-1234"], raw, {"aligned": True})
-    seen = sorted((boxes[b], what) for b, _, what in got)
+    seen = sorted((boxes[r.split("+")[0]], what) for r, _, what in got)
     # Ana: her inbox and the group's folder; Bea: the group's folder (no copy for the guest or
     # the member without a mailbox)
     assert seen == [("ana", "group"), ("ana", "inbox"), ("bea", "group")]
-    for _, data, what in got:
-        assert b"evil" not in data  # the sender's own folder header is gone
+    for rcpt, data, what in got:
+        assert b"evil" not in data and b"X-Belfry-Folder" not in data  # never a header
         if what == "group":
-            assert data.startswith(b"X-Belfry-Folder: hello@belfry.test\r\n")
+            # the folder travels as the LMTP recipient's detail, "@" as "="
+            assert rcpt.endswith("+hello=belfry.test")
         else:
-            assert b"X-Belfry-Folder" not in data
+            assert "+" not in rcpt
     # unverified senders: no folder copy (v1)
     got = imap.copies(im, [], ["hello-1234"], raw, {"aligned": False})
     assert got == []
@@ -325,24 +397,102 @@ def test_mail_in_hands_the_copies_over_after_it_delivered(im):
         im, message(), "203.0.113.5", "h", "bob@example.org", ["ana@belfry.test"]
     )
     assert code == 250
-    import time
-
-    for _ in range(50):
-        if im.delivered:
-            break
-        time.sleep(0.02)
-    [(box, data)] = im.delivered
+    wait_for(lambda: mails(im))
+    [(box, data)] = mails(im)
     assert box == imap.store(im).box(ANA_PUB) and b"Subject: Hello" in data
 
 
 def test_the_folder_header_is_removed_even_when_folded():
     raw = (
         b"From: a@b.c\r\nX-Belfry-Folder: one\r\n  two\r\nSubject: s\r\n"
-        b"x-belfry-folder: again\r\n\r\nbody X-Belfry-Folder: kept\r\n"
+        b"x-belfry-folder: again\r\nX-BELFRY-FOLDER \t: spaced\r\n"
+        b"\r\nbody X-Belfry-Folder: kept\r\n"
     )
     assert imap.strip_folder_header(raw) == (
         b"From: a@b.c\r\nSubject: s\r\n\r\nbody X-Belfry-Folder: kept\r\n"
     )
+
+
+def test_a_folder_name_only_from_the_belfrys_own_list():
+    box = "m" + "0" * 16
+    assert imap.recipient(box, "hello@belfry.test") == box + "+hello=belfry.test"
+    for bad in ("INBOX", "a/b@c.d", "x@y@z", "hello@belfry.test\r\nRCPT", "../x@y.z", ""):
+        assert imap.detail_of(bad) == ""
+        assert imap.recipient("mbox", bad) == "mbox"
+
+
+def test_a_copy_refused_for_good_is_not_tried_again(im, monkeypatch):
+    import smtplib
+
+    tries = []
+
+    def full(svc, box, data):
+        tries.append(box)
+        raise smtplib.SMTPDataError(552, b"5.2.2 Quota exceeded")
+
+    monkeypatch.setattr(imap, "lmtp", full)
+    started = []
+
+    class Timer:
+        def __init__(self, *a, **k):
+            started.append(a)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(imap.threading, "Timer", Timer)
+    imap._deliver(im, "mbox", b"x", "inbox")
+    assert tries == ["mbox"] and started == []
+
+    def down(svc, box, data):
+        raise OSError("down")
+
+    monkeypatch.setattr(imap, "lmtp", down)
+    imap._deliver(im, "mbox", b"x", "inbox")
+    assert len(started) == 1  # a passing failure: tried again later
+
+
+def test_the_quota_setting_is_read_from_text(settings):
+    from belfry_onboarding.settings import Settings
+
+    data = settings.model_dump(by_alias=True)
+    for text, want in (("500M", "500M"), ("2g", "2G"), ("", "2G"), ("1G;rm", "2G"), ("0", "2G")):
+        assert Settings.model_validate({**data, "IMAP_QUOTA": text}).imap_quota == want
+
+
+def test_the_folders_a_status_lists_are_kept_a_minute(im, monkeypatch):
+    turn_on(im)
+    asked = []
+    monkeypatch.setattr(mail, "_top_channels", lambda svc: asked.append(1) or [])
+    imap.status(im, ANA_PUB)
+    imap.status(im, ANA_PUB)
+    assert asked == [1]
+
+
+def test_doveadm_never_uses_the_hook_token(m, monkeypatch):  # noqa: F811
+    m.settings.imap_doveadm_key = ""
+    with pytest.raises(RuntimeError):
+        imap.__dict__["doveadm"](m, "mailboxList", {"user": "mbox"})
+    seen = {}
+
+    class Answer:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [["doveadmResponse", [], "b"]]
+
+    def post(url, json, headers, timeout):
+        seen.update(headers)
+        return Answer()
+
+    monkeypatch.setattr(imap.httpx, "post", post)
+    m.settings.imap_doveadm_key = "k" * 32
+    imap.doveadm(m, "mailboxList", {"user": "mbox"})
+    import base64
+
+    assert seen["Authorization"] == "X-Dovecot-API " + base64.b64encode(b"k" * 32).decode()
+    assert m.settings.hook_token.encode() not in base64.b64decode(seen["Authorization"][14:])
 
 
 # ── sending ─────────────────────────────────────────────────────────────────────────────────
@@ -401,3 +551,80 @@ def test_a_reply_as_a_group_is_posted_in_its_thread(im, monkeypatch):
     monkeypatch.setattr(mail, "group_admins", lambda svc, c: set())
     assert imap.send(im, ANA_PUB, "hello@belfry.test", ["marie@example.org"], raw)[0] == 550
     assert len(cards) == 1
+
+
+def test_one_from_and_a_sender_that_is_hers(im, monkeypatch):
+    """Security review P3: a second From header is refused; a Sender naming anyone but the
+    address it is sent as, or her own, is removed."""
+    sent = []
+    monkeypatch.setattr(
+        mail, "_try_send", lambda svc, f, rcpts, data: sent.append(data) or (250, "OK")
+    )
+    two = message(
+        frm="Ana <ana@belfry.test>", to="bob@example.org", extra="From: ceo@bank.example\r\n"
+    )
+    code, why = imap.send(im, ANA_PUB, "ana@belfry.test", ["bob@example.org"], two)
+    assert code == 550 and why.startswith("5.7.1")
+    two_senders = message(
+        frm="Ana <ana@belfry.test>",
+        to="bob@example.org",
+        extra="Sender: ana@belfry.test\r\nSender: x@y.z\r\n",
+    )
+    assert imap.send(im, ANA_PUB, "ana@belfry.test", ["bob@example.org"], two_senders)[0] == 550
+    other = message(
+        frm="Ana <ana@belfry.test>", to="bob@example.org", extra="Sender: ceo@bank.example\r\n"
+    )
+    assert imap.send(im, ANA_PUB, "ana@belfry.test", ["bob@example.org"], other)[0] == 250
+    assert b"ceo@bank.example" not in sent[-1]
+    hers = message(
+        frm="Ana <ana@belfry.test>", to="bob@example.org", extra="Sender: ana@belfry.test\r\n"
+    )
+    assert imap.send(im, ANA_PUB, "ana@belfry.test", ["bob@example.org"], hers)[0] == 250
+    assert b"Sender: ana@belfry.test" in sent[-1]
+    assert len(sent) == 2
+
+
+def test_submission_caps_connections_per_address(monkeypatch):
+    """Security review P3: at most PER_IP connections at once from one address (IPv6 by its
+    /64); an idle connection is closed sooner than aiosmtpd's 5 minutes."""
+    import asyncio
+
+    from belfry_onboarding import mailsubmit
+
+    monkeypatch.setattr(mailsubmit, "_open", {})
+    monkeypatch.setattr(mailsubmit, "PER_IP", 2)
+
+    class Transport:
+        def __init__(self, ip):
+            self.ip, self.out, self.closed = ip, b"", False
+
+        def get_extra_info(self, name, default=None):
+            return (self.ip, 1234) if name == "peername" else default
+
+        def write(self, data):
+            self.out += data
+
+        def close(self):
+            self.closed = True
+
+        def is_closing(self):
+            return self.closed
+
+    async def run():
+        handler = mailsubmit.Handler(None)
+        made = []
+        for ip in ("2001:db8::1", "2001:db8::2", "2001:db8::3", "2001:db8:0:1::1"):
+            proto = mailsubmit.smtp(handler, None, False)
+            t = Transport(ip)
+            proto.connection_made(t)
+            made.append((proto, t))
+        assert [t.closed for _, t in made] == [False, False, True, False]
+        assert made[2][1].out.startswith(b"421 ")
+        assert made[0][0]._timeout_duration == mailsubmit.IDLE_SECONDS
+        for proto, _t in made:
+            proto.connection_lost(None)
+        await asyncio.sleep(0)
+        assert mailsubmit._open == {}
+
+    asyncio.run(run())
+    assert mailsubmit.peer_key(("::ffff:192.0.2.7", 1)) == "192.0.2.7"

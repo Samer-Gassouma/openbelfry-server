@@ -1363,7 +1363,10 @@ def submit(
     """A mail from a member's mail app (docs/imap.md §6): the same checks as the apps' mail.
     The envelope sender and the From header must be the same address, the member's own or a
     group's they answer for. No opened-picture copies (no report goes back to a mail app)."""
-    written = home_address(svc, address_of(parse(raw)["From"]))
+    parsed = parse(raw)
+    if len(parsed.get_all("From") or []) != 1 or len(parsed.get_all("Sender") or []) > 1:
+        raise MailError(550, "5.7.1 A mail has exactly one From header and at most one Sender.")
+    written = home_address(svc, address_of(parsed["From"]))
     mail_from = home_address(svc, (envelope_from or "").strip().lower()) or written
     if not written or written != mail_from:
         raise MailError(550, "5.7.1 The sender and the From header must be the same address.")
@@ -1374,6 +1377,22 @@ def submit(
         code = 451 if exc.code == 451 else 550
         raise MailError(code, ("4.7.1 " if code == 451 else "5.7.1 ") + exc.message) from exc
     return _send_checked(svc, sender, mail_from, rcpts, raw, as_channel, None, "", "")
+
+
+def own_sender(svc: Services, sender: str, mail_from: str, header: Any) -> bool:
+    """Whether a Sender header names the address the mail is sent as, or SENDER's own address
+    (a member writing as a group may say who they are). Anything else is removed."""
+    named = home_address(svc, address_of(header))
+    if named and named == mail_from:
+        return True
+    local, _, dom = named.rpartition("@")
+    return bool(
+        local
+        and dom == domain(svc)
+        and LOCAL.match(local)
+        and local not in RESERVED
+        and svc.keycast.pubkey_for_name(local) == sender
+    )
 
 
 def _send_checked(
@@ -1388,9 +1407,13 @@ def _send_checked(
     lb: str,
 ) -> tuple[list[str], int, str, tuple[str, EmailMessage] | None]:
     msg = parse(raw)
+    if len(msg.get_all("From") or []) != 1 or len(msg.get_all("Sender") or []) > 1:
+        raise MailError(554, "A mail has exactly one From header and at most one Sender.")
     written = address_of(msg["From"])
     if home_address(svc, written) != mail_from:
         raise MailError(554, "The From header must be your own address.")
+    if msg["Sender"] is not None and not own_sender(svc, sender, mail_from, msg["Sender"]):
+        del msg["Sender"]  # names someone else: never sent as it was written
     if written != mail_from:  # written with an older name of the belfry: the name stays
         shown = email.utils.parseaddr(str(msg["From"] or ""))[0]
         del msg["From"]

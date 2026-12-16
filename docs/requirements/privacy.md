@@ -108,9 +108,16 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
   stored encrypted (Dovecot mail_crypt): new mail is encrypted with the mailbox's public key; its
   private key is locked by a random mailbox secret that is stored only wrapped by the member's
   app passwords. The belfry can add mail but can read the mailbox only while one of the member's
-  mail apps is logged in. (owner, 2026-12-16, "option 1")
+  mail apps is logged in. (owner, 2026-12-16, "option 1") Honest limits, said wherever this is
+  explained: the onboarding service sees each password at login, so a server someone has
+  changed could keep it; "the belfry can't read it" holds for the disk and the backups.
 - **PRIV-49** [server] App passwords are made by the belfry, shown once, named and revocable,
-  stored only as a check value and a public key; several per member (at most 10).
+  stored only as a check value and a public key; several per member (at most 10). A password
+  works from the moment it is made or never: the first comes with the mailbox, every later one
+  only when a working password is typed into the same request; a mail-app login never completes
+  another password. Every new password puts a notice mail in the member's INBOX. Wrong tries
+  count against a mailbox only when they name one of its passwords (else per address, IPv6 by
+  /64). (security review, 2026-12-16)
 - **PRIV-50** [server] Turning mail apps off deletes the mailbox: the wrapped secrets go first
   (the mailbox can never be opened again), then the folders. The last working password can't be
   deleted on its own.

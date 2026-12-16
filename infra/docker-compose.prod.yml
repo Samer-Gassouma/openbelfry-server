@@ -156,7 +156,9 @@ services:
       # as mail-in: IPv6 clients keep their address (the passdb's rate limit counts per address)
       edge:
         gw_priority: 1
+      # LMTP and doveadm listen only on this network's address (start.sh, the alias)
       default:
+        aliases: [dovecot-internal]
   mail-submit:
     # docs/imap.md: SMTP submission (firewall: 465 and 587)
     ports: ["465:4465", "587:4587"]

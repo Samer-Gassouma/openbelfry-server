@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import logging
 import os
 import ssl
@@ -33,6 +34,27 @@ BACKEND = mailfront.BACKEND
 SMTPS_PORT = int(os.environ.get("SUBMIT_TLS_PORT", "4465"))
 STARTTLS_PORT = int(os.environ.get("SUBMIT_PORT", "4587"))
 MAX_RCPT = mailfront.MAX_RCPT
+# connections at once: per address (IPv6 by its /64) and in all; over that a new one gets 421
+PER_IP, IN_ALL = 10, 200
+# a connection that sends nothing for this long is closed (aiosmtpd's default is 5 minutes);
+# while the belfry sends a mail it has taken, the wait is longer
+IDLE_SECONDS, SENDING_SECONDS = 60.0, 180.0
+
+_open: dict[str, int] = {}
+
+
+def peer_key(peer: object) -> str:
+    """Where a connection comes from, as connections are counted: IPv6 by its /64."""
+    host = peer[0] if isinstance(peer, (tuple, list)) and peer else ""
+    try:
+        addr = ipaddress.ip_address(str(host).split("%")[0])
+    except ValueError:
+        return "?"
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 class Submission(SMTP):
@@ -40,8 +62,41 @@ class Submission(SMTP):
     authenticator is called without await)."""
 
     def __init__(self, handler: Handler, **kwargs):
+        kwargs.setdefault("timeout", IDLE_SECONDS)
         super().__init__(handler, **kwargs)
         self.belfry = handler
+        self.counted: str | None = None
+
+    def connection_made(self, transport) -> None:
+        first = self.transport is None  # STARTTLS calls this again on the same connection
+        super().connection_made(transport)
+        if not first:
+            return
+        key = peer_key(transport.get_extra_info("peername"))
+        if _open.get(key, 0) >= PER_IP or sum(_open.values()) >= IN_ALL:
+            log.info("refused a connection: too many at once")
+            transport.write(b"421 4.7.0 Too many connections, try again later\r\n")
+            transport.close()
+            return
+        _open[key] = _open.get(key, 0) + 1
+        self.counted = key
+
+    def connection_lost(self, error) -> None:
+        if self.counted is not None:
+            left = _open.get(self.counted, 1) - 1
+            if left > 0:
+                _open[self.counted] = left
+            else:
+                _open.pop(self.counted, None)
+            self.counted = None
+        super().connection_lost(error)
+
+    def data_received(self, data: bytes) -> None:
+        # an idle timeout, not one per command: a large mail on a slow link keeps going
+        # while it arrives
+        with contextlib.suppress(Exception):
+            self._reset_timeout()
+        super().data_received(data)
 
     async def _check(self, mechanism: str, data: LoginPassword) -> AuthResult:
         session = await self.belfry.login(
@@ -137,6 +192,9 @@ class Handler:
             "X-Mail-From": str(envelope.mail_from or "")[:320],
             "X-Rcpt": ",".join(envelope.rcpt_tos),
         }
+        # sending takes the provider's time: the client waits without writing anything
+        with contextlib.suppress(Exception):
+            server._reset_timeout(SENDING_SECONDS)
         try:
             r = await self.http.post(f"{BACKEND}/internal/imap/send", content=raw, headers=headers)
             r.raise_for_status()

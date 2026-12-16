@@ -22,8 +22,10 @@ Internal endpoints (hook token, the proxy never passes ``/internal/``):
 from __future__ import annotations
 
 import base64
+import email.policy
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -33,6 +35,8 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Any
 
@@ -61,12 +65,18 @@ WRAP_INFO = b"belfry-imap-wrap-v1"
 FAILS_PER_BOX, FAILS_PER_IP, FAIL_WINDOW = 10, 30, 600.0
 SESSION_SECONDS = 3600
 RETRY_AFTER = (30.0, 300.0)  # a failed copy to a mailbox: tried twice more, then dropped
-FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9._@-]{0,120}$")
+FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}@[a-z0-9][a-z0-9.-]{0,60}$")
+# a folder travels as the LMTP recipient's detail (box+detail), "@" written "=": belfry.sieve
+# files the copy into "<local>@<domain>". Nothing a sender writes ever names a folder.
+DETAIL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}=[a-z0-9][a-z0-9.-]{0,60}$")
+FOLDER_HEADER = re.compile(rb"^x-belfry-folder[ \t]*:", re.IGNORECASE)
+FOLDERS_SECONDS = 60.0  # the folders a status lists, per member
 IMAP_PORT, SMTPS_PORT, SUBMISSION_PORT = 993, 465, 587
 
 _lock = threading.Lock()
 _fails: dict[str, list[float]] = {}
 _window: dict[str, str] = {}  # mailbox → its secret, only while doveadm makes its keys
+_folders: dict[str, tuple[float, list[str]]] = {}  # account → (when, folders)
 
 
 def turned_on(settings: Any) -> bool:
@@ -265,7 +275,7 @@ def make_password(
 
 
 class Refused(Exception):
-    """A login that does not pass (wrong password, waiting password, too many tries)."""
+    """A login that does not pass (wrong password, not a member, too many tries)."""
 
 
 class Unknown(Exception):
@@ -312,55 +322,72 @@ def check_login(
     return open_with(svc, account_for_login(svc, user), password, ip, secret)
 
 
+def ip_key(ip: str) -> str:
+    """The key wrong tries count under for an address: IPv4 as it is, IPv6 by its /64 (one
+    machine usually holds a whole /64)."""
+    try:
+        addr = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
+        return ""
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped:
+            return "ip:" + str(addr.ipv4_mapped)
+        return "ip:" + str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return "ip:" + str(addr)
+
+
 def open_with(
     svc: Services, account: str | None, password: str, ip: str = "", secret: bool = True
 ) -> tuple[str, str, str, bytes | None]:
+    """A login. Wrong tries count per address (IPv6 by /64) and, only when the password's id is
+    one of this member's passwords, against the mailbox: a stranger typing made-up passwords
+    can't lock a member out. The counters live in this process's memory."""
     st = store(svc)
+    where = ip_key(ip)
     box = st.box(account) if account else None
     if not account or not box:
+        if where:
+            _failed(where)
         raise Unknown()
-    if _too_many("box:" + box, FAILS_PER_BOX) or (ip and _too_many("ip:" + ip, FAILS_PER_IP)):
+    if where and _too_many(where, FAILS_PER_IP):
         raise Refused("too many tries")
     if not is_member(svc, account):
         raise Refused("not a member")
     plain = normalize(password)
     row = st.password(plain[:GROUP]) if len(plain) == 4 * GROUP else None
+    mine = row is not None and row["account"] == account
+    if mine and _too_many("box:" + box, FAILS_PER_BOX):
+        raise Refused("too many tries")
     ok = False
     priv = b""
-    if row is not None and row["account"] == account:
+    if mine:
         check, priv = derive(plain[GROUP:], bytes(row["salt"]))
         ok = hmac.compare_digest(check, bytes(row["check_"]))
     if not ok:
-        _failed("box:" + box)
-        if ip:
-            _failed("ip:" + ip)
+        if mine:
+            _failed("box:" + box)
+        if where:
+            _failed(where)
         raise Refused("wrong password")
     if not secret:
         st.used(row["id"])
         return account, box, row["id"], None
     if row["wrap"] is None:
-        raise Refused("this password is waiting for another one to log in")
+        # never made by this version: a password works from the moment it is made, or never
+        raise Refused("this password never got the mailbox's key")
     value = unwrap(bytes(row["wrap"]), priv)
-    fill_waiting(st, account, value)
     st.used(row["id"])
     return account, box, row["id"], value
-
-
-def fill_waiting(st: Store, account: str, value: bytes) -> int:
-    """Seal the mailbox secret to every password of ACCOUNT still waiting for it."""
-    n = 0
-    for row in st.passwords(account):
-        if row["wrap"] is None:
-            st.set_wrap(row["id"], wrap(value, bytes(row["pub"])))
-            n += 1
-    return n
 
 
 # ── Dovecot ─────────────────────────────────────────────────────────────────────────────────
 def doveadm(svc: Services, command: str, params: dict[str, Any]) -> list[Any]:
     """One command through doveadm's HTTP API (internal network; the key is the hook token)."""
     url = svc.settings.imap_doveadm_url.rstrip("/") + "/doveadm/v1"
-    key = base64.b64encode(svc.settings.hook_token.encode()).decode()
+    secret_key = getattr(svc.settings, "imap_doveadm_key", "") or ""
+    if not secret_key:
+        raise RuntimeError("no doveadm key (secret imap_doveadm_key)")
+    key = base64.b64encode(secret_key.encode()).decode()
     r = httpx.post(
         url,
         json=[[command, params, "b"]],
@@ -401,7 +428,9 @@ def wipe(svc: Services, box: str) -> None:
 
 
 def strip_folder_header(raw: bytes) -> bytes:
-    """RAW without any X-Belfry-Folder header (only the belfry names a folder)."""
+    """RAW without any X-Belfry-Folder header, in any case, with or without spaces before its
+    colon. No folder is ever chosen by a header any more (the LMTP recipient's detail is); this
+    only keeps a sender's own such header out of the mailboxes."""
     for sep in (b"\r\n\r\n", b"\n\n"):
         at = raw.find(sep)
         if at >= 0:
@@ -417,23 +446,44 @@ def strip_folder_header(raw: bytes) -> bytes:
             continue
         if line[:1] in (b" ", b"\t") and skipping:
             continue
-        skipping = line.lower().startswith(b"x-belfry-folder:")
+        skipping = bool(FOLDER_HEADER.match(line))
         if not skipping:
             out.append(line)
     return b"".join(out) + body
 
 
+def detail_of(folder: str) -> str:
+    """A group folder as an LMTP recipient's detail ("" for none that may be one)."""
+    detail = folder.replace("@", "=", 1) if FOLDER_RE.match(folder or "") else ""
+    return detail if DETAIL_RE.match(detail) else ""
+
+
+def recipient(box: str, folder: str = "") -> str:
+    """The LMTP recipient: the mailbox, with the folder as its detail for a group's copy."""
+    detail = detail_of(folder) if folder else ""
+    return f"{box}+{detail}" if detail else box
+
+
 def lmtp(svc: Services, box: str, data: bytes) -> None:
+    """BOX: a mailbox name, or ``box+detail`` (recipient())."""
     hostname, _, port = svc.settings.imap_lmtp.rpartition(":")
     with smtplib.LMTP(hostname or "dovecot", int(port or 24), timeout=30) as conn:
         conn.sendmail("", [box], data)
+
+
+def _permanent(exc: Exception) -> bool:
+    """A 5xx answer (over quota, an unknown mailbox): trying again changes nothing."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return all(code >= 500 for code, _ in exc.recipients.values())
+    code = getattr(exc, "smtp_code", 0)
+    return isinstance(code, int) and code >= 500
 
 
 def _deliver(svc: Services, box: str, data: bytes, what: str, tries: int = 0) -> None:
     try:
         lmtp(svc, box, data)
     except Exception as exc:  # noqa: BLE001
-        if tries < len(RETRY_AFTER):
+        if tries < len(RETRY_AFTER) and not _permanent(exc):
             t = threading.Timer(RETRY_AFTER[tries], _deliver, (svc, box, data, what, tries + 1))
             t.daemon = True
             t.start()
@@ -467,7 +517,8 @@ def group_boxes(svc: Services, channel: str) -> dict[str, str]:
 def copies(
     svc: Services, members: list[str], channels: list[str], raw: bytes, auth: dict[str, Any]
 ) -> list[tuple[str, bytes, str]]:
-    """(mailbox, message, what) for every copy this mail makes."""
+    """(LMTP recipient, message, what) for every copy this mail makes. A group's copy goes to
+    ``box+<folder with = for @>``: the folder is the belfry's own name for the group."""
     clean = strip_folder_header(raw)
     out: list[tuple[str, bytes, str]] = []
     st = store(svc)
@@ -478,11 +529,10 @@ def copies(
     if auth.get("aligned"):  # unverified senders: no folder copy in v1 (CH-96)
         for channel in dict.fromkeys(channels):
             folder = folder_of(svc, channel)
-            if not folder:
+            if not detail_of(folder):
                 continue
-            data = f"X-Belfry-Folder: {folder}\r\n".encode() + clean
             for box in group_boxes(svc, channel).values():
-                out.append((box, data, "group"))
+                out.append((recipient(box, folder), clean, "group"))
     return out
 
 
@@ -541,17 +591,27 @@ def address_of(svc: Services, account: str) -> str:
 
 
 def folders(svc: Services, account: str) -> list[str]:
-    """The group folders ACCOUNT gets: closed groups they are in (best effort)."""
+    """The group folders ACCOUNT gets: closed groups they are in (best effort). Kept a minute
+    per member: each group's state is a relay read."""
     from . import mail
 
+    now = time.monotonic()
+    with _lock:
+        held = _folders.get(account)
+    if held and now - held[0] < FOLDERS_SECONDS:
+        return list(held[1])
     out = []
     try:
         for channel, _ in mail._top_channels(svc):
-            if account in group_boxes(svc, channel) and folder_of(svc, channel):
-                out.append(folder_of(svc, channel))
+            folder = folder_of(svc, channel)
+            if folder and account in group_boxes(svc, channel):
+                out.append(folder)
     except Exception as exc:  # noqa: BLE001
         log.info("imap: folders not listed: %r", exc)
-    return out
+        return out  # not kept: the next status tries again
+    with _lock:
+        _folders[account] = (now, out)
+    return list(out)
 
 
 def status(svc: Services, account: str) -> dict[str, Any]:
@@ -572,6 +632,40 @@ def status(svc: Services, account: str) -> dict[str, Any]:
     ]
     out["folders"] = folders(svc, account) if box else []
     return out
+
+
+def notice(svc: Services, account: str, box: str, name: str, first: bool) -> threading.Thread:
+    """A mail in the member's own INBOX whenever a mail-app password is made: whoever can sign
+    as the member (a chat session, the signer) could make one, and this tells the member."""
+    from . import mail
+
+    dom = mail.domain(svc) or host(svc.settings) or "localhost"
+    to = address_of(svc, account) or f"{box}@{dom}"
+    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    msg = EmailMessage()
+    msg["From"] = formataddr(("Belfry", f"postmaster@{dom}"))
+    msg["To"] = to
+    msg["Subject"] = "Mail apps were turned on" if first else "A new mail-app password was made"
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(domain=dom)
+    opening = (
+        f'Mail apps were turned on for your address, with a first password named "{name}"'
+        if first
+        else f'A new mail-app password named "{name}" was made for your address'
+    )
+    msg.set_content(
+        f"{opening} ({when}).\n\n"
+        "If this was you, there is nothing to do.\n\n"
+        "If it wasn't, someone can act in your name: in your Belfry app, delete that password "
+        "(or turn mail apps off, which deletes this mailbox), then sign out of the devices you "
+        "don't recognise.\n"
+    )
+    data = msg.as_bytes(policy=email.policy.SMTP)  # CRLF line ends, as LMTP wants
+    t = threading.Thread(
+        target=_deliver, args=(svc, box, data, "notice"), name="imap-notice", daemon=True
+    )
+    t.start()
+    return t
 
 
 _member_locks: dict[str, threading.Lock] = {}
@@ -620,6 +714,7 @@ def api(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]:
                 ) from exc
             password, row = make_password(caller, name, value, set())
             st.add_password(row)
+            notice(svc, caller, box, name, first=True)
             log.info("imap: a member turned mail apps on")
             return {
                 "on": True,
@@ -643,23 +738,30 @@ def api(svc: Services, caller: str, data: dict[str, Any]) -> dict[str, Any]:
             name = _name(data)
             if len(rows) >= MAX_PASSWORDS:
                 raise ApiError(409, "too_many", f"At most {MAX_PASSWORDS} passwords.")
-            value = None
-            if data.get("unlock"):
-                try:
-                    _, _, _, value = open_with(svc, caller, str(data["unlock"]))
-                except (Refused, Unknown) as exc:
-                    raise ApiError(401, "wrong_unlock", "That password does not work.") from exc
+            # a new password works from the start or not at all: it needs a working one typed
+            # in here. Never "waiting" to be filled at a later login (whoever can sign as the
+            # member could otherwise make one and read the mailbox at the member's next login).
+            unlock = str(data.get("unlock") or "")
+            if not unlock:
+                raise ApiError(
+                    422,
+                    "unlock_needed",
+                    "Type one of your working mail-app passwords to make another.",
+                )
+            if _too_many("unlock:" + caller, FAILS_PER_BOX):
+                raise ApiError(401, "wrong_unlock", "That password does not work.")
+            try:
+                _, _, _, value = open_with(svc, caller, unlock)
+            except (Refused, Unknown) as exc:
+                _failed("unlock:" + caller)
+                raise ApiError(401, "wrong_unlock", "That password does not work.") from exc
             taken = {r["id"] for r in rows}
             password, row = make_password(caller, name, value, taken)
             while st.password(row["id"]) is not None:  # ids are unique across members
                 password, row = make_password(caller, name, value, taken | {row["id"]})
             st.add_password(row)
-            return {
-                "password": password,
-                "id": row["id"],
-                "name": name,
-                "ready": row["wrap"] is not None,
-            }
+            notice(svc, caller, box, name, first=False)
+            return {"password": password, "id": row["id"], "name": name, "ready": True}
         if action == "delete":
             pid = str(data.get("id") or "")
             row = next((r for r in rows if r["id"] == pid), None)
@@ -755,7 +857,11 @@ def userdb_answer(svc: Services, form: dict[str, str]) -> tuple[str, dict[str, s
     box = form.get("user", "")
     if not re.fullmatch(r"m[0-9a-f]{16}", box) or store(svc).account_of(box) is None:
         return "unknown", {}
-    out = {"home": f"/srv/mail/{box}"}
+    out = {
+        "home": f"/srv/mail/{box}",
+        # the quota plugin's limit for this mailbox (IMAP_QUOTA): mail over it is refused
+        "quota_rule": f"*:storage={svc.settings.imap_quota}",
+    }
     with _lock:
         value = _window.get(box)
     if value:

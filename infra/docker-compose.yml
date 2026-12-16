@@ -627,7 +627,8 @@ services:
     secrets: [odoo_api_key, authentik_token, keycast_admin_token, keycast_service_token,
               bridge_client_secret, hook_token, steward_oidc_client_secret, steward_session_secret,
               pass_page_oidc_client_secret, pass_page_secret, pass_info_token, stripe_webhook_secret,
-              programme_nsec, groups_api_nsec, accounting_odoo_api_key, belfry_nsec, smtp_password]
+              programme_nsec, groups_api_nsec, accounting_odoo_api_key, belfry_nsec, smtp_password,
+              imap_doveadm_key]
     depends_on:
       odoo:
         condition: service_healthy
@@ -748,6 +749,7 @@ services:
       # docs/imap.md: members' mail apps (IMAP + SMTP); off unless turned on per belfry
       IMAP: ${IMAP:-0}
       IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_QUOTA: ${IMAP_QUOTA:-2G}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_USER: ${SMTP_USER:-}
@@ -862,7 +864,8 @@ services:
     image: dovecot/dovecot:2.3.21@sha256:1c18c756f20d03867077a1b509a6e2e3008ab1eafa56377b6f2eca12dc1ba581
     profiles: ["imap"]
     entrypoint: ["/usr/bin/tini", "--", "/bin/sh", "/etc/dovecot/start.sh"]
-    secrets: [hook_token]
+    # the hook token: its passdb asks the onboarding service; its own key for doveadm's API
+    secrets: [hook_token, imap_doveadm_key]
     depends_on:
       onboarding:
         condition: service_started
@@ -874,6 +877,10 @@ services:
       - ./imap/belfry.lua:/etc/dovecot/belfry.lua:ro
       - ./imap/belfry.sieve:/etc/dovecot/belfry.sieve:ro
       - ./imap/start.sh:/etc/dovecot/start.sh:ro
+    networks:
+      # LMTP and doveadm listen only on the address this alias resolves to (start.sh)
+      default:
+        aliases: [dovecot-internal]
 
   # Mail apps send through the belfry (belfry_onboarding/mailsubmit.py): SMTP submission on
   # 465 (TLS) and 587 (STARTTLS), AUTH with the members' app passwords; the onboarding service
@@ -1167,6 +1174,7 @@ secrets:
   keycast_service_token: {file: ./secrets/keycast_service_token}
   keycast_admin_token: {file: ./secrets/keycast_admin_token}
   hook_token: {file: ./secrets/hook_token}
+  imap_doveadm_key: {file: ./secrets/imap_doveadm_key}
   pass_info_token: {file: ./secrets/pass_info_token}
   mint_seed: {file: ./secrets/mint_seed}
   stripe_webhook_secret: {file: ./secrets/stripe_webhook_secret}

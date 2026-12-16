@@ -71,6 +71,7 @@ SECRETS = {
     # Its master key (secrets/signer_master_key) is made below, from Keycast's where there is one.
     "SIGNER_TOKEN": rand(32),
     "HOOK_TOKEN": rand(32),                    # Odoo's and Keycast's webhooks
+    "IMAP_DOVEADM_KEY": rand(32),              # doveadm's API (Dovecot, docs/imap.md), onboarding only
     "PASS_INFO_TOKEN": rand(32),               # Keycast and the apps at /admin/*
     "MINT_SEED": rand(32),                     # the token mint's keys; back it up
     "PROGRAMME_NSEC": rand(32),                # signs the programme's calendar events (hex key)

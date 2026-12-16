@@ -315,8 +315,11 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   group they are in that takes e-mail, named after the group's address; only mail from proven
   senders goes to a group folder; no open channels, private groups, events or older mail (v1).
 - **SRV-92** [server] Mail sent from a mail app leaves from the member's own address, or from a
-  closed group's address when they may answer as the group (the chat's rule); any other From is
-  refused. A mail sent as a group is posted in the group's chat like a reply from the app.
+  group's address when they may answer as the group (the chat's rule: its shared inbox on, and
+  they are among its admins: a closed group's own stewards, an open channel's admins incl. the
+  belfry's, an event's hosts); any other From is refused, so is a second From header; a Sender
+  naming anyone else is removed. A mail sent as a group is posted in the group's chat like a
+  reply from the app.
 - **SRV-93** [server] Each member has their own copy: read, unread and deletions are theirs alone;
   no flag sync with the chat in v1.
 - **SRV-94** [server] Copies to mailboxes are made after mail-in's answer: a sending server's
@@ -324,4 +327,7 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
 - **SRV-95** [server] Turning mail apps on for a belfry needs ports 993, 465 and 587 open in the
   box's firewall (devops); the mailbox volume is in the backups.
 - **SRV-96** [server] The mailbox service's passdb and userdb ask the onboarding service on the
-  internal network only (hook token); never reachable from outside.
+  internal network only (hook token); never reachable from outside. LMTP and doveadm listen only
+  on the internal network, doveadm with its own key. A folder is chosen only by the belfry (the
+  LMTP recipient's detail), never by a header. Each mailbox has a size limit (`IMAP_QUOTA`,
+  default 2G). Submission caps connections per address and closes idle ones.

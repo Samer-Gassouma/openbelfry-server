@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -203,6 +204,18 @@ class Settings(BaseSettings):
     imap_host: str = Field(default="", alias="IMAP_HOST")
     imap_lmtp: str = Field(default="dovecot:24", alias="IMAP_LMTP")
     imap_doveadm_url: str = Field(default="http://dovecot:8080", alias="IMAP_DOVEADM_URL")
+    # doveadm's API key (secret imap_doveadm_key, shared only with Dovecot; never the hook
+    # token, which mail-in and mail-submit also hold). Empty: no doveadm call is made.
+    imap_doveadm_key: str = Field(default="", alias="IMAP_DOVEADM_KEY")
+    # each mailbox's size limit (Dovecot's quota plugin): a number with K, M, G or T
+    imap_quota: str = Field(default="2G", alias="IMAP_QUOTA")
+
+    @field_validator("imap_quota", mode="before")
+    @classmethod
+    def _imap_quota(cls, v: object) -> object:
+        """A size Dovecot reads (2G, 500M…); anything else: the default 2G."""
+        text = str(v or "").strip().upper()
+        return text if re.fullmatch(r"[1-9][0-9]{0,5}[KMGT]?", text) else "2G"
 
     @field_validator("imap", mode="before")
     @classmethod
@@ -243,6 +256,7 @@ class Settings(BaseSettings):
         if isinstance(v, int) and v < 0:
             raise ValueError("must be 0 or more")
         return v
+
     # The 5-minute check of port 25 from outside (mailcheck.py): "" = when the MX points here
     # (or a check ever passed), "1" = always (the domain itself without an MX), "0" = never.
     mailcheck: str = Field(default="", alias="MAILCHECK")
