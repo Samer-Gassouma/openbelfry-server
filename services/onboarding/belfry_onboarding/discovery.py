@@ -91,7 +91,11 @@ def groups_relay_self(settings: Any) -> str:
     url = (getattr(settings, "groups_api_url", "") or "").rstrip("/")
     if url:
         try:
-            r = httpx.get(url, headers={"Accept": "application/nostr+json"}, timeout=3.0)
+            # the relay answers only under its public name
+            public = getattr(settings, "groups_relay_public_url", "") or ""
+            host = public.split("//", 1)[-1].strip("/")
+            headers = {"Accept": "application/nostr+json", **({"Host": host} if host else {})}
+            r = httpx.get(url, headers=headers, timeout=3.0)
             got = r.json().get("self") if r.status_code == 200 else None
             if isinstance(got, str) and re.fullmatch(r"[0-9a-f]{64}", got):
                 key = got
