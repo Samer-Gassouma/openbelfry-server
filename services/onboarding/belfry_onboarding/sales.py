@@ -2193,6 +2193,14 @@ def _checkout(
             raise ApiError(409, "not_on_sale", "This product is not on sale.")
     name = " ".join(str(data.get("name") or "").split())[:100]
     email = str(data.get("email") or "").strip()
+    if not email:
+        # a signed-in account that names no address (the chat's own order screen, sales.md §20):
+        # its proven one, and its name when none is given. Nothing changes for a body with an
+        # address, nor for a key nobody here knows (422 as before).
+        mine = account_of(svc, key)
+        if mine and mine["verified"]:
+            email = mine["email"].strip()
+            name = name or " ".join(str(mine["name"]).split())[:100]
     if not EMAIL.match(email) or len(email) > 254:
         raise ApiError(422, "invalid_email", "That is not an e-mail address.")
     billing = _clean_billing(data.get("billing"))

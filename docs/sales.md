@@ -1829,3 +1829,37 @@ answers go, never the answers**.
 - One thread per person and event: an approved applicant who pays gets their application's
   thread back in `questions`, never a second one.
 - Whoever takes a pass given away (§16) gets `questions` on their own order the same way.
+
+### 20.1 An app making the order itself (the chat's order screen)
+
+A signed-in account's app may make the order with `POST /checkout` itself, send the answers into
+the thread, and only then open the payment page. As the code stands:
+
+- **One ticket for oneself.** There is no quantity: `ticket` is always one, and an account that
+  holds a ticket of the event gets 409 `already`. `items: [{ticket, count}]` are passes to give
+  away (§16), each an invite link for another person.
+- **Body**: `{ticket, code?, pay?, return_url?, client_id}`. `pay` is `card` (default) or
+  `invoice`. A signed-in account with a proven address may leave out `email` and `name`: its own
+  are used. A key nobody here knows must send `email` (422 `invalid_email`). Never answers in the
+  body (422 `private_answers`).
+- **`return_url`**: https, the belfry's own domain or a subdomain, a plain path: no query, no
+  fragment (a `#/…` route is dropped without an error and the belfry's thanks page is used). The
+  payment page returns to `<return_url>?order=<id>`.
+- **Answer**: `order`, `state`, `total {net, vat, gross, percent_off}` in euros (`gross` is what
+  is paid; the total before a code is `gross + discount.amount`), `discount {code, tickets,
+  amount}` for an event code, `card_url` (the payment page, while pending and something is due),
+  `pay_url` (the transfer page, when bank details exist), `questions {event, thread, hosts}`.
+- **`questions`** is absent when the event asks nothing, for a host of the event, and when the
+  relay could not be reached at that moment: absent means "nothing to send, or not yet"; posting
+  the same order again tries again. For an order on an account the thread is made before the
+  answer returns, on the unpaid order: answers can be sent before paying. `GET /checkout/<order>`
+  reports the thread and never makes it.
+- **Coming back**: nothing on `GET /events/<link>` shows a pending order and no call lists
+  orders. The app keeps the order id and reads `GET /checkout/<order>` (same key), or posts the
+  identical checkout again (same ticket, same code): it gets the open order back with a current
+  `card_url`. The same `client_id` within 24 h replays the FIRST answer as it was (an old
+  `card_url`, an old state): read the order after it.
+- **`POST /codes/check`** `{ticket, code, count?}` → `kind`, `value`, `currency`, `price`,
+  `price_after`, `tickets`, `expires_at`, `tickets_left` (when the code has a limit); refusals
+  `unknown_code`, `paused`, `expired`, `used_up`, `not_for_ticket`, `currency`, `not_combinable`,
+  `code_used`, and the ticket's own.

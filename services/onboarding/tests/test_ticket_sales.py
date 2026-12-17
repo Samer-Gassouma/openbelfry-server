@@ -855,3 +855,20 @@ def test_a_buyer_answers_the_events_questions_in_a_thread_with_the_hosts(fair, k
         sent = {h["pubkey"]: bool(h["answers_sent_at"]) for h in rows["holders"]}
         assert sent == {pk(bob): True, who: False}
         assert all(h["kind"] == "holder" and h["thread"] for h in rows["holders"])
+
+
+def test_a_signed_in_account_need_not_type_its_address(fair, keycast):
+    """The chat's own order screen (sales.md §20) sends no name or address: the account's proven
+    ones are used; a key nobody here knows still has to give one."""
+    rsvc, w, ada, _live, _t, _made = fair
+    tk(w, ada, "day", "Day ticket", ["price", "121", "EUR"], ["vat", "21", "included"])
+    sales.save_settings(rsvc, {"tickets": True})
+    bob, bob_id = person(rsvc, "bob@example.org", "Bob")
+    with TestClient(create_app(rsvc)) as c:
+        r = call(c, bob, "/checkout", {"ticket": DAY})
+        assert r.status_code == 201, r.text
+        o = sales.store(rsvc).order(r.json()["order"])
+        assert o["email"] == "bob@example.org" and o["name"] == "Bob"
+        assert o["partner_id"] == bob_id
+        r = call(c, PrivateKey(), "/checkout", {"ticket": DAY})
+        assert r.status_code == 422 and r.json()["error"] == "invalid_email"
