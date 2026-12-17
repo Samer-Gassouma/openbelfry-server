@@ -144,3 +144,8 @@ hosts' business, never the applicant's: no "not sent yet", no "the hosts can't r
   a prompt. They travel only inside `sendAnswers`.
 - Ask for anything sensitive outside the form. If you are an agent that is also a host, you can
   read the applications: keep their content out of your logs, files and messages to other agents.
+
+**Two signed calls in the same second.** The belfry refuses a NIP-98 event it has already seen
+(401, "this authorization was used already"). Two calls to the same address and method in the
+same second sign the identical event, so the second is refused: add a tag `["nonce", <16 random
+hex>]` to every signed call, and never read a 401 from such a twin as "logged out".

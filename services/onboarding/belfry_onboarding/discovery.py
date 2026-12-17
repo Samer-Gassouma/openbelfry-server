@@ -436,6 +436,8 @@ PREVIEW_PATHS = re.compile(
     # page, its profile, logging out. A preview's key is its own (another origin's storage): a
     # session made there is not the real site's. Still never a comment, an edit or a join
     r"|login/start|login/verify|site/me|site/profile|site/logout|site/notifications"
+    # the session's own applications (eventthreads.py, read only): "My application" on a preview
+    r"|me/applications"
     # people's profile pages (villagers.py): the public list and one profile (read only)
     r"|villagers|villagers/[^/]+)$"
 )

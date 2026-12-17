@@ -109,3 +109,8 @@ failure, never `message` itself.
   key → retryHeld → the hosts read → a reply → a second version → refusals.
 - `VECTORS_LIB=dist/lib/threads-<hash>.js node tools/vectors/check.mjs` runs `vectors/groupkeys.json`
   and `vectors/forms.json` against the built file's own copies (`T.groupkeys`, `T.forms`).
+
+**Two signed calls in the same second.** The belfry refuses a NIP-98 event it has already seen
+(401, "this authorization was used already"). Two calls to the same address and method in the
+same second sign the identical event, so the second is refused: add a tag `["nonce", <16 random
+hex>]` to every signed call, and never read a 401 from such a twin as "logged out".
