@@ -343,3 +343,13 @@ home.
     conversation or private group: `["moved-to", "", ""]`, the line then reads "moved"). The new
     2100 is sent first; the old place's 2101 is the authority there and is retried from the
     outbox. A to-do moved twice keeps the FIRST id in `moved-from`. Web first; the phones later.
+  - The wire as built and fixed by shared vectors (open-belfry/chat `vectors/todo-move.json`,
+    sha256 9ae5f7f5…3940; web chat 9f24085, 2026-12-17). A place is `h:<group id>`, `private`
+    (in `moved-from` only) or `""`; a place is named only when it is a channel or group that is
+    neither private nor closed. Old place: kind 2101 `["e", <old 2100>]`, `["action","moved"]`,
+    `["moved-to", <place>, <new id>]`; the earliest valid one wins (date, then id), and every
+    2101 / 2103 / 1010 of that to-do dated after it is ignored there (the same second still
+    counts). New place: kind 2100 with `["moved-from", <place>, <first id>]`; who is on it and
+    done are sent again as 2101s tagged `["moved","1"]`, which apps that know moves don't show
+    as lines. An invalid tag makes an ordinary to-do. A move into a channel is queued: the new
+    2100 first, then the state, then the old place's 2101; never refused for being offline.
