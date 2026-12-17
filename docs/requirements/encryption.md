@@ -188,7 +188,7 @@ Teaching page: the "How encryption works" explainer (private preview).
   need no one else's device list from the members relay, so guests take part there now. People
   conversations with a guest stay unencrypted (held when already encrypted) until the public
   relay exists (owner, 2026-12-15: wait for it). No device list goes on any public relay.
-  → encrypted.md §31, event-applications.md §10
+  → encrypted.md §32, event-applications.md §10
 - **ENC-62** Replaced on 2026-12-15 by ENC-63 and ENC-64 (it said: one shared key per conversation
   group, made only by a host's device).
 - **ENC-63** [all] Every private group of devices has one current shared keypair, its group key,

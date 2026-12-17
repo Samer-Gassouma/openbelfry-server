@@ -576,7 +576,7 @@ Both need the server's "groups key as a sender into a private group"; not built 
 
 ## 25. Guests, for now (2026-11-23)
 
-> Replaced by §31 (2026-12-15) for private groups; still in force for people conversations.
+> Replaced by §32 (2026-12-15) for private groups; still in force for people conversations.
 
 Guests are not on the community relay's whitelist, so they can neither read device lists nor
 receive key envelopes there. Until that changes:
@@ -849,7 +849,7 @@ conversations, and it sends them to the agent's model: §1's "the belfry stores 
 read them" does not hold for a conversation with an agent the belfry runs. One to one only;
 members only (§25: guests are out). No change to any vector.
 
-## 31. Guests, website sessions, group keys and thread keys (2026-12-15, contract, not built)
+## 32. Guests, website sessions, group keys and thread keys (2026-12-15, contract, not built)
 
 Owner, 2026-12-15, ENC-61, ENC-63, ENC-64, EV-89. Detail and wire: docs/event-applications.md
 §5, §6, §10, §12.
