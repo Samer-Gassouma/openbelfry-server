@@ -1,9 +1,10 @@
 # Applications to an event: an encrypted thread with the hosts
 
-Status: **contract; server part being built on this branch** (fourth revision, 2026-12-15: the
+Status: **contract; server part built on this branch** (fourth revision, 2026-12-15: the
 belfry's device labels instead of device lists, no `no_key` fallback; the shape of the label
-agreed with the web). Rules:
-`docs/requirements/events.md` EV-73 … EV-86, `docs/requirements/encryption.md` ENC-61, ENC-63,
+agreed with the web; 2026-12-17: §4b, the questions at checkout, EV-74; the rules of
+2026-12-15 renumbered EV-78 … EV-91 because main took EV-73 … EV-77). Rules:
+`docs/requirements/events.md` EV-78 … EV-91, `docs/requirements/encryption.md` ENC-61, ENC-63,
 ENC-64 (ENC-62 is replaced). Replaces the first version of this document (a thread the belfry
 could read, built on this branch in `eventapps.py`, never deployed): what stays from it is marked
 **kept**, what goes **gone**, what is new **new**.
@@ -33,7 +34,7 @@ could read, built on this branch in `eventapps.py`, never deployed): what stays 
     and writes the thread with it. The group's members open that one wrap with the group's
     secret, then read and write the thread with the thread key.
 - **Any app** may do any of it: the web chat, the phone apps, the community's website, an agent.
-  A website session's browser key is a device like any other (EV-84). No trust levels between
+  A website session's browser key is a device like any other (EV-89). No trust levels between
   apps (owner: "that complexity is not warranted").
 - For an event: **the hosts group** (`pod-hosts-…`: creator + co-hosts by role) has the group
   key; **each participant's thread** (`pod-apply-…`: the participant + the hosts, on the groups
@@ -44,11 +45,11 @@ could read, built on this branch in `eventapps.py`, never deployed): what stays 
 - **Nothing goes into the event's group `ev-<d>`** until the person is let in (free ticket:
   approval; priced: payment) (**kept**). The belfry records only who applied, to which ticket,
   the state, the charter agreements accepted (`agreed`, **kept**), when.
-- **Questions** for every participant (EV-81, EV-85): draft **NIP-101 forms** (kind 30168 with the
+- **Questions** for every participant (EV-86, EV-90): draft **NIP-101 forms** (kind 30168 with the
   event, kind 1069 answers inside the thread), with an optional ticket scope per question
-  (EV-86), unused for now.
-- Hosts **approve and decline** from any app (EV-80). The applicant can **withdraw** (EV-83).
-  Declined and withdrawn people keep writing. Nothing is deleted automatically (EV-82).
+  (EV-91), unused for now.
+- Hosts **approve and decline** from any app (EV-85). The applicant can **withdraw** (EV-88).
+  Declined and withdrawn people keep writing. Nothing is deleted automatically (EV-87).
 - **Guests take part** (ENC-61): a new applicant is a guest; so may be a co-host.
 - Applications of the old kind (9021s in `ev-` groups) keep working (§13).
 
@@ -91,7 +92,7 @@ Two kinds of NIP-29 groups on the groups relay, both made and kept by the groups
 |---|---|
 | An event gets its first question or application | makes the hosts group; 9000 admin every host |
 | An application is recorded | makes the participant's thread group; 9000 the participant and every host |
-| Someone gets a ticket without applying and the event has questions (open, bought, gifted, admitted) | makes their thread group |
+| Someone buys or gets a ticket without applying and is asked something (§4b: checkout by an account, paid order, `/join`; the round for the rest) | makes their thread group |
 | The first question is published | makes a thread group for every current holder without one |
 | A co-host is added (by role, `checkin.py`, an accepted co-host invitation) | 9000 admin in the hosts group and in every thread group of the event |
 | A co-host is removed | 9001 in all of them |
@@ -131,6 +132,52 @@ change by a new 1069 (EV-67b, until the event ends). After `declined` or `withdr
 `pending` again in the same thread. While `approved`, `paid` or `in`: `{"already": true}`.
 
 A ticket holder who never applied starts at step 4 when asked (§11 "a question added later").
+
+### 4b. Without applying: at checkout, or joining (EV-74, built 2026-12-17)
+
+Owner, 2026-12-16: "at checkout one should be able to answer those questions and those questions
+should be sent as part of a conversation between that user and the hosts, so the user should be
+able to see that as part of their direct messages."
+
+Any ticket whose holder is asked something gets this, free and "Going" (`/join`) included. **What
+is asked** = the event's own questions (its 30168 form, §11) plus the ticket's own existing
+question (its `prompt`, answered under id `prompt`); no per-ticket question format. Nothing asked:
+no thread, no `questions` field, nothing changes.
+
+- **(a) When the thread is made, and where its ids come from.** No new call.
+  - `POST /checkout {"ticket", …}` by an account (a signed-in app, a website session): the
+    thread is made **at the checkout**, before any payment, and the order's answer carries
+    `"questions": {"event": <link>, "thread": "pod-apply-…", "hosts": "pod-hosts-…"}` (201, and
+    200 on a repeat). `GET /checkout/<order>` carries the same.
+  - `POST /checkout` by a browser key nobody knows (the account is only made when the order is
+    paid, docs/sales.md §10): no `questions` at first; the thread is made **with the ticket**,
+    and `GET /checkout/<order>` carries `questions` once `state` is `active` (with the
+    `bunker_url` of the new account, which is the thread's participant). The app keeps the
+    answers on the device until then.
+  - `POST /events/<d>/join` (an open ticket, free): the answer carries `thread` and `hosts`
+    next to `ticket` and `pubkey`, like `/apply`.
+  - A pass given away and taken (`POST /checkout {"ticket", "invite"}`), a tester's order: with
+    the ticket, as the browser key above.
+  - Anyone else who holds a ticket (admitted by a host, a ticket from before the questions): the
+    round gives them a thread (§3); they find it in `GET /events/<link>` → `me.thread`,
+    `me.hosts`, `me.conversation_url`, or `GET /events/<link>/application`.
+- **(b) The answers** go exactly as an application's: §4 steps 4 and 5 (`GET
+  /groups/<hosts>/key`, the thread key, one kind 1069 as the thread's first message, outer
+  `["silent","1"]`), then the same `POST /events/<link>/application/sent` (the hosts get the push
+  "<Name> sent their answers", once). The checkout never takes them: `answer`, `answers` or
+  `responses` in a `POST /checkout` of a ticket → 422 `private_answers`.
+- **(c) One thread per person and event**, always a `pod-apply-…` group (9002 name
+  "Application" for now), the participant + all the hosts, one conversation. Someone who applied
+  has theirs already: the checkout (after approval) and `/join` return **that one**, never a
+  second. Someone who never applied gets the same kind of group with **no application record**:
+  `GET /events/<link>/application` answers the record with `"kind": "holder"`: `event`, `thread`,
+  `hosts`, `conversation_url`, `answers_sent_at`, `person`, and `state` `"in"` once they hold a
+  ticket, `null` before (their order waits to be paid). No `id`, `ticket`, `can_pay`: nothing to
+  decide, nothing to withdraw (`/application/withdraw` → 404 `none`).
+- **The hosts** are members of each thread on the relay; `GET /events/<link>/applications` lists
+  the people with a thread and no application under `"holders": [the holder record + "pubkey"]`,
+  next to `applications` and `earlier`.
+- An order on an account that is never paid leaves its thread (nobody leaves a thread, §3).
 
 ## 5. The group key (ENC-63)
 
@@ -302,7 +349,7 @@ thread started with any group or person (§12, ENC-64 in general).
 
 ## 7. The website and other apps
 
-- The community's website is an app (EV-84): a website session's browser key is a device
+- The community's website is an app (EV-89): a website session's browser key is a device
   (§10). With the web chat's encryption core as a library it applies, starts the thread, reads and
   writes it, and re-wraps a thread key for a newer group key (that needs no list). Making or
   rotating a group key needs every member's list, which a website session can't read in this
@@ -343,11 +390,14 @@ acting as its account, unless said.
 | a device key (chat, phone, website session) | `GET /devices/proof?group=<g>` | – | 200 `{"proof": <label>}` · 403 `not_member` · 404 `not_listed` | **new** |
 | a host of the event | `POST /events/<d>/hosts-group` | `{"client_id"?}` | 200 `{"group": "pod-hosts-…"}` | **new** |
 | any session | `GET /me/devices` | – | 200 `{"list": <the account's current 8570>}` | **new** |
-| participant | `POST /events/<link>/application/sent` | `{"client_id"?}` | 200 `{"answers_sent_at"}` | new |
+| buyer | `POST /checkout` (docs/sales.md §10, §19) | `{"ticket", …}` | the order + `questions: {"event", "thread", "hosts"}` when asked something and the order is on an account · 422 `private_answers` | changed (EV-74) |
+| buyer | `GET /checkout/<order>` | – | the order + `questions` (at the latest once `active`) | changed (EV-74) |
+| anyone | `POST /events/<d>/join` | as before | as before + `thread`, `hosts` when asked something | changed (EV-74) |
+| participant (applicant, buyer or holder with a thread) | `POST /events/<link>/application/sent` | `{"client_id"?}` | 200 `{"answers_sent_at"}` · 404 `none` | new |
 | applicant | `POST /events/<link>/application/withdraw` | `{"client_id"?}` | 200 `{"state": "withdrawn"}` · 409 `already_in` | new |
-| participant | `GET /events/<link>/application` | – | the record · 404 `none` | changed |
+| participant | `GET /events/<link>/application` | – | the record (`kind` application or holder, §4b) · 404 `none` | changed |
 | participant | `GET /me/applications` | – | `{"applications": [...]}` | kept |
-| host | `GET /events/<link>/applications[/<id>]` | `?state=` | records (+ `pubkey` for one), `earlier` | changed |
+| host | `GET /events/<link>/applications[/<id>]` | `?state=` | records (+ `pubkey` for one), `earlier`, `holders` (§4b) | changed |
 | host | `POST /events/<d>/decide` | §8 | as before | changed |
 | site session, member of the group | `GET /site/groups/<group>/events` | `?kinds=&since=&until=&limit=` | `{"events": [...]}` | new |
 | site session, member of the group | `POST /site/groups/<group>/events` | `{"kind": 8571 \| 8572 \| 28572, "tags", "content", "client_id"?}` | 201 `{"id"}` | new |
@@ -364,7 +414,7 @@ acting as its account, unless said.
 - `POST /site/groups/…/events`: tags must hold `["h", group]` and `["d", …]`; the belfry checks
   membership and the kind, never the content.
 
-**The record**: as the second revision (`id`, `kind` application | holder, `event`, `ticket`,
+**The record** (an application; a holder's is in §4b): as the second revision (`id`, `kind` application | holder, `event`, `ticket`,
 `waitlist`, `state` pending | approved | paid | in | declined | withdrawn, `agreed`,
 `answers_sent_at`, `created`, `updated`, `decided_at`, `person`, `can_pay`, `checkout_url`), with
 `thread` and `hosts` (group ids) and `conversation_url` (`https://chat.<domain>/#/c/<thread>`).
@@ -411,7 +461,7 @@ keys" (now §6's automatic re-wrap); from the third the `proof` with every membe
   `["response", id, value, "{}"]` (several options joined by `;`). Read by Formstr only. NIP-88
   polls don't fit (options only).
 - One 30168 per event (`d` = the event's id, newest by a current host counts), for every
-  participant (EV-85). **Ticket scope** (EV-86): `"tickets": [<ticket d>…]` in a field's settings
+  participant (EV-90). **Ticket scope** (EV-91): `"tickets": [<ticket d>…]` in a field's settings
   JSON; absent = everyone; apps ignore it for now. Four types, field ids 4–8 `[a-z0-9]`, the
   ticket's `prompt` answered under id `prompt`. Served in `GET /events/<link>` → `questions`.
 - The answers: one kind 1069 rumor in the thread (`["a", form]`, `["e", form version]`, `["a",

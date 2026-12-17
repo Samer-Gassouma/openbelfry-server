@@ -320,6 +320,31 @@ def test_sent_and_withdrawn(tsvc, world, keycast):
         assert call(c, bea, "GET", f"/{D}/application").json()["thread"] == thread
 
 
+def test_a_free_ticket_s_holder_gets_the_thread_too(tsvc, world, keycast):
+    """EV-74: joining with an open ticket of an event that asks questions names the holder's
+    thread with the hosts; an event that asks nothing makes none."""
+    ada, bea, eve = setup(tsvc, world, questions=False)
+    ticket(world, ada, "free", "Free")
+    with TestClient(create_app(tsvc)) as c:
+        got = call(c, eve, "POST", f"/{D}/join", {"ticket": "free"}).json()
+        assert got["ticket"] == f"{D}:free" and "thread" not in got
+        assert groups_made(world, "pod-") == []
+        form(world, ada)
+        got = call(c, bea, "POST", f"/{D}/join", {"ticket": "free"}).json()
+        assert got["thread"].startswith("pod-apply-") and got["hosts"].startswith("pod-hosts-")
+        assert members(world, got["thread"]) == {pk(bea): "member", pk(ada): "admin"}
+        # asked again: the same thread, never a second one
+        again = call(c, bea, "POST", f"/{D}/join", {"ticket": "free"}).json()
+        assert again["already"] is True and again["thread"] == got["thread"]
+        assert groups_made(world, "pod-apply-") == [got["thread"]]
+        mine = call(c, bea, "GET", f"/{D}/application").json()
+        assert mine["kind"] == "holder" and mine["state"] == "in"
+        r = v1(c, bea, "POST", f"/events/{D}/application/sent", {})
+        assert r.status_code == 200 and r.json()["answers_sent_at"] > 0
+        # Eve joined before the questions: nothing yet, and no record
+        assert call(c, eve, "GET", f"/{D}/application").status_code == 404
+
+
 # ── the website ─────────────────────────────────────────────────────────────────────────────
 def test_a_website_session_reads_and_writes_its_groups(tsvc, world, keycast, monkeypatch):
     from belfry_onboarding import sitesessions

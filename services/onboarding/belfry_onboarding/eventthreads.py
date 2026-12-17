@@ -1,5 +1,5 @@
 """Event applications as end-to-end encrypted threads: the belfry's part
-(docs/event-applications.md, ENC-63, ENC-64, EV-79 … EV-86).
+(docs/event-applications.md, ENC-63, ENC-64, EV-84 … EV-91).
 
 The belfry never holds a group key or a thread key. It keeps:
 
@@ -21,7 +21,7 @@ Endpoints (belfry.<domain>/api/v1/…, NIP-98):
 - ``GET  /me/devices``                  the account's current 8570
 - ``POST /events/<d>/hosts-group``      a host: the hosts group, made now
 - ``POST /events/<link>/application/sent``     the participant: their answers are in the thread
-- ``POST /events/<link>/application/withdraw`` the applicant withdraws (EV-83)
+- ``POST /events/<link>/application/withdraw`` the applicant withdraws (EV-88)
 - ``GET|POST /site/groups/<group>/events``     a website session in its own groups
 
 Only on a belfry with its own register and format 3 (``possible``): there every application
@@ -301,6 +301,55 @@ def after_record(svc: Services, ev: events.Event, pubkey: str) -> dict[str, str]
     except Later:
         log.warning("eventthreads %s: groups wait for the relay", ev.d)
         return {}
+
+
+def thread_fields(svc: Services, d: str, pubkey: str | None) -> dict[str, str]:
+    """``{"thread", "hosts"}`` of PUBKEY's thread for event D as recorded (nothing is made)."""
+    thread = thread_id(svc, d, pubkey) if pubkey and is_key(pubkey) else None
+    if not thread:
+        return {}
+    return {"thread": thread, "hosts": hosts_group_id(svc, d) or ""}
+
+
+def asks(svc: Services, ev: events.Event, ticket_d: str | None = None) -> bool:
+    """Whether a holder of TICKET_D is asked anything: the event's own questions (its 30168
+    form) or the ticket's own question (its ``prompt``, which only a ticket that takes an
+    application shows, as ``GET /events/<link>`` serves it)."""
+    tks = events.tickets(svc, ev) if ticket_d else []
+    if any(t.d == ticket_d and t.closed and t.prompt for t in tks):
+        return True
+    return questions(svc, ev) is not None
+
+
+def for_holder(
+    svc: Services, ev: events.Event, pubkey: str | None, ticket_d: str | None = None
+) -> dict[str, str]:
+    """EV-74: someone buys or gets a ticket of EV without applying. When they are asked
+    something (``asks``), their thread with the hosts is made now: the same ``pod-apply-``
+    group an application gets (§3), one per person and event, so someone who has one (an
+    applicant) gets that one back, questions or not. ``{"thread", "hosts"}``; {} when nothing
+    is asked, for a host, where threads don't run, or while the relay can't be reached (the
+    round tries again)."""
+    if not pubkey or not is_key(pubkey) or pubkey in ev.hosts:
+        return {}
+    try:
+        if not possible(svc):
+            return {}
+        had = thread_fields(svc, ev.d, pubkey)
+        if had and (group_of(svc, had["thread"]) or {}).get("made"):
+            return had
+        if not asks(svc, ev, ticket_d):
+            return {}
+        return after_record(svc, ev, pubkey)
+    except Exception as exc:  # noqa: BLE001 — the ticket or the order stands; the round repairs
+        log.warning("eventthreads %s: a holder's thread waits: %s", ev.d, type(exc).__name__)
+        return {}
+
+
+def holder_sent_at(svc: Services, d: str, pubkey: str) -> int | None:
+    """When a ticket holder without an application said their answers were sent (EV-74)."""
+    rows = _st(svc).rows("SELECT at FROM sent WHERE key = ?", (f"answers-sent:{d}:{pubkey}",))
+    return int(rows[0]["at"]) if rows else None
 
 
 def round(svc: Services) -> None:  # noqa: A001 — the followers tick's word
@@ -584,7 +633,13 @@ def answers_sent(svc: Services, link: str, account: str) -> dict[str, Any]:
     ev = eventapps._event(svc, link)
     row = eventapps.find(svc, ev.d, account)
     if row is None:
-        raise ApiError(404, "none", "You have no application to this event.")
+        # a buyer or a ticket holder who never applied (EV-74): their thread is the record
+        if not thread_id(svc, ev.d, account):
+            raise ApiError(404, "none", "You have no application to this event.")
+        if _st(svc).once(f"answers-sent:{ev.d}:{account}"):
+            name = eventapps._name(svc, account)
+            eventapps._push(svc, ev, sorted(ev.hosts), ev.title, f"{name} sent their answers")
+        return {"answers_sent_at": holder_sent_at(svc, ev.d, account) or _now()}
     now = _now()
     first = not row.get("answers_sent_at")
     _st(svc).run(
@@ -598,7 +653,7 @@ def answers_sent(svc: Services, link: str, account: str) -> dict[str, Any]:
 
 
 def withdraw(svc: Services, link: str, account: str) -> dict[str, Any]:
-    """``POST /events/<link>/application/withdraw`` (EV-83): pending or approved → withdrawn.
+    """``POST /events/<link>/application/withdraw`` (EV-88): pending or approved → withdrawn.
     The thread stays and they keep writing. 409 ``already_in`` once they hold a ticket."""
     from . import eventapps
 

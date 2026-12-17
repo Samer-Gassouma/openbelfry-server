@@ -1774,7 +1774,11 @@ def _with_order(url: str, oid: str) -> str:
 
 
 def answer(
-    svc: Services, o: dict[str, Any], viewer: str | None = None, site: bool = False
+    svc: Services,
+    o: dict[str, Any],
+    viewer: str | None = None,
+    site: bool = False,
+    make_thread: bool = False,
 ) -> dict[str, Any]:
     """The order as the API shows it (section 4). SITE: asked by a website session
     (sitesessions.py), which never gets a signer session, whatever the order holds."""
@@ -1834,6 +1838,12 @@ def answer(
             out["pay_url"] = pay_url(svc, o["id"])
     if o["state"] == "active" and o.get("bunker_url") and viewer == o["key"] and not site:
         out["bunker_url"] = o["bunker_url"]
+    if o.get("ticket") and viewer == o["key"] and o["state"] not in ("cancelled", "expired"):
+        # EV-74: the buyer's thread with the hosts, where the answers to the event's
+        # questions go (docs/sales.md §19). MAKE_THREAD: the checkout itself makes it
+        from . import ticketsales
+
+        out.update(ticketsales.questions_fields(svc, o, make_thread))
     return out
 
 
@@ -2026,6 +2036,12 @@ def _checkout(
 
         if data.get("product") is not None or not isinstance(data["ticket"], str):
             raise ApiError(422, "invalid", 'Send "product" or "ticket", one of them.')
+        if any(data.get(k) is not None for k in ("answer", "answers", "responses")):
+            # EV-74: the answers to the event's questions never pass through the belfry in
+            # clear: the buyer's app sends them in the thread the order's answer names
+            raise ApiError(
+                422, "private_answers", "Answers go in the encrypted thread with the hosts."
+            )
         wanted = ticketsales.find(svc, data["ticket"], key=key)
         p = ticketsales.as_product(wanted)
         pid = p["id"]
@@ -2113,7 +2129,7 @@ def _checkout(
                     mark_erase(svc, o.get("partner_id"), o)
             if public_name and not o.get("public_name"):
                 o = st.update(o["id"], public_name=True)  # consent given on the retry: kept
-            return answer(svc, o, key), 200
+            return answer(svc, o, key, make_thread=True), 200
     if event_code:
         # after the retry above: a buyer at the limit still gets their own order back
         evcodes.refusals_ok(svc, key)
@@ -2462,7 +2478,7 @@ def _checkout(
     else:
         advance(svc, oid, first=True)
     o = st.order(oid) or o
-    return answer(svc, o, key), 201
+    return answer(svc, o, key, make_thread=True), 201
 
 
 def advance(svc: Services, oid: str, first: bool = False, count: bool = False) -> dict[str, Any]:

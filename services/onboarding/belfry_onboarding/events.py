@@ -1459,7 +1459,18 @@ def new_guest(
 
 
 def join(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[str, Any]:
-    """An open ticket (free in v1): the caller's account gets it, or a new guest does."""
+    """An open ticket (free in v1): the caller's account gets it, or a new guest does. EV-74:
+    when the event asks questions, the answer names the holder's thread with the hosts
+    (``thread``, ``hosts``), where their app sends the answers."""
+    from . import eventthreads
+
+    out = _join(svc, ev, caller, data)
+    if out.get("pubkey"):
+        out.update(eventthreads.for_holder(svc, ev, str(out["pubkey"]), out.get("ticket")))
+    return out
+
+
+def _join(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[str, Any]:
     from .holder_invites import ApiError
 
     _check_open(ev)
@@ -1638,7 +1649,7 @@ def _recorded(
     waitlist: bool,
     agreed: list[str] | None = None,
 ) -> dict[str, Any]:
-    """WHO's application, recorded at the belfry (eventapps.py, EV-73): the hosts are told of
+    """WHO's application, recorded at the belfry (eventapps.py, EV-78): the hosts are told of
     a new one; nothing goes to the event's group."""
     from . import eventapps
 
@@ -3053,7 +3064,7 @@ def register(app: FastAPI) -> None:
         acted, site = await _acting(s, caller)
         if site:
             # a host's website session decides as its account: the website is an app like
-            # any other (EV-84, docs/event-applications.md §8; it replaces EV-78's "use_app")
+            # any other (EV-89, docs/event-applications.md §8; it replaces EV-83's "use_app")
             caller = str(acted)
         await retries.begin(request, caller, data)
         ev = await run_in_threadpool(load, s, d)

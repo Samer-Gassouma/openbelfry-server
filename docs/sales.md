@@ -1657,3 +1657,32 @@ POST /api/v1/checkout
 ```
 
 `closed` in a host's row: null, `paused`, `expired`, `used_up` or `deleted`.
+
+## 19. The event's questions at checkout (EV-74, 2026-12-17)
+
+An event's hosts may ask questions of everyone who comes (docs/event-applications.md §11), and a
+ticket that takes an application has its own (`prompt`). The buyer answers them at checkout; the
+answers go into the buyer's private, end-to-end encrypted conversation with the hosts, which the
+buyer finds among their messages. The belfry never reads them: **the checkout carries where the
+answers go, never the answers**.
+
+- `GET /events/<link>` → `questions` (the form) and each ticket's `prompt`: what to ask.
+- `POST /checkout {"ticket", …}` and `GET /checkout/<order>` answer, for a ticket whose buyer is
+  asked something, `"questions": {"event": "<link>", "thread": "pod-apply-…", "hosts":
+  "pod-hosts-…"}`:
+  - at once when the order is on an account (a signed-in app, a website session: §2), before any
+    payment;
+  - for a browser key nobody knows, once the order is `active` (the account is made then; the
+    answer also has its `bunker_url`); the page keeps the answers until then.
+  Absent: nothing is asked, an order of passes to give away only (§16), a cancelled or expired
+  order, a belfry on Odoo or at format 1.
+- The buyer's app then sends the answers as an applicant does (docs/event-applications.md §4
+  steps 4 and 5, §4b): the hosts' key from `GET /groups/<hosts>/key`, a thread key, one kind 1069
+  in the thread, then `POST /events/<link>/application/sent`. A website session does it through
+  `POST /site/groups/<thread>/events`.
+- `answer`, `answers` or `responses` in the body of a ticket's `POST /checkout` → 422
+  `private_answers`.
+- One thread per person and event: an approved applicant who pays gets their application's
+  thread back in `questions`, never a second one.
+- Whoever takes a pass given away (§16) gets `questions` on their own order the same way.
+

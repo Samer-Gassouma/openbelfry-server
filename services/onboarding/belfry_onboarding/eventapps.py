@@ -1,4 +1,4 @@
-"""Applications to an event: records of the belfry (docs/event-applications.md, EV-73 … EV-86).
+"""Applications to an event: records of the belfry (docs/event-applications.md, EV-78 … EV-91).
 
 An application is a row of the events store (``events.sqlite``): who applied, to which ticket,
 the state, the charter agreements accepted, when. Nothing they or the hosts say is kept here:
@@ -322,7 +322,8 @@ def me_fields(svc: Services, ev: events.Event, viewer: str, ppl: events.People) 
         return {}
     row = find(svc, ev.d, viewer)
     if row is None:
-        return {"application": None}
+        # a buyer or a holder who never applied: their thread with the hosts (EV-74)
+        return {"application": None, **_thread_fields(svc, ev, viewer)}
     state = state_of(svc, ev, row, ppl)
     out: dict[str, Any] = {
         "application": {
@@ -547,14 +548,6 @@ def _event(svc: Services, link: str) -> events.Event:
     return ev
 
 
-def _mine(svc: Services, link: str, who: str) -> tuple[events.Event, dict[str, Any]]:
-    ev = _event(svc, link)
-    row = find(svc, ev.d, who)
-    if row is None:
-        raise ApiError(404, "none", "You have no application to this event.")
-    return ev, row
-
-
 def _hosts(svc: Services, link: str, who: str, app_id: str | None) -> tuple[events.Event, Any]:
     ev = _event(svc, link)
     if who not in ev.hosts:
@@ -567,9 +560,46 @@ def _hosts(svc: Services, link: str, who: str, app_id: str | None) -> tuple[even
     return ev, row
 
 
+def holder_view(
+    svc: Services, ev: events.Event, pubkey: str, ppl: events.People, host: bool
+) -> dict[str, Any] | None:
+    """The record of someone with a thread and no application (EV-74: a buyer, a ticket
+    holder): ``kind`` "holder", ``state`` "in" once they hold a ticket, else null (their order
+    waits to be paid). None without a thread."""
+    from . import eventthreads
+
+    fields = _thread_fields(svc, ev, pubkey)
+    if not fields:
+        return None
+    found = _people_named(svc, {pubkey})
+    out: dict[str, Any] = {
+        "kind": "holder",
+        "event": {
+            "d": ev.d,
+            "link": events.link_of(svc, ev),
+            "title": ev.title,
+            "start": events._iso(ev.start),
+        },
+        "state": "in" if pubkey in ppl.holders else None,
+        "answers_sent_at": eventthreads.holder_sent_at(svc, ev.d, pubkey),
+        "person": _person(found, pubkey),
+        **fields,
+    }
+    if host:
+        out["pubkey"] = pubkey
+    return out
+
+
 def mine_detail(svc: Services, link: str, who: str) -> dict[str, Any]:
-    ev, row = _mine(svc, link, who)
-    return view(svc, ev, row, who, False, events.people(svc, ev))
+    ev = _event(svc, link)
+    row = find(svc, ev.d, who)
+    ppl = events.people(svc, ev)
+    if row is None:
+        got = holder_view(svc, ev, who, ppl, False)
+        if got is None:
+            raise ApiError(404, "none", "You have no application to this event.")
+        return got
+    return view(svc, ev, row, who, False, ppl)
 
 
 def mine_all(svc: Services, who: str) -> dict[str, Any]:
@@ -605,7 +635,23 @@ def host_list(svc: Services, link: str, who: str, state: str | None) -> dict[str
         for pk, e in sorted(ppl.applications.items(), key=lambda kv: -kv[1]["created_at"])
         if pk not in recorded
     ]
-    return {"applications": rows, "earlier": earlier}
+    # threads of people who never applied (EV-74: buyers and ticket holders)
+    applied = {r["pubkey"] for r in of_event(svc, ev.d)}
+    threads = events.store(svc).rows(
+        "SELECT pubkey FROM event_groups WHERE d = ? AND role = 'thread' AND made = 1"
+        " ORDER BY at DESC",
+        (ev.d,),
+    )
+    holders = [
+        h
+        for h in (
+            holder_view(svc, ev, r["pubkey"], ppl, True)
+            for r in threads
+            if r["pubkey"] not in applied
+        )
+        if h is not None
+    ]
+    return {"applications": rows, "earlier": earlier, "holders": holders}
 
 
 def host_detail(svc: Services, link: str, who: str, app_id: str) -> dict[str, Any]:

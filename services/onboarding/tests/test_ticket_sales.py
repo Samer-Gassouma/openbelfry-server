@@ -742,7 +742,7 @@ def test_an_approved_application_is_paid_then_admitted(fair, keycast):
 
     rsvc, w, ada, _live, _t, _made = fair
     rsvc.settings.encrypted_format = 3  # applications are records (and threads) at format 3
-    tk(w, ada, "pro", "Pro", ["price", "50", "EUR"], ["closed"])
+    tk(w, ada, "pro", "Pro", ["price", "50", "EUR"], ["closed"], ["prompt", "Why you?"])
     sales.save_settings(rsvc, {"tickets": True})
     pro = f"{D}:pro"
     # Ivy applied as someone new: a contact with her proven address, a pending pass
@@ -767,6 +767,12 @@ def test_an_approved_application_is_paid_then_admitted(fair, keycast):
         assert r.status_code == 201, r.text
         o = sales.store(rsvc).order(r.json()["order"])
         assert o["account"] == made["partner_id"]  # her account, not a new guest
+        # EV-74: the ticket's own question is answered in her one thread with the hosts
+        from belfry_onboarding import eventthreads
+
+        q = r.json()["questions"]
+        assert q["thread"] == eventthreads.thread_id(rsvc, D, pk(ivy))
+        assert call(c, ivy, f"/checkout/{o['id']}", method="GET").json()["questions"] == q
         assert admissions(w, pro) == []  # nothing before the money
         assert pay_card(c, r.json(), 5000, "evt_app").json()["result"] == "paid"
         (e,) = admissions(w, pro)
@@ -775,3 +781,77 @@ def test_an_approved_application_is_paid_then_admitted(fair, keycast):
         assert state == "active"
         mine = call(c, ivy, f"/events/{D}/application", method="GET").json()
         assert mine["state"] == "in"
+
+
+def questions_form(w: World, host: PrivateKey):
+    """The event's questions (NIP-101 kind 30168, d = the event's id), on the community relay."""
+    field = ["field", "diet", "text", "Any diet?", "[]", '{"renderElement":"shortText"}']
+    e = w.put(host, 30168, [["d", D], ["name", "Garden day"], field])
+    w.grp.events.remove(e)
+    w.comm.events.append(e)
+    return e
+
+
+def thread_members(w: World, group: str) -> set[str]:
+    return {
+        next(t[1] for t in e["tags"] if t[0] == "p")
+        for e in w.grp.events
+        if e["kind"] == 9000 and ["h", group] in e["tags"]
+    }
+
+
+def test_a_buyer_answers_the_events_questions_in_a_thread_with_the_hosts(fair, keycast):
+    """EV-74 (docs/sales.md §19): the checkout of a ticket of an event that asks questions names
+    the buyer's thread with the hosts, the same one an application gets; the answers never pass
+    through the belfry."""
+    rsvc, w, ada, _live, _t, _made = fair
+    rsvc.settings.encrypted_format = 3
+    tk(w, ada, "day", "Day ticket", ["price", "50", "EUR"])
+    sales.save_settings(rsvc, {"tickets": True})
+    bob, _bob_id = person(rsvc, "bob@example.org", "Bob")
+    gus = PrivateKey()
+    with TestClient(create_app(rsvc)) as c:
+        # an event that asks nothing: the order says nothing of questions
+        r = order(c, bob, email="bob@example.org")
+        assert r.status_code == 201 and "questions" not in r.json()
+        first = r.json()["order"]
+        questions_form(w, ada)
+        # answers in clear are refused: they go in the thread
+        r = order(c, bob, email="bob@example.org", answers={"diet": "vegan"})
+        assert r.status_code == 422 and r.json()["error"] == "private_answers"
+        # someone with an account: the thread is made at the checkout, before any payment
+        r = order(c, bob, email="bob@example.org")
+        assert r.status_code == 200 and r.json()["order"] == first
+        q = r.json()["questions"]
+        assert q["event"] == D and q["thread"].startswith("pod-apply-")
+        assert q["hosts"].startswith("pod-hosts-")
+        assert thread_members(w, q["thread"]) == {pk(bob), pk(ada)}
+        assert thread_members(w, q["hosts"]) == {pk(ada)}
+        assert call(c, bob, f"/checkout/{first}", method="GET").json()["questions"] == q
+        # the hosts' key is asked for as an applicant asks; no application is recorded
+        r = call(c, bob, f"/groups/{q['hosts']}/key", method="GET")
+        assert r.status_code == 200 and r.json() == {"no_key": True}
+        mine = call(c, bob, f"/events/{D}/application", method="GET").json()
+        assert mine["kind"] == "holder" and mine["state"] is None
+        assert mine["thread"] == q["thread"] and mine["answers_sent_at"] is None
+        r = call(c, bob, f"/events/{D}/application/sent", {})
+        assert r.status_code == 200 and r.json()["answers_sent_at"] > 0
+        me = call(c, bob, f"/events/{D}", method="GET").json()["me"]
+        assert me["application"] is None and me["thread"] == q["thread"]
+        assert pay_card(c, {"order": first}, 5000, "evt_q1").json()["result"] == "paid"
+        assert call(c, bob, f"/events/{D}/application", method="GET").json()["state"] == "in"
+        # a browser nobody knows: nothing before the money, the thread with the ticket
+        r = order(c, gus)
+        assert r.status_code == 201 and "questions" not in r.json()
+        assert pay_card(c, r.json(), 5000, "evt_q2").json()["result"] == "paid"
+        got = call(c, gus, f"/checkout/{r.json()['order']}", method="GET").json()
+        who = sales.store(rsvc).order(got["order"])["ticket_pubkey"]
+        assert who != pk(gus) and thread_members(w, got["questions"]["thread"]) == {who, pk(ada)}
+        assert got["questions"]["hosts"] == q["hosts"]
+        # the hosts read who has a thread without an application
+        rows = call(c, ada, f"/events/{D}/applications", method="GET").json()
+        assert rows["applications"] == []
+        assert {h["pubkey"]: h["state"] for h in rows["holders"]} == {pk(bob): "in", who: "in"}
+        sent = {h["pubkey"]: bool(h["answers_sent_at"]) for h in rows["holders"]}
+        assert sent == {pk(bob): True, who: False}
+        assert all(h["kind"] == "holder" and h["thread"] for h in rows["holders"])

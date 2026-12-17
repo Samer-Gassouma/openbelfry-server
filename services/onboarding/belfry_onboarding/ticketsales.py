@@ -697,6 +697,11 @@ def activate(svc: Services, o: dict[str, Any]) -> None:
             flags.append("event_over")  # paid after the event ended or was cancelled
         o = st.update(oid, ticket_pubkey=pubkey, flags=sales._flag(o, *flags))
     _admit(svc, ev, o, pubkey, extra)
+    # EV-74: the buyer's thread with the hosts, when the event asks questions (the order's
+    # answer then carries `questions`; a failure here never holds the ticket back)
+    from . import eventthreads
+
+    eventthreads.for_holder(svc, ev, pubkey, o.get("ticket"))
     sales.mark_erase(svc, pid, o)
     if ucan and not o.get("bunker_url"):
         # the browser that paid is signed in (never for a test order: nothing is created there)
@@ -739,6 +744,36 @@ def _activate_gifts_only(svc: Services, o: dict[str, Any]) -> None:
     if o["step"] != "invoice":  # else the receipt waits for the invoice (with its PDF)
         salesmail.queue(svc, "receipt", o["id"], o["email"])
     log.info("sales: order %s active (passes to give away, event %s)", o["id"], o["event"])
+
+
+def questions_fields(svc: Services, o: dict[str, Any], make: bool = False) -> dict[str, Any]:
+    """EV-74: what the order's answer says about the event's questions (docs/sales.md §19):
+    ``{"questions": {"event", "thread", "hosts"}}`` once the buyer has a thread with the hosts.
+    Whose thread: the account the order is on (a signed-in person, a website session), else the
+    account the ticket went to when it was paid. MAKE: at the checkout itself, the thread of an
+    order that is on an account is made now, so the answers can be sent before it is paid.
+    Nothing for an order of passes to give away only, a test order before it is paid, or an
+    event that asks nothing."""
+    from . import eventthreads
+
+    if not o.get("ticket") or not o.get("event") or sales.gifts_only(o):
+        return {}
+    who = o.get("ticket_pubkey") or (
+        o["key"] if o.get("account") and sales.env_of(o) != "test" else None
+    )
+    if not who:
+        return {}
+    try:
+        got = eventthreads.thread_fields(svc, o["event"], who)
+        if not got and make:
+            ev = events.load(svc, o["event"])
+            got = eventthreads.for_holder(svc, ev, who, o["ticket"]) if ev is not None else {}
+        if not got:
+            return {}
+        return {"questions": {"event": link(svc, o["event"]), **got}}
+    except Exception as exc:  # noqa: BLE001 — the order's answer never fails on this
+        log.warning("ticket sales: questions not read: %s", type(exc).__name__)
+        return {}
 
 
 def moved(svc: Services, o: dict[str, Any], temp: int, other: int) -> None:
