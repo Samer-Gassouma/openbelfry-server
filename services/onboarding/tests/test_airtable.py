@@ -207,8 +207,9 @@ def test_off_everything_answers_404_and_the_round_does_nothing(rsvc, aw, fake):
     with TestClient(create_app(rsvc), base_url="https://belfry.belfry.test") as c:
         r = post(c, ada, {"action": "status"})
         assert r.status_code == 404 and r.json()["error"] == "not_found"
+        assert c.get("/plugins/airtable", headers=H).status_code == 404
         assert c.get("/airtable", headers=H).status_code == 404
-        assert c.post("/airtable/connect", headers=H, data={"csrf": "x"}).status_code == 404
+        assert c.post("/plugins/airtable/connect", headers=H, data={"csrf": "x"}).status_code == 404
     assert airtable.round_all(rsvc) == 0 and fake.calls == []
 
 
@@ -216,9 +217,11 @@ def test_the_menu_shows_it_to_members_once_added(rsvc, fake):
     who = {"admin": False}
     titles = lambda: [t for _s, items in console.menu_items(who) for _h, t, _i in items]  # noqa: E731
     features.enabled(rsvc, fresh=True)
-    assert "Airtable" not in titles()
+    # a member's way in is Plugins, which they see once Airtable (their own plugin) is added
+    assert "Plugins" not in titles()
+    assert features.FEATURES["airtable"]["path"] == "/plugins/airtable"
     on(rsvc)
-    assert "Airtable" in titles()
+    assert "Plugins" in titles() and "Setup" not in titles()
 
 
 def test_odoo_belfry_answers_unsupported(services, fake, monkeypatch):
@@ -431,32 +434,58 @@ def test_the_page_connects_switches_and_never_shows_the_token(rsvc, aw, fake):
     pid = partner[0]["partner_id"]
     pid = pid[0] if isinstance(pid, list | tuple) else pid
     with TestClient(create_app(rsvc), base_url="https://belfry.belfry.test") as c:
-        r = c.get("/airtable", headers=H, follow_redirects=False)
+        r = c.get("/plugins/airtable", headers=H, follow_redirects=False)
         assert r.status_code == 303 and "/login" in r.headers["location"]
         csrf = "c" * 16
         c.cookies.set(
             console.COOKIE,
             mypass._sign(rsvc, {"kind": "console", "partner": pid, "csrf": csrf}, 3600),
         )
-        t = c.get("/airtable", headers=H).text
+        # the place it had in its first days
+        r = c.get("/airtable", headers=H, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/plugins/airtable"
+        # Plugins, for a member who is not an admin: Airtable and none of the belfry's own
+        t = c.get("/plugins", headers=H).text
+        assert 'href="/plugins/airtable"' in t and "Not connected" in t
+        assert "/plugins/stripe" not in t and "Testers" not in t
+        assert c.get("/plugins/stripe", headers=H).status_code == 403
+        t = c.get("/plugins/airtable", headers=H).text
         assert "Personal access token" in t and 'data-busy-label="Checking…"' in t
         assert "schema.bases:write" in t
+        # the two levels, and what is shared, said before anything is connected
+        assert "On this belfry" in t and "Your connection" in t
+        assert "nothing of yours goes to Airtable" in t
+        assert "What Airtable gets" in t and "e-mail addresses" in t
+        assert "What Airtable may do in your name" in t and "via Airtable" in t
+        assert "connected a base" not in t  # the count is the admins'
         # a wrong csrf: nothing done
-        r = c.post("/airtable/connect", headers=H, data={"csrf": "x", "token": TOKEN, "base": BASE})
+        r = c.post(
+            "/plugins/airtable/connect", headers=H, data={"csrf": "x", "token": TOKEN, "base": BASE}
+        )
         assert r.status_code == 200 and "The form expired" in r.text
         r = c.post(
-            "/airtable/connect", headers=H, data={"csrf": csrf, "token": TOKEN, "base": BASE}
+            "/plugins/airtable/connect",
+            headers=H,
+            data={"csrf": csrf, "token": TOKEN, "base": BASE},
         )
         t = r.text
         assert "Connected." in t and "Garden crew" in t and "ending in wxyz" in t
         assert TOKEN not in t and TOKEN[:-4] not in t
-        assert "Garden day" in t and "Turn on" in t
-        t = c.post("/airtable/event", headers=H, data={"csrf": csrf, "d": D, "on": "1"}).text
-        assert "Turned on" in t and "Turn off" in t
-        t = c.post("/airtable/sync", headers=H, data={"csrf": csrf}).text
+        assert "Garden day" in t and 'role="switch" aria-checked="false"' in t
+        assert "Now: nothing, no event is turned on." in t
+        t = c.post(
+            "/plugins/airtable/event", headers=H, data={"csrf": csrf, "d": D, "on": "1"}
+        ).text
+        assert "Turned on" in t and 'role="switch" aria-checked="true"' in t
+        assert "Now: 1 event." in t
+        t = c.post("/plugins/airtable/sync", headers=H, data={"csrf": csrf}).text
         assert "your base is in step" in t and "In step · 2 people" in t
+        assert "Now: 1 event, 2 people." in t
+        assert ">Connected<" in c.get("/plugins", headers=H).text
         # an event not hosted: a fixed sentence, nothing from the form shown
-        t = c.post("/airtable/event", headers=H, data={"csrf": csrf, "d": "<b>zz", "on": "1"}).text
+        t = c.post(
+            "/plugins/airtable/event", headers=H, data={"csrf": csrf, "d": "<b>zz", "on": "1"}
+        ).text
         assert "That is not an event you host." in t and "<b>zz" not in t
-        t = c.post("/airtable/disconnect", headers=H, data={"csrf": csrf}).text
+        t = c.post("/plugins/airtable/disconnect", headers=H, data={"csrf": csrf}).text
         assert "Disconnected." in t and "Personal access token" in t

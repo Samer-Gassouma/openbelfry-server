@@ -884,6 +884,16 @@ def check(svc: Services, owner: str) -> None:
         raise _err(403, "not_member", "Airtable is for members.")
 
 
+def state(svc: Services, owner: str) -> tuple[str, str]:
+    """(text, kind) of OWNER's own connection, for the Plugins list: fixed words."""
+    conn = store(svc).get(owner) if owner and own(svc) else None
+    if conn is None:
+        return "Not connected", ""
+    if conn["refused"]:
+        return "Needs attention", "warn"
+    return "Connected", "ok"
+
+
 def status(svc: Services, owner: str, evs: list[Any] | None = None) -> dict[str, Any]:
     from . import events
 

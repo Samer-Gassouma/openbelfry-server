@@ -39,7 +39,17 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import console, flash, invoicepdf, sales, salesconsole, salesodoo, stripesync, testers
+from . import (
+    airtable,
+    console,
+    flash,
+    invoicepdf,
+    sales,
+    salesconsole,
+    salesodoo,
+    stripesync,
+    testers,
+)
 from .clients.odoo import OdooError
 from .core import Services
 
@@ -248,18 +258,38 @@ def _note(msg: str, err: str) -> str:
     return console.consoleui.notes(msg, err)
 
 
-def list_html(svc: Services, current: str = "") -> str:
-    """The plugins and the testers, as the list column."""
+def airtable_row(svc: Services, who: dict[str, Any] | None) -> tuple[str, str, str, Any] | None:
+    """Airtable's row, when the belfry added it (Apps): the one plugin a member connects for
+    themself, so its state is the viewer's own connection (airtablepage.py)."""
+    if not airtable.available(svc):
+        return None
+    owner = airtable.key_of_partner(svc, int(who["partner"])) if who else ""
+    about = "Your own base, in step with your events"
+    return ("airtable", "Airtable", about, airtable.state(svc, owner))
+
+
+def list_html(svc: Services, current: str = "", who: dict[str, Any] | None = None) -> str:
+    """The plugins and the testers, as the list column. A member who is not an admin sees the
+    plugins a member connects for themself (Airtable) and nothing of the belfry's own."""
     ui = console.consoleui
+    admin = who is None or bool(who.get("admin"))
+    mine = airtable_row(svc, who)
+    listed = [
+        ("stripe", "Stripe", "Card payments", stripe_status(svc)),
+        ("odoo", "Odoo", "Invoices, VAT and payments", odoo_status(svc)),
+        ("invoicing", "Invoicing", "PDF invoices, or Odoo", invoicing_status(svc)),
+        ("email", "E-mail", "The belfry's mail provider", email_status(svc)),
+    ]
+    listed = (listed if admin else []) + ([mine] if mine else [])
     rows = "".join(
         ui.lrow(f"{PATH}/{path}", _plug_tile(), name, about, _chip(state), current=current == path)
-        for path, name, about, state in (
-            ("stripe", "Stripe", "Card payments", stripe_status(svc)),
-            ("odoo", "Odoo", "Invoices, VAT and payments", odoo_status(svc)),
-            ("invoicing", "Invoicing", "PDF invoices, or Odoo", invoicing_status(svc)),
-            ("email", "E-mail", "The belfry's mail provider", email_status(svc)),
-        )
+        for path, name, about, state in listed
     )
+    if not admin:
+        return (
+            ui.list_head("Plugins", "The services you plug into this belfry.")
+            + f'<div class="lrows" style="margin-top:14px">{rows}</div>'
+        )
     people = [m for m in console.members(svc) if m.get("tester")]
     trow = "".join(
         ui.lrow(
@@ -285,7 +315,7 @@ def _page(svc: Services, who: dict[str, Any], title: str, current: str, column: 
         title,
         PATH,
         who,
-        STYLE + ui.cols(list_html(svc, current), column),
+        STYLE + ui.cols(list_html(svc, current, who), column),
         layout="cols",
     )
 
@@ -293,7 +323,11 @@ def _page(svc: Services, who: dict[str, Any], title: str, current: str, column: 
 def overview_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
     ui = console.consoleui
     return console.frame(
-        "Plugins", PATH, who, STYLE + ui.cols(_note(msg, err) + list_html(svc)), layout="cols"
+        "Plugins",
+        PATH,
+        who,
+        STYLE + ui.cols(_note(msg, err) + list_html(svc, who=who)),
+        layout="cols",
     )
 
 
@@ -958,12 +992,15 @@ def register(app: FastAPI) -> None:
     def back(request: Request, to: str, msg: str = "", err: str = "") -> RedirectResponse:
         return flash.redirect(svc(request), to, MSG.get(msg, ""), MSG.get(err, ""))
 
-    async def page(request: Request, title: str, build) -> HTMLResponse | RedirectResponse:
+    async def page(
+        request: Request, title: str, build, members: bool = False
+    ) -> HTMLResponse | RedirectResponse:
         s = svc(request)
         me = await who(request)
         if me is None:
             return RedirectResponse(f"/login?to={PATH}", status_code=303)
-        if not me["admin"]:
+        # the list is for every member once a plugin of their own (Airtable) is there
+        if not me["admin"] and not (members and await run_in_threadpool(airtable.available, s)):
             body = f"<h1>{E(title)}</h1><p>Only the belfry's admins see this page.</p>"
             return HTMLResponse(console.frame(title, PATH, me, body), status_code=403)
         msg, err = flash.peek(request, s)
@@ -972,7 +1009,7 @@ def register(app: FastAPI) -> None:
 
     @app.get("/console/plugins", response_class=HTMLResponse)
     async def overview(request: Request):
-        return await page(request, "Plugins", overview_html)
+        return await page(request, "Plugins", overview_html, members=True)
 
     @app.get("/console/plugins/stripe", response_class=HTMLResponse)
     async def stripe_page(request: Request):

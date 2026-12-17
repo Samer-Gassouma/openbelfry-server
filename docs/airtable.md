@@ -15,7 +15,7 @@ API), `belfry_onboarding/airtablepage.py` (the console page), tests `tests/test_
 
 - **The belfry's**: an app a belfry admin adds or removes on the console's Apps page, like Sales
   and Printed cards (`features.py` `airtable`: "Airtable: hosts keep an Airtable base in step
-  with their events"). A new belfry does not have it. Off: `belfry.<domain>/airtable`, its forms
+  with their events"). A new belfry does not have it. Off: `belfry.<domain>/plugins/airtable`, its forms
   and `POST /api/v1/airtable` answer **404**, the menu does not show it, the round does nothing
   (connections and tokens stay, unused, until it is added again).
 - **The member's**: any member (an active pass that is not a guest's or an agent's,
@@ -132,15 +132,37 @@ too and say "<Name> via Airtable" (to do in the web chat, iOS and Android).
   at the next round."
 - An event that can't be read: its rows stay as they are this round.
 
-## 6. The page: `belfry.<domain>/airtable`
+## 6. The page: `belfry.<domain>/plugins/airtable`
 
-Console session, server-rendered. Not connected: the connect form (token as a password field,
-base, the scopes to tick). Connected: the base's name, "Token saved, ending in abcd", the last
-round, **Sync now**, **Disconnect** (asks first); the events the member hosts, each with
-**Turn on / Turn off** and its last result ("In step · 12 people"). Fixed sentences only, chosen
-by key (`airtablepage.MSG`, signed flash cookie); nothing from the URL, the form or Airtable is
-written back except the base's name and the events' titles. Every button locks while its action
-runs (busy.js). In the menu under Community, for members, once the belfry has the app.
+A column of the console's Plugins page (`plugins.py`), where a belfry's other plugins are. The
+first place, `belfry.<domain>/airtable`, sends there. Plugins is the admins' page; once the
+belfry has the Airtable app, every member sees Plugins in the menu, with Airtable as its only
+row (the belfry's own plugins, Stripe, Odoo, Invoicing, E-mail and the testers, stay the
+admins': 403). The row's chip is the viewer's own connection: Not connected, Connected, Needs
+attention.
+
+The column keeps the two levels apart, in this order (owner, 2026-12-17: "it should be clear
+what data I'm actually sharing… it's basically the equivalent of adding an agent that will sync
+airtable for me"):
+
+1. **On this belfry**: an admin added the app; that makes it available and shares nothing, the
+   belfry has no Airtable account. An admin also reads how many members connected a base (a
+   count: never their bases, tokens or rows) and where to remove the app (Apps).
+2. **Your connection**: not connected, "nothing of yours goes to Airtable" and the connect form
+   (token as a password field, base, the scopes to tick). Connected: the base's name, "Token
+   saved, ending in abcd", the last round, **Sync now**, **Disconnect** (asks first).
+3. **Events to sync**: the events the member hosts, each with a **toggle** (the console's one
+   toggle, `consoleui`: a switch that saves at once) and its last result ("In step · 12 people").
+4. **What Airtable gets**: the fields of a row in a person's words, what is sent now ("Now: 2
+   events, 37 people", from the last round), that whoever can open the base sees it, and what is
+   never sent (e-mail addresses, events turned off or not hosted, the rest of the belfry,
+   end-to-end encrypted answers).
+5. **What Airtable may do in your name**: the one thing, Status to Approved or Declined on a
+   pending row, recorded as "<Name> via Airtable".
+
+Fixed sentences only, chosen by key (`airtablepage.MSG`, signed flash cookie); nothing from the
+URL, the form or Airtable is written back except the base's name and the events' titles. Every
+button and toggle locks while its action runs (busy.js).
 
 ## 7. The API: `POST belfry.<domain>/api/v1/airtable` (NIP-98)
 

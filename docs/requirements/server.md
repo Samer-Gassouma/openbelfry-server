@@ -378,6 +378,12 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
 - **SRV-104** [server] The Airtable round: every 2 minutes, one connection at a time, under 4
   calls a second per base, 10 records a call, 30 s back-off on 429; a token Airtable refuses (401 /
   403) stops its connection until its owner saves a token again. Owner, 2026-12-17.
+- **SRV-105** [server] Airtable's page is `belfry.<domain>/plugins/airtable`, with the belfry's
+  other plugins; a member who is not an admin sees Plugins with Airtable only. The page says
+  apart what the belfry did (an admin added the app: nothing is shared by that) and what is the
+  member's own connection, which works like an agent of theirs; it lists what Airtable gets,
+  what it never gets and what a change in Airtable does in the member's name. The events to
+  sync are toggles. Owner, 2026-12-17.
 - **SRV-115** [server] (EV-77) How a belfry invoices is chosen per environment (production,
   test) on Plugins → Invoicing: its own PDF invoices, or Odoo. Nothing chosen: Odoo when one is
   connected, else a receipt and no invoice, as before. The way is fixed on each order when it

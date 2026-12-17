@@ -30,7 +30,7 @@ FEATURES: dict[str, dict[str, str]] = {
     },
     "airtable": {
         "title": "Airtable",
-        "path": "/airtable",
+        "path": "/plugins/airtable",
         "about": "Airtable: hosts keep an Airtable base in step with their events.",
     },
 }

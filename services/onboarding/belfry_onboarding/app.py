@@ -382,7 +382,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     cards.register(app)  # /api/cards: printed cards that start a group (cards.py)
     cardsconsole.register(app)  # belfry.<domain>/cards: making and printing them
     airtable.register(app)  # /api/airtable: a member's own Airtable base (airtable.py)
-    airtablepage.register(app)  # belfry.<domain>/airtable: the same, as a console page
+    airtablepage.register(app)  # belfry.<domain>/plugins/airtable: the same, as a console page
     selftestspage.register(app)  # belfry.<domain>/tests: the belfry's own tests (SRV-97)
     mentions.register(app)  # /mentions/<token>: daily, weekly or no mention e-mails (mentions.py)
     places.register(app)  # /api/places: cities for profiles, and ones members add (places.py)
