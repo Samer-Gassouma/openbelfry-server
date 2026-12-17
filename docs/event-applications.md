@@ -593,3 +593,5 @@ uses it. It is removed, not kept beside this one.
    application is threaded; elsewhere the join request (9021) path of main (§14).
 3. Web core + web chat. 4. The websites. 5. Phones (owner's word). 6. Later: ordinary private
    groups on group keys, then DMs.
+
+- Hosts also read, on a decided application: `decided_by` {name, picture, slug} (a person, never a key) and `decided_via` (`"airtable"` or null).

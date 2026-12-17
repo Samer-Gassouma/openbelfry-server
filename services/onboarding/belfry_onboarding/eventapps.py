@@ -285,6 +285,11 @@ def view(
         "last_activity": last,
         "person": _person(found, row["pubkey"]),
     }
+    if host and row["decided_by"]:
+        # who decided, for the hosts only: a person (never a key), and "airtable" when the
+        # decision came through the host's Airtable (airtable.py)
+        out["decided_by"] = _person(_people_named(svc, {row["decided_by"]}), row["decided_by"])
+        out["decided_via"] = row["decided_via"] or None
     pay: dict[str, Any] = {}
     if t is not None and state == "approved":
         try:
