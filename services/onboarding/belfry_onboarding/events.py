@@ -1783,9 +1783,13 @@ def _email_of(svc: Services, pubkey: str, group: str) -> str:
     return ""
 
 
-def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[str, Any]:
+def decide(
+    svc: Services, ev: Event, caller: str, data: dict[str, Any], via: str = ""
+) -> dict[str, Any]:
     """A host who can't moderate on the groups relay (a guest co-host) approves or declines
-    through the belfry: the groups key publishes the 9000 / 9001, naming the host."""
+    through the belfry: the groups key publishes the 9000 / 9001, naming the host. VIA: the
+    interface the host decided from, when it is not an app (``airtable``, docs/airtable.md):
+    ``["via", VIA]`` on the event, as ``["via", "mail-client"]`` on a sent card."""
     from .holder_invites import ApiError
 
     if caller not in ev.hosts:
@@ -1794,8 +1798,9 @@ def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[
     action = data.get("action")
     if not re.fullmatch(r"[0-9a-f]{64}", who) or action not in ("approve", "decline"):
         raise ApiError(422, "invalid", 'Send {"pubkey", "action": "approve" | "decline"}.')
+    by = [["by", caller]] + ([["via", via]] if via else [])
     if action == "decline":
-        ok = publish(svc, 9001, [["h", ev.group], ["p", who], ["by", caller]])
+        ok = publish(svc, 9001, [["h", ev.group], ["p", who], *by])
         return {"declined": ok}
     t = _pick(tickets(svc, ev), str(data.get("ticket") or "") or None)
     if t is None:
@@ -1805,7 +1810,7 @@ def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[
         if who in ppl.holders:
             return {"already": True}
         app = ppl.applications.get(who)
-        extra = [["by", caller]] + ([["e", app["id"]]] if app else [])
+        extra = by + ([["e", app["id"]]] if app else [])
         ok = publish(svc, 9000, _ticket_tags(ev, who, t, extra))
     return {"approved": ok}
 

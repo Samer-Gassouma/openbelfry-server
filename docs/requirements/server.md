@@ -358,3 +358,23 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   receives. Owner, 2026-12-17.
 - **SRV-99** [server] (EV-77) PDF invoices are for every buyer, people and companies; the logo on
   them is the belfry's logo. Owner, 2026-12-17.
+- **SRV-100** [server] Airtable is an app a belfry admin adds on the console's Apps page
+  (`features.py` `airtable`). Without it, every Airtable page, form and endpoint answers 404 and
+  the round does nothing. Own register only (409 `unsupported` on Odoo). Owner, 2026-12-17.
+  Contract: docs/airtable.md.
+- **SRV-101** [server] A member (not a guest, not an agent) who hosts an event connects one
+  Airtable base of their own with a personal access token. The token is a secret: checked against
+  Airtable before it is saved, kept in `airtable-secrets.json` (mode 600) keyed by the member,
+  never in the register, an answer, a log line or an error; shown back as its last 4 at most.
+  Owner, 2026-12-17.
+- **SRV-102** [server] Only what a host already sees in the apps goes to Airtable, and only of
+  the events the connection's owner hosts at that moment: no e-mail address. A person no longer
+  listed, or removed from the belfry, loses their rows at the next round. Owner, 2026-12-17.
+- **SRV-103** [server] A status changed to Approved or Declined in Airtable is the owner deciding:
+  the same code as `POST /events/<d>/decide`, acting as the owner (who must host the event then),
+  the 9000 / 9001 tagged `["by", <owner>]` and `["via", "airtable"]`; who decided reads
+  "<Name> via Airtable". Any other change is put back with a fixed note. The belfry is the truth.
+  Owner, 2026-12-17.
+- **SRV-104** [server] The Airtable round: every 2 minutes, one connection at a time, under 4
+  calls a second per base, 10 records a call, 30 s back-off on 429; a token Airtable refuses (401 /
+  403) stops its connection until its owner saves a token again. Owner, 2026-12-17.

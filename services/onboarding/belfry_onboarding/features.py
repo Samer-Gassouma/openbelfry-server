@@ -1,4 +1,5 @@
-"""Parts of the console a belfry adds when it wants them: Sales and Printed cards.
+"""Parts of the console a belfry adds when it wants them: Sales, Printed cards and Airtable
+(airtable.py: each host connects their own base).
 
 A new belfry shows neither in its menu. An admin adds (or removes) one on the console's Apps page;
 the choice is the register parameter ``belfry.features``. A belfry that already used one before
@@ -27,6 +28,11 @@ FEATURES: dict[str, dict[str, str]] = {
         "path": "/cards",
         "about": "Cards with a QR code to print: scanning one starts or joins a group or a topic.",
     },
+    "airtable": {
+        "title": "Airtable",
+        "path": "/airtable",
+        "about": "Airtable: hosts keep an Airtable base in step with their events.",
+    },
 }
 TTL = 15.0
 _lock = threading.Lock()
@@ -34,6 +40,8 @@ _cache: dict[str, Any] = {"at": 0.0, "on": None}
 
 
 def _in_use(svc: Any, name: str) -> bool:
+    if name == "airtable":
+        return False  # never on by itself: an admin adds it
     try:
         if name == "cards":
             return bool(svc.odoo.card_list())
