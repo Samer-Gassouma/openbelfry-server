@@ -344,3 +344,11 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   the update or publish, a failed non-blocking one only warns.
 - **SRV-98** [server] (EV-77) The invoice Cc gets invoices only: a copy of exactly what the buyer
   receives. Owner, 2026-12-17.
+  Owner, 2026-12-17 (second answers): the `tests` channel is closed, not encrypted; a test's
+  visitors are ghosts like personas (the apply test never posts a real request members see); the
+  ticket test may create its own tester when the belfry has none; a skipped test never blocks;
+  only stewards may let an update or publish go past a failed blocking test; the test agent
+  (browser, screenshots, tests described in words) is built now. The gate is on at
+  opensourcevillage.org, votc.commonshub.dev and openbelfry.org first.
+- **SRV-99** [server] (EV-77) PDF invoices are for every buyer, people and companies; the logo on
+  them is the belfry's logo. Owner, 2026-12-17.

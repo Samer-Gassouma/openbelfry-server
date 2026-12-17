@@ -319,3 +319,6 @@ home.
   We should trust by default as a general rule." Web first.
 - **CH-107** [all] A new to-do starts on nobody. Deleting a to-do stays with its author and the
   place's stewards (editing is everyone's, CH-106). Owner, 2026-12-17.
+- **CH-108** [all] A to-do's description is its own field: one `["description", <text>]` tag on
+  the 2100 and on each 1010 version (absent = none), as the iPhone app already writes it. Owner,
+  2026-12-17: "Description field". Moving a to-do waits for a proper design.
