@@ -81,9 +81,11 @@ def test_anyone_here_reads_the_profile_and_only_stewards_may_edit(world):  # noq
         assert r.json() == want and r.headers["cache-control"] == "no-store"
         assert call(c, guest, "GET", path).json() == want
         r = call(c, key, "GET", path)
-        assert r.json() == {**want, "may_edit": True}
+        got = r.json()
+        assert got.pop("models")[0].keys() == {"id", "name"}
+        assert got == {**want, "may_edit": True}
         # nothing of the key, in any answer
-        assert KEY not in r.text and "key" not in r.json() and set(r.json()) == set(want)
+        assert KEY not in r.text and "key" not in r.json() and set(r.json()) - {"models"} == set(want)
         # paused
         belfryagents.set_state(rsvc, belfryagents.get(rsvc, me), False)
         assert call(c, member, "GET", path).json()["running"] is False

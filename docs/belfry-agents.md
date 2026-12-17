@@ -386,3 +386,6 @@ to edit if steward". MSG-110. `agentprofile.py`, tests `tests/test_agent_profile
   characters, or why it is paused (PRIV-47).
 - Everyone who can open the profile sees the model and the prompt; stewards see them editable.
   The owner's own route for the prompt alone (§12) stays for released apps.
+
+For a steward (`may_edit` true) the answers of both calls also carry `"models": [{"id", "name"}]`:
+the belfry's models to pick from, in the console's order, with the agent's own.

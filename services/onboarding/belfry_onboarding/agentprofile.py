@@ -75,9 +75,17 @@ def shape(agent: dict[str, Any], may_edit: bool) -> dict[str, Any]:
     }
 
 
+def _models(svc: Services, out: dict[str, Any]) -> dict[str, Any]:
+    """For a steward: the models to pick from (the belfry's list, and the agent's own)."""
+    ids = list(dict.fromkeys([*ba.models(svc.settings), out["model"]]))
+    out["models"] = [{"id": m, "name": ba.model_name(m)} for m in ids if m]
+    return out
+
+
 def read(svc: Services, caller: str, pubkey: str) -> dict[str, Any]:
     agent, steward = _agent(svc, caller, pubkey)
-    return shape(agent, steward)
+    out = shape(agent, steward)
+    return _models(svc, out) if steward else out
 
 
 def save(svc: Services, caller: str, pubkey: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -103,7 +111,7 @@ def save(svc: Services, caller: str, pubkey: str, data: dict[str, Any]) -> dict[
     if before != (agent.get("model"), agent.get("prompt")):
         changed = [f for f, was in zip(("model", "prompt"), before, strict=True) if was != agent[f]]
         log.info("agents: %s of %s changed by a steward", " and ".join(changed), pubkey[:12])
-    return shape(agent, True)
+    return _models(svc, shape(agent, True))
 
 
 def register(app: FastAPI) -> None:
