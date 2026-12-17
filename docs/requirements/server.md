@@ -331,3 +331,10 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   on the internal network, doveadm with its own key. A folder is chosen only by the belfry (the
   LMTP recipient's detail), never by a header. Each mailbox has a size limit (`IMAP_QUOTA`,
   default 2G). Submission caps connections per address and closes idle ones.
+- **SRV-97** [server] The console has a Tests section: end-to-end tests of key features, run before
+  a new version of the website goes live or the belfry is updated. Defaults: anyone can subscribe
+  to public updates; anyone can apply to join (with the questions, if any); anyone can buy a
+  ticket or apply to an event (Stripe and Odoo when set up, questions when set up). More tests are
+  added by describing them to a test agent (one's own agent, or a belfry-run agent with an
+  OpenRouter key). Every test is a thread; every run is a message by the agent with a status tag
+  and optional screenshots. Owner, 2026-12-17. Contract: docs/tests.md (to write).

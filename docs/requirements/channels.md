@@ -312,3 +312,8 @@ home.
   Owner, 2026-12-16: "3/11 counts 3 todos done today out of 11 assigned." One To-dos component
   is used everywhere (group, direct message, a person's profile, an agent, a channel), filtered
   by person or Nobody (To-dos column canvas, approved 2026-12-16).
+- **CH-106** [all] Trust by default: anyone who may do a to-do may edit it (title, text, pictures,
+  files, due date, who is on it), not only its author; every change shows in the to-do's activity.
+  The general rule: who can do a thing can change it, the log is the safeguard. Owner, 2026-12-17:
+  "everyone should be able to edit a todo since there is an activity log of all changes anyway.
+  We should trust by default as a general rule." Web first.
