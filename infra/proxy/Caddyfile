@@ -559,9 +559,22 @@ chat.{$BELFRY_DOMAIN} {
 			file
 		}
 		header @asset Cache-Control "public, max-age=31536000, immutable"
-		# the page stands in for the app's own routes only, never for a file under /assets
+		# the websites' library (docs/event-applications.md §7): chat.<domain>/lib/threads-<hash>.js
+		# and lib/threads.json naming the current one. Public code loaded by the community's
+		# website from another origin: any origin may read it, no credentials. A missing file is
+		# a 404, never the page.
+		@lib path /lib/*
+		header @lib Access-Control-Allow-Origin "*"
+		@libjs {
+			path /lib/*.js
+			file
+		}
+		header @libjs Cache-Control "public, max-age=31536000, immutable"
+		@libjson path /lib/*.json
+		header @libjson Cache-Control "no-cache"
+		# the page stands in for the app's own routes only, never for a file under /assets or /lib
 		@page {
-			not path /assets/*
+			not path /assets/* /lib/*
 			file {
 				try_files {path} /index.html
 			}
