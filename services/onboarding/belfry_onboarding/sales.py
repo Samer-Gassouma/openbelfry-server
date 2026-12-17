@@ -2130,6 +2130,14 @@ def _checkout(
 
     tester = testers.tester_by_email(svc, email)
     env = "test" if tester is not None else "live"
+    if tester is None:
+        from . import selftests
+
+        if email.strip().lower().endswith("@" + selftests.DOMAIN):
+            # one of the belfry's own tests' people (docs/tests.md): never a real order
+            raise ApiError(
+                409, "test_only", "This address is one of the belfry's own tests: it can't order."
+            )
     owner = acct  # whose account the order is on (None: a browser key)
     if tester is not None and (acct is None or acct["partner"] != tester):
         owner = None

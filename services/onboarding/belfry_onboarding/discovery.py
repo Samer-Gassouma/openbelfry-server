@@ -49,6 +49,7 @@ SKILLS = {
     "todos": "belfry-todos",
     "watch": "belfry-watch",
     "messages": "belfry-messages",
+    "tests": "belfry-tests",
 }
 
 

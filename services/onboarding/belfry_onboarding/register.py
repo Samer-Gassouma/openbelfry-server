@@ -2837,7 +2837,9 @@ class Register(OdooApi):
     def selftest_forget(self, domain: str) -> dict[str, int]:
         """Forget what the belfry's tests left: codes, waiting requests without a message,
         follows and contacts whose address is at DOMAIN (a name under ``.invalid``, nobody's).
-        A contact that holds a pass is never touched. Returns how many of each went."""
+        A contact that holds a pass is never touched, but for the pass of a tester the tests
+        made for one run (flag ``selftest``): that pass goes with its contact. Returns how many
+        of each went."""
         end = "@" + domain.strip().lower()
         if not end.endswith(".invalid"):
             raise ValueError("only addresses under .invalid are forgotten")
@@ -2845,15 +2847,24 @@ class Register(OdooApi):
         def at(v: Any) -> bool:
             return isinstance(v, str) and v.strip().lower().endswith(end)
 
-        gone = {"codes": 0, "requests": 0, "follows": 0, "contacts": 0}
+        gone = {"codes": 0, "requests": 0, "follows": 0, "contacts": 0, "testers": 0}
         with self._lock:
             people = {p["id"] for p in self._all("res.partner") if at(p.get("email"))}
-            holders = {p.get("partner_id") for p in self._all("belfry.pass")}
+            ghosts = [
+                p
+                for p in self._all("belfry.pass")
+                if p.get("selftest") is True and p.get("partner_id") in people
+            ]
+            gone_passes = {p["id"] for p in ghosts}
+            holders = {
+                p.get("partner_id") for p in self._all("belfry.pass") if p["id"] not in gone_passes
+            }
             drop: list[tuple[str, int, str]] = [
                 ("belfry.key.code", c["id"], "codes")
                 for c in self._all("belfry.key.code")
                 if at(c.get("email"))
             ]
+            drop += [("belfry.pass", p["id"], "testers") for p in ghosts]
             drop += [
                 ("belfry.application", a["id"], "requests")
                 for a in self._all("belfry.application")

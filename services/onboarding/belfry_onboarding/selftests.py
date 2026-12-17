@@ -42,6 +42,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
@@ -65,7 +66,9 @@ LABEL_STATUS = "belfry/test-status"  # on a run's message: passed | failed | ski
 CLIENT = "belfry-tests"
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
 MAIL_WAIT = 5.0  # seconds a step waits for the mail it expects
-RUN_MAX = 600  # a run older than this is taken for dead
+RUN_MAX = 600  # a test that has run for longer than this is taken for dead
+RUNS_KEPT = 5  # the runs of each test the console's page shows (every run is in the thread)
+GHOST = "selftest"  # on the pass of a tester the tests made for one run (register.selftest_forget)
 WORDS_MAX = 300
 BEFORE = ("website", "update")  # when the tests run by themselves (setting TESTS_BEFORE)
 ALLOW_SECONDS = 3600  # how long a steward's "go ahead anyway" waits to be used
@@ -106,6 +109,12 @@ class Result:
     by: str = ""
     thread: str = ""  # the test's thread (a kind 9's id), when it could be posted
     event: str = ""  # this run's message (a kind 1111's id)
+    title: str = ""  # the test's name in words, as it was at this run
+    agent: str = ""  # who ran it, for a test described in words (testagent.py)
+    said: str = ""  # the agent's own words about the run
+    shots: list[list[str]] = field(default_factory=list)  # its screenshots: imeta tags
+    before: str = ""  # "update" | "website": the run before one
+    stopped: bool = False  # … and this failure stopped it
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -387,6 +396,31 @@ def _tester(svc: Any) -> dict[str, Any] | None:
     return None
 
 
+def ghost_tester(svc: Any) -> dict[str, Any]:
+    """A tester for the time of one run, when the belfry has none (SRV-97, second answers): a
+    contact at the tests' domain with the tester's flag and a pass that says it is the tests'
+    (GHOST). No account in the signer, no key, no mail, no welcome: nobody is told and it is in
+    no channel. ``forget_ghosts`` takes it away at the end of the test."""
+    from . import testers
+
+    email = f"tester-{secrets.token_hex(5)}@{DOMAIN}"
+    name = "Test Buyer"
+    pid = svc.odoo.create("res.partner", {"name": name, "email": email, testers.FIELD: True})
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    svc.odoo.create(
+        "belfry.pass",
+        {
+            "partner_id": pid,
+            "tier": "guest",
+            "state": "active",
+            GHOST: True,
+            "date_start": today,
+            "date_end": today,
+        },
+    )
+    return {"name": name, "email": email, "ghost": True}
+
+
 def _forget_order(svc: Any, oid: str) -> str:
     """Cancel the test's order (Stripe's session expires, a test invoice is credited) and drop
     the mails it still had to send. Returns the order's state."""
@@ -457,16 +491,15 @@ async def tickets(t: T) -> None:
         if got is None:
             raise Skip("No ticket with a price is on sale just now.")
         ev, tk = got
-        tester = await t.do(_tester, svc)
-        if tester is None:
-            raise Skip(
-                "Not set up: there is no tester. Add one in the console (Members → Add people "
-                "→ Tester); a tester's orders use the test environment."
-            )
         vat = bool(Decimal(str((tk.get("price") or {}).get("vat") or "0")))
         missing = await t.do(ticketsales.missing, svc, "test", vat)
         if missing:
             raise Skip("Not set up: the test environment. " + missing)
+        tester = await t.do(_tester, svc)
+        if tester is None:
+            # no tester here: one of the tests' own, for this run only (it is forgotten with
+            # the tests' other people when the test ends)
+            tester = await t.do(ghost_tester, svc)
         card = await t.do(sales.stripe_ready, svc, "test")
         t.watch(tester["email"])  # the order's mails are caught for the time of this run
         body = {
@@ -499,7 +532,10 @@ async def tickets(t: T) -> None:
                 else "it got a reference for a transfer"
             )
         )
-        return _clip(f"A test order for {tk.get('title') or 'a ticket'}: {how}. Nothing is paid.")
+        who = " The buyer was a tester made for this run." if tester.get("ghost") else ""
+        return _clip(
+            f"A test order for {tk.get('title') or 'a ticket'}: {how}. Nothing is paid.{who}"
+        )
 
     async def cancel() -> str:
         if not seen.get("order"):
@@ -524,18 +560,24 @@ async def tickets(t: T) -> None:
 TESTS: dict[str, dict[str, Any]] = {
     "follow": {
         "title": "Anyone can subscribe to public updates",
+        "short": "Subscribe to updates",
+        "line": "A stranger subscribes to public updates",
         "about": "The form on the website and the apps' way in: an address, a confirmation "
         "mail, the link that confirms, the link that unsubscribes.",
         "run": follow,
     },
     "apply": {
         "title": "Anyone can apply to join",
+        "short": "Apply to join",
+        "line": "A stranger applies, with the questions if any",
         "about": "The questions, the 6-digit code by mail, the request waiting for the "
         "stewards. Members are not told and nothing is posted.",
         "run": apply,
     },
     "tickets": {
         "title": "Anyone can buy a ticket or apply to an event",
+        "short": "Buy a ticket",
+        "line": "A public event: asking for a place, a test order",
         "about": "The public events, asking for a place, and a tester's order through the "
         "test environment (Stripe's test mode, the test Odoo): no real money.",
         "run": tickets,
@@ -543,8 +585,63 @@ TESTS: dict[str, dict[str, Any]] = {
 }
 
 
+# ── which tests there are ───────────────────────────────────────────────────────────────────
+ADDED = re.compile(r"^d-[0-9a-f]{6}$")  # the name of a test described in words (its label)
+BELFRY_AGENT = "belfry"  # who runs a described test: the belfry's test agent, or an agent's key
+_param_lock = threading.Lock()
+
+
+def stored(svc: Any) -> dict[str, Any]:
+    try:
+        data = json.loads(svc.odoo.param(PARAM, "{}") or "{}")
+    except Exception:  # noqa: BLE001 — unreadable: as if nothing ran yet
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    for part in ("threads", "last", "blocking", "allow", "added", "runs", "stopped"):
+        if not isinstance(data.get(part), dict):
+            data[part] = {}
+    return data
+
+
+def change(svc: Any, fn: Callable[[dict[str, Any]], Any]) -> Any:
+    """Read what is kept, let FN change it, write it: one at a time (a run's result and a
+    steward's click must not lose each other)."""
+    with _param_lock:
+        data = stored(svc)
+        out = fn(data)
+        svc.odoo.set_param(PARAM, json.dumps(data, sort_keys=True))
+    return out
+
+
+def added(svc: Any, data: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """The tests a steward described in words (docs/tests.md §8), by name."""
+    got = (data or stored(svc))["added"]
+    return {k: v for k, v in got.items() if ADDED.match(str(k)) and isinstance(v, dict)}
+
+
+def specs(svc: Any, data: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Every test of this belfry: the ones that come with it, then the described ones."""
+    out: dict[str, dict[str, Any]] = {n: {**s, "kind": "default"} for n, s in TESTS.items()}
+    for name, row in sorted(added(svc, data).items(), key=lambda kv: int(kv[1].get("at") or 0)):
+        title = _clip(row.get("name") or "A test")[:80]
+        what = str(row.get("what") or "")
+        out[name] = {
+            "title": title,
+            "short": title,
+            "about": what,
+            "line": f"Added by {_clip(row.get('by') or 'a steward')[:60]}: {_clip(what)}",
+            "kind": "added",
+            "agent": str(row.get("agent") or BELFRY_AGENT),
+            "owner": int(row.get("owner") or 0),
+            "by": str(row.get("by") or ""),
+            "by_key": str(row.get("by_key") or ""),
+            "at": int(row.get("at") or 0),
+        }
+    return out
+
+
 # ── running ─────────────────────────────────────────────────────────────────────────────────
-_running: dict[str, Any] = {"at": 0.0, "names": []}
+_running: dict[str, Any] = {"at": 0.0, "names": [], "all": [], "by": "", "started": 0}
 _home: dict[str, Any] = {"app": None, "tasks": set()}
 
 
@@ -552,6 +649,20 @@ def running() -> list[str]:
     if _running["names"] and time.time() - _running["at"] < RUN_MAX:
         return list(_running["names"])
     return []
+
+
+def progress() -> dict[str, Any]:
+    """The run going on, for the console: every test of it, the ones still to end, who started
+    it and when. Empty when none."""
+    left = running()
+    if not left:
+        return {}
+    return {
+        "all": list(_running.get("all") or left),
+        "left": left,
+        "by": str(_running.get("by") or ""),
+        "started": int(_running.get("started") or 0),
+    }
 
 
 def _status(steps: list[Step]) -> str:
@@ -583,14 +694,20 @@ async def _one(app: Any, svc: Any, name: str, by: str) -> Result:
     return Result(name, _status(t.steps), t.steps, round(time.monotonic() - t0, 2), at, by)
 
 
+def forget(svc: Any) -> None:
+    """Everything at the tests' domain goes (register.selftest_forget): codes, waiting
+    requests, follows, contacts, and a tester the tests made."""
+    if own(svc) and hasattr(svc.odoo, "selftest_forget"):
+        svc.odoo.selftest_forget(DOMAIN)
+
+
 async def _clean(t: T) -> None:
     """Nothing of a test stays: its order, its people, its watches. Said as a last step only
     when it could not be done."""
     try:
         for fn in t.after:
             await fn()
-        if own(t.svc) and hasattr(t.svc.odoo, "selftest_forget"):
-            await t.do(t.svc.odoo.selftest_forget, DOMAIN)
+        await t.do(forget, t.svc)
     except Exception as exc:  # noqa: BLE001
         log.exception("tests: %s: cleaning up failed", t.name)
         t.steps.append(
@@ -606,30 +723,54 @@ async def _clean(t: T) -> None:
             mailer.unwatch(address)
 
 
-async def run(app: Any, names: list[str] | None = None, by: str = "") -> list[Result]:
+async def _described(app: Any, svc: Any, name: str, spec: dict[str, Any], by: str) -> Result:
+    """A test described in words: its agent runs it (testagent.py). A runner that breaks is
+    not a failed test: skipped, said in plain words."""
+    from . import testagent
+
+    at = int(time.time())
+    try:
+        return await testagent.run(app, svc, name, spec, by)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("tests: %s: the test agent stopped", name)
+        words = f"The test agent stopped with an error ({type(exc).__name__})."
+        return Result(name, SKIPPED, [Step("The test agent runs it", SKIPPED, words)], 0, at, by)
+
+
+async def run(
+    app: Any, names: list[str] | None = None, by: str = "", before: str = ""
+) -> list[Result]:
     """Run the tests NAMES (all of them when none), one after the other; each result is kept
     and posted as a message in its thread. One run at a time: [] when one is going on."""
-    names = [n for n in (names or list(TESTS)) if n in TESTS]
-    if not names or running():
+    if running():
         return []
     svc = app.state.services
-    _running.update(at=time.time(), names=list(names))
+    _running.update(at=time.time(), names=["…"], all=[], by=by, started=int(time.time()))
     out: list[Result] = []
     try:
-        if own(svc) and hasattr(svc.odoo, "selftest_forget"):
-            # what a run that stopped halfway left (the service restarted under it)
-            await run_in_threadpool(svc.odoo.selftest_forget, DOMAIN)
+        sp = await run_in_threadpool(specs, svc)
+        names = [n for n in (names or list(sp)) if n in sp]
+        if not names:
+            return []
+        _running.update(names=list(names), all=list(names))
+        # what a run that stopped halfway left (the service restarted under it)
+        await run_in_threadpool(forget, svc)
         for name in names:
-            res = await _one(app, svc, name, by or "the belfry")
+            _running["at"] = time.time()
+            if sp[name]["kind"] == "default":
+                res = await _one(app, svc, name, by or "the belfry")
+            else:
+                res = await _described(app, svc, name, sp[name], by or "the belfry")
+            res.title, res.before = sp[name]["title"], before if before in BEFORE else ""
             try:
-                await run_in_threadpool(record, svc, res)
+                await run_in_threadpool(record, svc, res, sp[name])
             except Exception:  # noqa: BLE001 — the result is returned whatever the record
                 log.exception("tests: %s: the result could not be recorded", name)
             log.info("tests: %s %s in %.1f s (by %s)", name, res.status, res.seconds, res.by)
             out.append(res)
             _running["names"] = [n for n in _running["names"] if n != name]
     finally:
-        _running.update(at=0.0, names=[])
+        _running.update(at=0.0, names=[], all=[])
     return out
 
 
@@ -637,10 +778,16 @@ def start(app: Any, names: list[str] | None, by: str) -> bool:
     """Start a run behind the answer (the console's buttons). False: one is going on."""
     if running():
         return False
-    task = asyncio.get_running_loop().create_task(run(app, names, by))
+    _running.update(at=time.time(), names=list(names or ["…"]), all=list(names or []), by=by)
+    task = asyncio.get_running_loop().create_task(_started(app, names, by))
     _home["tasks"].add(task)
     task.add_done_callback(_home["tasks"].discard)
     return True
+
+
+async def _started(app: Any, names: list[str] | None, by: str) -> None:
+    _running.update(at=0.0, names=[])  # run() takes it from here
+    await run(app, names, by)
 
 
 def wanted_before(svc: Any, what: str) -> bool:
@@ -657,42 +804,57 @@ def blocking(svc: Any, name: str) -> bool:
 
 
 def set_blocking(svc: Any, name: str, on: bool) -> None:
-    if name not in TESTS:
-        raise ValueError("unknown")
-    data = stored(svc)
-    data["blocking"][name] = bool(on)
-    svc.odoo.set_param(PARAM, json.dumps(data, sort_keys=True))
+    def do(data: dict[str, Any]) -> None:
+        if name not in specs(svc, data):
+            raise ValueError("unknown")
+        data["blocking"][name] = bool(on)
+
+    change(svc, do)
     log.info("tests: %s is %s", name, "blocking" if on else "not blocking")
 
 
-def allow(svc: Any, what: str, now: float | None = None) -> int:
-    """A steward goes ahead anyway (``belfry tests allow website|update``): the next WHAT,
-    within ALLOW_SECONDS, is not stopped by a failed test. Used once. Returns until when."""
+def allow(svc: Any, what: str, now: float | None = None, by: str = "") -> int:
+    """A steward goes ahead anyway (``belfry tests allow website|update``, or the console's
+    "Update anyway"): the next WHAT, within ALLOW_SECONDS, is not stopped by a failed test.
+    Used once. Returns until when. BY (a partner's id, or "the server") is logged."""
     if what not in BEFORE:
         raise ValueError("unknown")
-    data = stored(svc)
     until = int(time.time() if now is None else now) + ALLOW_SECONDS
-    data["allow"][what] = until
-    svc.odoo.set_param(PARAM, json.dumps(data, sort_keys=True))
+
+    def do(data: dict[str, Any]) -> None:
+        data["allow"][what] = until
+        data["stopped"].pop(what, None)
+
+    change(svc, do)
     log.warning(
-        "tests: the next %s may go ahead whatever the tests say (asked on the server)", what
+        "tests: the next %s may go ahead whatever the tests say (asked by %s)",
+        what,
+        by or "the server",
     )
     return until
 
 
 def _allowed(svc: Any, what: str) -> bool:
-    data = stored(svc)
-    until = data["allow"].pop(what, 0)
-    if not until:
-        return False
-    svc.odoo.set_param(PARAM, json.dumps(data, sort_keys=True))  # used, or too old: gone
-    return int(until) >= time.time()
+    until = change(svc, lambda data: data["allow"].pop(what, 0))  # used, or too old: gone
+    return bool(until) and int(until) >= time.time()
+
+
+def stopped(svc: Any, data: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """What the tests stopped and nobody let through since: ``{"update" | "website":
+    {"names": [tests], "at"}}`` (the console's red box)."""
+    got = (data or stored(svc))["stopped"]
+    return {
+        w: v
+        for w, v in got.items()
+        if w in BEFORE and isinstance(v, dict) and isinstance(v.get("names"), list)
+    }
 
 
 def blocked_words(svc: Any, what: str, names: list[str]) -> str:
     """What a stopped update or website version says (fixed words and the tests' own titles)."""
     thing = "the website was not updated" if what == "website" else "the update did not start"
-    titles = "; ".join(f"“{TESTS[n]['title']}”" for n in names)
+    sp = specs(svc)
+    titles = "; ".join(f"“{sp[n]['title']}”" for n in names if n in sp)
     host = httpx.URL(getattr(svc.settings, "console_url", "") or "").host or "belfry.<domain>"
     return (
         f"The belfry's tests failed, so {thing}: {titles}. See {host}/tests for what failed. "
@@ -700,23 +862,40 @@ def blocked_words(svc: Any, what: str, names: list[str]) -> str:
     )
 
 
+def _note_gate(svc: Any, what: str, hard: list[str]) -> None:
+    def do(data: dict[str, Any]) -> None:
+        if not hard:
+            data["stopped"].pop(what, None)
+            return
+        data["stopped"][what] = {"names": list(hard), "at": int(time.time())}
+        for n in hard:
+            for row in (data["last"].get(n), (data["runs"].get(n) or [None])[0]):
+                if isinstance(row, dict):
+                    row["stopped"] = True
+
+    change(svc, do)
+
+
 async def gate(app: Any, what: str) -> dict[str, Any]:
     """Before a new version of the website goes live (``website``) or an update (``update``):
     every test runs and is recorded. → ``{"ran", "blocked": [names], "warned": [names],
     "allowed", "message"}``: BLOCKED are the failed blocking tests (the caller stops), WARNED
-    the failed ones that only warn. A steward's ``allow`` empties BLOCKED once. When the tests
-    can't run at all (a run is going on, or they stop with an error) nothing is blocked."""
+    the failed ones that only warn. A skipped test never blocks and never warns. A steward's
+    ``allow`` empties BLOCKED once. When the tests can't run at all (a run is going on, or they
+    stop with an error) nothing is blocked."""
     out: dict[str, Any] = {"ran": False, "blocked": [], "warned": [], "allowed": False}
     svc = app.state.services
     if not wanted_before(svc, what):
         return out
     try:
-        got = await run(app, None, BY[what])
+        got = await run(app, None, BY[what], before=what)
     except Exception:  # noqa: BLE001 — a broken runner is not a failed test
         log.exception("tests: the run before %s stopped", what)
         return out
     failed = [r.name for r in got if r.status == FAILED]
     out["ran"] = bool(got)
+    if not got:
+        return out
     hard = [n for n in failed if await run_in_threadpool(blocking, svc, n)]
     out["warned"] = [n for n in failed if n not in hard]
     if out["warned"]:
@@ -724,9 +903,10 @@ async def gate(app: Any, what: str) -> dict[str, Any]:
     if hard and await run_in_threadpool(_allowed, svc, what):
         log.warning("tests: before %s: failed: %s; a steward allowed it", what, ", ".join(hard))
         out["allowed"], out["warned"], hard = True, out["warned"] + hard, []
+    await run_in_threadpool(_note_gate, svc, what, hard)
     if hard:
         out["blocked"] = hard
-        out["message"] = blocked_words(svc, what, hard)
+        out["message"] = await run_in_threadpool(blocked_words, svc, what, hard)
         log.warning("tests: before %s: stopped by %s", what, ", ".join(hard))
     return out
 
@@ -740,37 +920,35 @@ async def before(svc: Any, what: str) -> dict[str, Any] | None:
 
 
 # ── the record: a thread per test, a message per run ────────────────────────────────────────
-def stored(svc: Any) -> dict[str, Any]:
-    try:
-        data = json.loads(svc.odoo.param(PARAM, "{}") or "{}")
-    except Exception:  # noqa: BLE001 — unreadable: as if nothing ran yet
-        data = {}
-    data = data if isinstance(data, dict) else {}
-    for part in ("threads", "last", "blocking", "allow"):
-        if not isinstance(data.get(part), dict):
-            data[part] = {}
-    return data
+def last(svc: Any, data: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    data = data or stored(svc)
+    sp = specs(svc, data)
+    return {k: v for k, v in data["last"].items() if k in sp and isinstance(v, dict)}
 
 
-def last(svc: Any) -> dict[str, dict[str, Any]]:
-    got = stored(svc)["last"]
-    return {k: v for k, v in got.items() if k in TESTS and isinstance(v, dict)}
+def runs(svc: Any, name: str, data: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The newest runs of a test (RUNS_KEPT of them; all are in its thread)."""
+    got = (data or stored(svc))["runs"].get(name)
+    return [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
 
 
-def thread_template(name: str) -> dict[str, Any]:
-    """A test's thread: a kind 9 in the tests' group, labelled with the test it is (NIP-32)."""
-    spec = TESTS[name]
-    return {
-        "kind": 9,
-        "content": f"**{spec['title']}**\n\n{spec['about']}",
-        "tags": [
-            ["h", GROUP],
-            ["subject", spec["title"]],
-            ["L", LABEL_TEST],
-            ["l", name, LABEL_TEST],
-            ["client", CLIENT],
-        ],
-    }
+def thread_template(name: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A test's thread: a kind 9 in the tests' group, labelled with the test it is (NIP-32).
+    A described test (docs/tests.md §8) says who added it (``by``) and, when a steward's own
+    agent runs it, which agent (``p``: the agent is mentioned, so it hears of it)."""
+    spec = spec or {**TESTS[name], "kind": "default"}
+    tags = [
+        ["h", GROUP],
+        ["subject", spec["title"]],
+        ["L", LABEL_TEST],
+        ["l", name, LABEL_TEST],
+        ["client", CLIENT],
+    ]
+    if re.fullmatch(r"[0-9a-f]{64}", str(spec.get("by_key") or "")):
+        tags.append(["by", spec["by_key"]])
+    if re.fullmatch(r"[0-9a-f]{64}", str(spec.get("agent") or "")):
+        tags.append(["p", spec["agent"]])
+    return {"kind": 9, "content": f"**{spec['title']}**\n\n{spec['about']}", "tags": tags}
 
 
 MARK = {PASSED: "✓", FAILED: "✗", SKIPPED: "–"}
@@ -784,32 +962,46 @@ def report(res: Result) -> str:
     if res.status == PASSED and skipped:
         head += f" · {skipped} step{'s' if skipped != 1 else ''} skipped"
     lines = [head, ""]
+    if res.said:
+        lines += [res.said, ""]
     for s in res.steps:
         line = f"{MARK[s.status]} {s.title}"
         if s.words:
             line += (": " if s.status != SKIPPED else " (skipped: ") + s.words
             line += ")" if s.status == SKIPPED else ""
         lines.append(line)
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()
+
+
+def reply_tags(root: dict[str, Any]) -> list[list[str]]:
+    """A reply in a test's thread (NIP-22)."""
+    author = root["pubkey"]
+    return [
+        ["h", GROUP],
+        ["E", root["id"], "", author],
+        ["K", "9"],
+        ["P", author],
+        ["e", root["id"], "", author],
+        ["k", "9"],
+        ["p", author],
+    ]
 
 
 def run_template(res: Result, root: dict[str, Any]) -> dict[str, Any]:
     """A run: a kind 1111 reply (NIP-22) in the test's thread, its status a NIP-32 label on
-    the reply itself. Screenshots, when a runner has some, ride as ``imeta`` tags."""
-    author = root["pubkey"]
+    the reply itself. Screenshots, when a runner has some, ride as ``imeta`` tags (NIP-92),
+    their addresses at the end of the text as on any message with pictures."""
+    shots = [t for t in res.shots if isinstance(t, list) and t[:1] == ["imeta"]]
+    urls = [p[4:] for t in shots for p in t[1:] if isinstance(p, str) and p.startswith("url ")]
+    content = report(res) + ("\n\n" + "\n".join(urls) if urls else "")
     return {
         "kind": 1111,
-        "content": report(res),
+        "content": content,
         "tags": [
-            ["h", GROUP],
-            ["E", root["id"], "", author],
-            ["K", "9"],
-            ["P", author],
-            ["e", root["id"], "", author],
-            ["k", "9"],
-            ["p", author],
+            *reply_tags(root),
             ["L", LABEL_STATUS],
             ["l", res.status, LABEL_STATUS],
+            *shots,
             ["client", CLIENT],
         ],
     }
@@ -819,9 +1011,10 @@ def _tag(e: dict[str, Any], k: str) -> str:
     return next((t[1] for t in e.get("tags") or [] if len(t) > 1 and t[0] == k), "")
 
 
-def ensure_group(svc: Any, relay: Any, sign: Any) -> None:
+def ensure_group(svc: Any, relay: Any, sign: Any, also: list[str] | None = None) -> None:
     """``tests``: a closed channel of the stewards, made by the groups key; every admin of
-    the belfry is put in (as one of its stewards), once."""
+    the belfry is put in (as one of its stewards), once. ALSO: agents that run a described
+    test, put in as plain members (they read the thread and answer in it)."""
     from . import agentrequests, followers
 
     made = relay.query(
@@ -848,9 +1041,20 @@ def ensure_group(svc: Any, relay: Any, sign: Any) -> None:
             followers._publish(
                 relay, sign, 9000, [["h", GROUP], ["p", pk, "admin"], ["role", "admin"]]
             )
+            inside.add(pk)
+    for pk in also or []:
+        if re.fullmatch(r"[0-9a-f]{64}", pk or "") and pk not in inside:
+            followers._publish(relay, sign, 9000, [["h", GROUP], ["p", pk]])
 
 
-def _thread(svc: Any, relay: Any, sign: Any, name: str, data: dict[str, Any]) -> dict[str, Any]:
+def find_thread(
+    svc: Any,
+    relay: Any,
+    sign: Any,
+    name: str,
+    data: dict[str, Any],
+    spec: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """The test's thread (id and author), made when the relay has none."""
     want = data["threads"].get(name)
     found = relay.query(
@@ -862,14 +1066,15 @@ def _thread(svc: Any, relay: Any, sign: Any, name: str, data: dict[str, Any]) ->
     for e in found:
         if e.get("kind") == 9 and _tag(e, "h") == GROUP and _tag(e, "l") == name:
             return e
-    event = sign({**thread_template(name), "created_at": int(time.time())})
+    event = sign({**thread_template(name, spec), "created_at": int(time.time())})
     relay.publish(event, sign)
     return event
 
 
-def record(svc: Any, res: Result) -> Result:
+def record(svc: Any, res: Result, spec: dict[str, Any] | None = None) -> Result:
     """Keep the result (the console's page) and post it as a message in the test's thread.
-    Without a groups relay only the first happens."""
+    Without a groups relay only the first happens. A run that is a message already (an agent
+    of a steward's answered in the thread itself, testagent.py) is not posted twice."""
     from . import followers
 
     data = stored(svc)
@@ -878,15 +1083,23 @@ def record(svc: Any, res: Result) -> Result:
         if got is not None:
             relay, sign = got
             ensure_group(svc, relay, sign)
-            root = _thread(svc, relay, sign, res.name, data)
-            data["threads"][res.name] = res.thread = root["id"]
-            event = sign({**run_template(res, root), "created_at": int(time.time())})
-            relay.publish(event, sign)
-            res.event = event["id"]
+            root = find_thread(svc, relay, sign, res.name, data, spec)
+            res.thread = root["id"]
+            if not res.event:
+                event = sign({**run_template(res, root), "created_at": int(time.time())})
+                relay.publish(event, sign)
+                res.event = event["id"]
     except Exception as exc:  # noqa: BLE001 — the relay is down: the result is still kept
         log.warning("tests: %s: the run was not posted: %r", res.name, exc)
-    data["last"][res.name] = res.public()
-    svc.odoo.set_param(PARAM, json.dumps(data, sort_keys=True))
+
+    def keep(data: dict[str, Any]) -> None:
+        row = res.public()
+        if res.thread:
+            data["threads"][res.name] = res.thread
+        data["last"][res.name] = row
+        data["runs"][res.name] = [row, *runs(svc, res.name, data)][:RUNS_KEPT]
+
+    change(svc, keep)
     return res
 
 
@@ -900,6 +1113,7 @@ def thread_url(svc: Any, thread: str) -> str:
 
 # ── the command line ────────────────────────────────────────────────────────────────────────
 SERVICE = "http://127.0.0.1:8100"  # the running service, from inside its own container
+CLI_WAIT = 3600  # a run with agents' tests takes minutes
 
 
 def _ask(settings: Any, path: str, body: dict[str, Any]) -> httpx.Response | None:
@@ -908,7 +1122,7 @@ def _ask(settings: Any, path: str, body: dict[str, Any]) -> httpx.Response | Non
             SERVICE + path,
             json=body,
             headers={"Authorization": f"Bearer {settings.hook_token}"},
-            timeout=RUN_MAX,
+            timeout=CLI_WAIT,
         )
     except httpx.HTTPError as exc:
         print(f"the service did not answer: {type(exc).__name__}")
@@ -932,6 +1146,7 @@ def cli(settings: Any, action: str, names: list[str], why: str = "") -> int:
     if action != "run":
         for name, spec in TESTS.items():
             print(f"{name:8} {spec['title']}")
+        print("Tests described in words are listed in the console.")
         print("Run them: belfry tests run [NAME…]. Results: belfry.<domain>/tests")
         return 0
     r = _ask(settings, "/internal/tests/run", {"tests": names, "before": why})
@@ -944,8 +1159,10 @@ def cli(settings: Any, action: str, names: list[str], why: str = "") -> int:
     got = r.json()
     results = got.get("results") or []
     for res in results:
-        title = TESTS[res["name"]]["title"]
+        title = res.get("title") or (TESTS.get(res["name"]) or {}).get("title") or res["name"]
         print(f"{SAID.get(res['status'], '?'):8} {title} ({res['seconds']:.1f} s)")
+        if res.get("said"):
+            print(f"  {res['said']}")
         for s in res.get("steps") or []:
             words = f": {s['words']}" if s.get("words") else ""
             print(f"  {MARK.get(s['status'], '?')} {s['title']}{words}")
@@ -968,13 +1185,20 @@ __all__ = [
     "run",
     "start",
     "running",
+    "progress",
     "before",
     "gate",
     "allow",
+    "stopped",
     "blocking",
     "set_blocking",
     "record",
     "last",
+    "runs",
+    "specs",
+    "added",
+    "change",
     "quiet",
     "thread_url",
+    "ghost_tester",
 ]

@@ -78,3 +78,13 @@ def test_the_messages_skill_is_served_and_both_agent_texts_point_to_it(client):
     assert "/skills/messages.md" in client.get("/console/agents.md").text
     watch = client.get("/skills/watch.md").text
     assert "skills/messages.md" in watch and "20100" in watch
+
+
+def test_the_tests_skill_is_served(client):
+    """Owner, 2026-12-17 (SRV-97): a steward's own agent can run a described test; the skill
+    says how the belfry asks and what a run looks like."""
+    listed = client.get("/.well-known/belfry.json").json()["skills"]
+    assert listed["tests"].endswith("/skills/tests.md")
+    text = client.get("/skills/tests.md").text
+    for words in ("belfry/test-status", "/api/v1/tests/mailbox", "Run this test now", "no_run"):
+        assert words in text

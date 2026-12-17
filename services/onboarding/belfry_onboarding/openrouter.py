@@ -95,4 +95,71 @@ def chat(
     return {"text": text if isinstance(text, str) else "", "calls": calls}
 
 
-__all__ = ["check_key", "chat", "Refused", "Unreachable"]
+def step(
+    key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    max_tokens: int,
+) -> dict[str, Any]:
+    """One turn of a conversation that goes on with its tools' results (the test agent,
+    testagent.py): ``{"message": the assistant's message as it must be sent back, "text",
+    "calls": [{"id", "name", "args"}], "tokens": int, "cost": float | None}``. COST is what
+    OpenRouter says the call cost (US dollars), when it says. Raises like :func:`chat`."""
+    body = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": int(max_tokens),
+        "tools": tools,
+        "usage": {"include": True},
+    }
+    try:
+        r = httpx.post(
+            f"{BASE}/chat/completions", headers=_headers(key), json=body, timeout=TIMEOUT
+        )
+    except httpx.HTTPError as exc:
+        raise Unreachable(type(exc).__name__) from None
+    if r.status_code in REFUSED:
+        raise Refused(REFUSED[r.status_code])
+    if r.status_code != 200:
+        raise Unreachable(f"HTTP {r.status_code}")
+    try:
+        data = r.json()
+        message = data["choices"][0]["message"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise Unreachable("an answer we could not read") from None
+    calls, kept = [], []
+    for c in message.get("tool_calls") or []:
+        fn = (c or {}).get("function") or {}
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except ValueError:
+            args = {}
+        if isinstance(fn.get("name"), str) and isinstance(c.get("id"), str):
+            calls.append(
+                {"id": c["id"], "name": fn["name"], "args": args if isinstance(args, dict) else {}}
+            )
+            kept.append(
+                {
+                    "id": c["id"],
+                    "type": "function",
+                    "function": {"name": fn["name"], "arguments": fn.get("arguments") or "{}"},
+                }
+            )
+    text = message.get("content")
+    text = text if isinstance(text, str) else ""
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    cost = usage.get("cost")
+    back: dict[str, Any] = {"role": "assistant", "content": text}
+    if kept:
+        back["tool_calls"] = kept
+    return {
+        "message": back,
+        "text": text,
+        "calls": calls,
+        "tokens": int(usage.get("total_tokens") or 0),
+        "cost": float(cost) if isinstance(cost, int | float) else None,
+    }
+
+
+__all__ = ["check_key", "chat", "step", "Refused", "Unreachable"]

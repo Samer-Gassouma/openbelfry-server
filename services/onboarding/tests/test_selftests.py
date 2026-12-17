@@ -6,7 +6,6 @@ a failed blocking one stops a website version or an update."""
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 
 import pytest
@@ -161,13 +160,30 @@ def test_a_step_that_fails_ends_the_test_in_plain_words(rsvc, monkeypatch):
 def test_tickets_a_testers_order_in_the_test_environment_then_cancelled(fair, keycast):
     rsvc, w, ada, live_odoo, test_odoo, made = fair
     tk(w, ada, "day", "Day ticket", ["price", "50", "EUR"], ["vat", "21"])
+    people = len(rsvc.odoo.search_read("res.partner", [], ["id"]))
     with TestClient(create_app(rsvc)) as c:
-        # no tester yet: said, not failed
+        mailer.SENT.clear()
+        # no tester yet: the test makes its own for the run, and takes it away again
         (res,) = go(c.app, "tickets")
         assert res.status == "passed", res.steps
         buy = next(s for s in res.steps if s.title.startswith("A ticket can be bought"))
-        assert buy.status == "skipped" and "there is no tester" in buy.words
-        assert not sales.store(rsvc).orders()
+        assert buy.status == "passed" and "a tester made for this run" in buy.words
+        (o,) = sales.store(rsvc).orders()
+        assert o["state"] == "cancelled" and sales.env_of(o) == "test"
+        assert o["email"].endswith("@belfry-tests.invalid")
+        assert len(rsvc.odoo.search_read("res.partner", [], ["id"])) == people
+        assert not rsvc.odoo.search_read("belfry.pass", [["selftest", "=", True]], ["id"])
+        assert not live_odoo.records.get("account.move") and not mailer.SENT
+        # an address of the tests' that is no tester's can never order (a browser agent's guard)
+        from belfry_onboarding.holder_invites import ApiError
+
+        with pytest.raises(ApiError) as refused:
+            sales.checkout(
+                rsvc,
+                "a" * 64,
+                {"ticket": o["ticket"], "email": "visitor-1@belfry-tests.invalid", "name": "V"},
+            )
+        assert refused.value.error == "test_only"
         make_tester(rsvc)
         mailer.SENT.clear()
         (res,) = go(c.app, "tickets")
@@ -175,7 +191,9 @@ def test_tickets_a_testers_order_in_the_test_environment_then_cancelled(fair, ke
     got = steps(res)
     assert got["A ticket can be bought in the test environment"] == "passed"
     assert got["The test order is cancelled"] == "passed"
-    (o,) = sales.store(rsvc).orders()
+    (o,) = [  # the belfry's own tester this time
+        o for o in sales.store(rsvc).orders() if not o["email"].endswith("@belfry-tests.invalid")
+    ]
     assert o["state"] == "cancelled" and sales.env_of(o) == "test"
     assert made[-1]["auth"].endswith("T" * 24)  # Stripe's test key, never production's
     assert not live_odoo.records.get("account.move")
@@ -225,9 +243,19 @@ def test_a_run_is_a_message_in_the_tests_thread(rsvc, grelay):
 
 # ── before a website version or an update ───────────────────────────────────────────────────
 def failing(monkeypatch, *names):
-    async def run(app, wanted=None, by=""):
+    if names and isinstance(names[0], dict):
+        names = names[0]
+
+    async def run(app, wanted=None, by="", before=""):
         return [
-            selftests.Result(n, "failed" if n in names else "passed", [], 0.1, 1, by)
+            selftests.Result(
+                n,
+                names[n] if isinstance(names, dict) else "failed" if n in names else "passed",
+                [],
+                0.1,
+                1,
+                by,
+            )
             for n in selftests.TESTS
         ]
 
@@ -291,51 +319,182 @@ def test_the_setting_as_the_environment_gives_it():
     assert not selftests.wanted_before(Svc, "update")
 
 
+def test_a_skipped_test_never_blocks_and_never_warns(rsvc, monkeypatch):
+    rsvc.settings.tests_before = "update"
+    with TestClient(create_app(rsvc)) as c:
+        failing(monkeypatch, {"follow": "skipped", "apply": "skipped", "tickets": "skipped"})
+        out = asyncio.run(selftests.gate(c.app, "update"))
+    assert out["ran"] and out["blocked"] == [] and out["warned"] == []
+    assert not selftests.stopped(rsvc)
+
+
 # ── the console's page and the command line's way in ────────────────────────────────────────
-def test_the_page_is_the_admins_and_runs_on_a_form_with_its_csrf(rsvc, world, monkeypatch):
+@pytest.fixture
+def desk(rsvc, world, monkeypatch):
+    """The console, a steward (Ada) signed in; runs asked for are noted, not run."""
     rsvc.settings.pass_page_oidc_client_secret = "pass-secret"
     rsvc.settings.pass_page_secret = "p" * 32
-    ada_id = world[4]
-    _bob, bob_id = person(rsvc, "bob@example.org", "Bob")
     started = []
     monkeypatch.setattr(
         selftests, "start", lambda app, names, by: started.append((names, by)) or True
     )
     with TestClient(create_app(rsvc), base_url="https://belfry.belfry.test") as c:
-        r = c.get("/tests", headers=H, follow_redirects=False)
-        assert r.status_code == 303 and "/login" in r.headers["location"]
-        signed_in(c, rsvc, bob_id)
-        assert c.get("/tests", headers=H).status_code == 403
-        assert post(c, "/tests/run").status_code == 303 and not started
-        signed_in(c, rsvc, ada_id)
-        page = c.get("/tests?x=<b>shown</b>", headers=H).text
-        for spec in selftests.TESTS.values():
-            assert spec["title"] in page
-        assert "Never run" in page and "Run all" in page and "shown" not in page
-        assert "Blocking: when it fails" in page
-        # a form without the csrf does nothing
-        r = c.post("/tests/run", data={"csrf": "x" * 16}, headers=H, follow_redirects=False)
-        assert r.status_code == 303 and not started
-        assert post(c, "/tests/run", test="nope").status_code == 303 and not started
-        post(c, "/tests/run", test="apply")
-        post(c, "/tests/run")
-        assert [s[0] for s in started] == [["apply"], None] and started[0][1]
-        assert "The tests are running" in c.get("/tests", headers=H).text
-        # the blocking option
-        post(c, "/tests/blocking", test="follow", blocking="0")
-        assert not selftests.blocking(rsvc, "follow") and selftests.blocking(rsvc, "apply")
-        assert "Not blocking: when it fails" in c.get("/tests", headers=H).text
-        post(c, "/tests/blocking", test="follow", blocking="1")
-        assert selftests.blocking(rsvc, "follow")
-        # a result shows with its steps, escaped
-        data = selftests.stored(rsvc)
-        data["last"]["follow"] = selftests.Result(
-            "follow", "failed", [selftests.Step("A <step>", "failed", "said & done")], 2, 1, "Ada"
-        ).public()
-        rsvc.odoo.set_param(selftests.PARAM, json.dumps(data))
-        page = c.get("/tests", headers=H).text
-        assert "A &lt;step&gt;: said &amp; done" in page and "Failed" in page
-        assert CSRF in page
+        yield c, rsvc, world[4], started
+
+
+def test_the_page_is_the_admins_and_runs_on_a_form_with_its_csrf(desk):
+    c, rsvc, ada_id, started = desk
+    _bob, bob_id = person(rsvc, "bob@example.org", "Bob")
+    r = c.get("/tests", headers=H, follow_redirects=False)
+    assert r.status_code == 303 and "/login" in r.headers["location"]
+    signed_in(c, rsvc, bob_id)
+    assert c.get("/tests", headers=H).status_code == 403
+    assert c.get("/tests/state.json", headers=H).status_code == 401
+    assert post(c, "/tests/run").status_code == 303 and not started
+    signed_in(c, rsvc, ada_id)
+    page = c.get("/tests?x=<b>shown</b>", headers=H).text
+    # the board's words (console/tests)
+    for words in (
+        "Run all",
+        "Run by themselves before the belfry is updated or the website published, and by hand.",
+        "Defaults · 3",
+        "Subscribe to updates",
+        "Apply to join",
+        "Buy a ticket",
+        "<b>Blocking</b> · ",
+        "Never run",
+        "Add a test",
+    ):
+        assert words in page, words
+    assert "shown" not in page and "Added · " not in page and CSRF in page
+    # a form without the csrf does nothing
+    r = c.post("/tests/run", data={"csrf": "x" * 16}, headers=H, follow_redirects=False)
+    assert r.status_code == 303 and not started
+    assert post(c, "/tests/run", test="nope").status_code == 303 and not started
+    post(c, "/tests/run", test="apply")
+    post(c, "/tests/run")
+    assert [s[0] for s in started] == [["apply"], None] and started[0][1]
+    # a test opens in the column to the right
+    one = c.get("/tests/t/follow", headers=H).text
+    for words in (
+        "Default test · a thread in #tests (closed)",
+        "What it checks",
+        "If it fails, the update or the publish waits",
+        "Runs",
+        "Never run yet.",
+        'aria-checked="true"',
+    ):
+        assert words in one, words
+    assert "Change this test" not in one  # a default can't be changed
+    assert "Default test" not in c.get("/tests/t/nope", headers=H).text
+    assert "Default test" in c.get("/tests/t/follow/edit", headers=H).text  # no form for one
+    # the blocking option
+    post(c, "/tests/blocking", test="follow", blocking="0")
+    assert not selftests.blocking(rsvc, "follow") and selftests.blocking(rsvc, "apply")
+    assert 'aria-checked="false"' in c.get("/tests/t/follow", headers=H).text
+    post(c, "/tests/blocking", test="follow", blocking="1")
+    assert selftests.blocking(rsvc, "follow")
+    assert post(c, "/tests/blocking", test="nope", blocking="0").status_code == 303
+    # a run shows as its message, with its steps, escaped, and its pictures
+    res = selftests.Result(
+        "follow", "failed", [selftests.Step("A <step>", "failed", "said & done")], 2, 1, "Ada"
+    )
+    res.shots = [["imeta", "url https://blossom.belfry.test/abc.jpg", "alt The <page>"]]
+    selftests.record(rsvc, res)
+    page = c.get("/tests/t/follow", headers=H).text
+    assert "A &lt;step&gt;: said &amp; done" in page and "Failed in 2.0 s." in page
+    assert 'src="https://blossom.belfry.test/abc.jpg"' in page and "The &lt;page&gt;" in page
+    assert "Last run" in c.get("/tests", headers=H).text
+
+
+def test_while_a_run_goes_on_the_page_says_which_test_and_asks_again(desk):
+    c, rsvc, ada_id, _started = desk
+    signed_in(c, rsvc, ada_id)
+    key = c.get("/tests/state.json", headers=H).json()
+    assert key["running"] == 0
+    selftests._running.update(
+        at=time.time(),
+        names=["apply", "tickets"],
+        all=["follow", "apply", "tickets"],
+        by="Ada",
+        started=int(time.time()),
+    )
+    page = c.get("/tests", headers=H).text
+    assert "Running 2 of 3…" in page and "Run all" not in page
+    assert "Started by Ada, just now" in page
+    assert page.count(">Running</span>") == 1 and page.count(">Waiting</span>") == 1
+    assert "data-tests-run=" in page and "/static/tests.js" in page
+    now = c.get("/tests/state.json", headers=H).json()
+    assert now["running"] == 2 and now["key"] != key["key"]
+    assert c.get("/static/tests.js", headers=H).status_code == 200
+    assert "Running…" in c.get("/tests/t/apply", headers=H).text
+
+
+def test_a_stopped_update_says_so_and_a_steward_can_update_anyway(desk, monkeypatch, caplog):
+    c, rsvc, ada_id, started = desk
+    rsvc.settings.tests_before = "website update"
+    _bob, bob_id = person(rsvc, "bob@example.org", "Bob")
+    asked = []
+    monkeypatch.setattr(
+        "belfry_onboarding.console.request_update", lambda settings, by: asked.append(by) or True
+    )
+    failing(monkeypatch, "tickets")
+    out = asyncio.run(selftests.gate(c.app, "update"))
+    assert out["blocked"] == ["tickets"] and "update" in selftests.stopped(rsvc)
+    signed_in(c, rsvc, ada_id)
+    page = c.get("/tests", headers=H).text
+    # the board's words (console/tests-blocked)
+    assert "Update stopped" in page
+    assert (
+        "A blocking test failed: Buy a ticket. Fix it and run it again, or a steward can "
+        "update anyway." in page
+    )
+    assert "Run it again" in page and 'href="/tests/anyway/update"' in page
+    res = selftests.Result("tickets", "failed", [], 1, int(time.time()), "", before="update")
+    selftests.record(rsvc, res)
+    selftests._note_gate(rsvc, "update", ["tickets"])
+    assert "before the update, stopped it" in c.get("/tests/t/tickets", headers=H).text
+    # Run it again: the tests that stopped it
+    post(c, "/tests/run", again="update")
+    assert started[-1][0] == ["tickets"]
+    # Update anyway asks first; nothing from the address is shown
+    ask = c.get("/tests/anyway/update", headers=H).text
+    assert "Update anyway? The belfry updates although this test failed: Buy a ticket." in ask
+    assert 'data-busy-label="Updating…"' in ask and "Cancel" in ask
+    assert "Update anyway?" not in c.get("/tests/anyway/<b>x</b>", headers=H).text
+    # only a steward, only with the form's csrf
+    signed_in(c, rsvc, bob_id)
+    post(c, "/tests/anyway", what="update")
+    assert not asked and "update" in selftests.stopped(rsvc)
+    signed_in(c, rsvc, ada_id)
+    c.post("/tests/anyway", data={"csrf": "x" * 16, "what": "update"}, headers=H)
+    assert not asked
+    with caplog.at_level("WARNING", logger="belfry_onboarding.selftestspage"):
+        r = post(c, "/tests/anyway", what="update")
+    assert r.status_code == 303 and len(asked) == 1
+    assert any(f"partner {ada_id} lets the update go ahead" in m for m in caplog.messages)
+    assert "Updating…" in c.get("/tests", headers=H).text
+    assert "update" not in selftests.stopped(rsvc)
+    assert "Update stopped" not in c.get("/tests", headers=H).text
+    # the same as `belfry tests allow`: the next run before the update stops nothing, once
+    out = asyncio.run(selftests.gate(c.app, "update"))
+    assert out["allowed"] is True and out["blocked"] == []
+    assert asyncio.run(selftests.gate(c.app, "update"))["blocked"] == ["tickets"]
+    # nothing stopped: nothing to let through
+    post(c, "/tests/anyway", what="website")
+    assert len(asked) == 1
+    # a website version: allowed, and the steward approves it again
+    asyncio.run(selftests.gate(c.app, "website"))
+    assert "Website update stopped" in c.get("/tests", headers=H).text
+    assert "Publish anyway?" in c.get("/tests/anyway/website", headers=H).text
+    post(c, "/tests/anyway", what="website")
+    assert "approve it again" in c.get("/tests", headers=H).text and len(asked) == 1
+    # a stop is forgotten when the tests pass the next time
+    asyncio.run(selftests.gate(c.app, "update"))
+    assert "update" in selftests.stopped(rsvc)
+    failing(monkeypatch)
+    asyncio.run(selftests.gate(c.app, "update"))
+    assert not selftests.stopped(rsvc)
 
 
 def test_the_command_lines_way_in_needs_the_hook_token(rsvc):

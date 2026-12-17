@@ -89,6 +89,9 @@
 #                                    https://push.belfry.sh; empty: no push notifications)
 #   BELFRY_PUSH_GATEWAY              1: this belfry runs the push gateway at push.<domain> (only
 #                                    the apps' publisher, belfry.sh; services/push-gateway/README.md)
+#   BELFRY_TESTS_BROWSER             1: this belfry runs the tests' browser (a headless Chromium,
+#                                    about 100 MB of memory idle) so that the belfry's test agent
+#                                    can run tests described in words (docs/tests.md §8); 0: off
 #   BELFRY_APNS_KEY_ID, BELFRY_APNS_TEAM_ID   the gateway's APNs key id and Apple team id
 #   BELFRY_APNS_KEY_FILE             a file: the APNs .p8 key (copied to the secret apns_key)
 #   BELFRY_FCM_SERVICE_ACCOUNT_FILE  a file: the Firebase service account JSON (secret
@@ -173,6 +176,8 @@ EXTRA_KEYS=(calendar vote wallet groups village)
 extra_apps() { local a; for a in $(env_get EXTRA_APPS); do [[ " ${EXTRA_KEYS[*]} " == *" $a "* ]] && echo "$a"; done; }
 # the push gateway (services/push-gateway): compose profile push-gateway, only with PUSH_GATEWAY=1
 push_gateway() { [[ -f "$ENV_FILE" ]] && [[ "$(env_get PUSH_GATEWAY)" == 1 ]]; }
+# the tests' browser (docs/tests.md §8): compose profile tests-browser, only with TESTS_BROWSER=1
+tests_browser() { [[ -f "$ENV_FILE" ]] && [[ "$(env_get TESTS_BROWSER)" == 1 ]]; }
 # members' mail apps (docs/imap.md): compose profile imap (Dovecot, mail-submit), only with IMAP=1
 imap_on() { [[ -f "$ENV_FILE" ]] && [[ "$(env_get IMAP)" == 1 ]]; }
 
@@ -203,6 +208,7 @@ compose() {
   else local a; for a in $(extra_apps); do files+=(--profile "app-$a"); done; fi
   if push_gateway; then files+=(--profile push-gateway); fi
   if imap_on; then files+=(--profile imap); fi
+  if tests_browser; then files+=(--profile tests-browser); fi
   local -a sig=() sig_images=()
   mapfile -t sig < <(signer_files)
   mapfile -t sig_images < <(signer_files images)
@@ -386,6 +392,14 @@ cmd_config() {
     [[ "$BELFRY_PUSH_GATEWAY" =~ ^[01]$ ]] || die "BELFRY_PUSH_GATEWAY is 0 or 1"
     pairs+=(PUSH_GATEWAY "$BELFRY_PUSH_GATEWAY")
   fi
+  # the tests' browser for tests described in words (docs/tests.md §8): a headless Chromium
+  # in its own container, reached only by the service
+  if [[ -n "${BELFRY_TESTS_BROWSER:-}" ]]; then
+    [[ "$BELFRY_TESTS_BROWSER" =~ ^[01]$ ]] || die "BELFRY_TESTS_BROWSER is 0 or 1"
+    pairs+=(TESTS_BROWSER "$BELFRY_TESTS_BROWSER")
+    if [[ "$BELFRY_TESTS_BROWSER" == 1 ]]; then pairs+=(TESTS_BROWSER_URL "http://tests-browser:9222")
+    else pairs+=(TESTS_BROWSER_URL ""); fi
+  fi
   if [[ -n "${BELFRY_APNS_KEY_ID:-}" ]]; then pairs+=(APNS_KEY_ID "$BELFRY_APNS_KEY_ID"); fi
   if [[ -n "${BELFRY_APNS_TEAM_ID:-}" ]]; then pairs+=(APNS_TEAM_ID "$BELFRY_APNS_TEAM_ID"); fi
   if [[ -n "${BELFRY_APNS_KEY_FILE:-}" ]]; then
@@ -536,6 +550,9 @@ legacy_settings() {
       [[ " $(extra_apps | tr '\n' ' ') " == *" $svc "* ]] || off+=("$svc")
     done
     [[ ${#off[@]} -eq 0 ]] || compose --profile osv-apps rm -sf "${off[@]}" >/dev/null 2>&1 || true
+  fi
+  if ! tests_browser; then
+    compose --profile tests-browser rm -sf tests-browser >/dev/null 2>&1 || true
   fi
   if ! imap_on; then
     # mail apps off (docs/imap.md): the containers go; the mailboxes stay in their volume,
