@@ -65,6 +65,7 @@ LABEL_VALUE = "member-device"
 LABEL_DAYS = 37  # a label (and so an announcement) older than this is stale (§5)
 ASK_EVERY = 86400  # the hosts asked for a first key at most once a day per event
 SITE_KINDS = (ENVELOPE, MESSAGE, TYPING)
+SITE_META = (39000, 39001, 39002)  # read only: the group's relay-signed metadata
 SITE_CONTENT_MAX = 400_000
 SITE_LIMIT_MAX = 500
 SITE_WRITES_PER_HOUR = 30  # per account, like the event chat's posts
@@ -709,9 +710,11 @@ def site_read(svc: Services, acct: dict[str, Any], group: str, q: dict[str, str]
                 k = int(raw)
             except ValueError:
                 raise ApiError(422, "invalid", "kinds: numbers.") from None
-            if k not in (ENVELOPE, MESSAGE):
-                raise ApiError(422, "invalid", "kinds: 8571, 8572.")
+            if k not in (ENVELOPE, MESSAGE, *SITE_META):
+                raise ApiError(422, "invalid", "kinds: 8571, 8572, 39000, 39001, 39002.")
             kinds.append(k)
+    meta = [k for k in kinds if k in SITE_META]
+    kinds = [k for k in kinds if k not in SITE_META]
     f: dict[str, Any] = {"kinds": kinds or [ENVELOPE, MESSAGE], "#h": [group]}
     for name in ("since", "until", "limit"):
         if q.get(name):
@@ -720,9 +723,17 @@ def site_read(svc: Services, acct: dict[str, Any], group: str, q: dict[str, str]
             except ValueError:
                 raise ApiError(422, "invalid", f"{name}: a number.") from None
     f["limit"] = max(1, min(int(f.get("limit", 200)), SITE_LIMIT_MAX))
-    found = [e for e in events.groups(svc, [f], seconds=0) if events.tag(e, "h") == group]
+    found: list[dict[str, Any]] = []
+    if kinds or not meta:
+        found = [e for e in events.groups(svc, [f], seconds=0) if events.tag(e, "h") == group]
     found.sort(key=lambda e: (-int(e.get("created_at", 0)), e.get("id", "")))
-    return {"events": found[: f["limit"]]}
+    found = found[: f["limit"]]
+    if meta:
+        # the group's own metadata as the relay signed it (name, admins, members): what a
+        # reader checks labels and announcements against; raw events, nothing added
+        own = events.groups(svc, [{"kinds": meta, "#d": [group]}], seconds=0)
+        found += [e for e in own if e.get("kind") in meta and events.tag(e, "d") == group]
+    return {"events": found}
 
 
 def site_write(svc: Services, acct: dict[str, Any], group: str, data: dict[str, Any]) -> dict:
@@ -756,7 +767,7 @@ def site_write(svc: Services, acct: dict[str, Any], group: str, data: dict[str, 
         raise ApiError(503, "signer", "The signer signed for another key.")
     got[0].publish(event, sign)
     events.forget_reads()
-    return {"id": event["id"]}
+    return {"id": event["id"], "event": event}
 
 
 # ── the API ─────────────────────────────────────────────────────────────────────────────────

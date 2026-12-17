@@ -400,8 +400,8 @@ acting as its account, unless said.
 | participant | `GET /me/applications` | – | `{"applications": [...]}` | kept |
 | host | `GET /events/<link>/applications[/<id>]` | `?state=` | records (+ `pubkey` for one), `earlier`, `holders` (§4b) | changed |
 | host | `POST /events/<d>/decide` | §8 | as before | changed |
-| site session, member of the group | `GET /site/groups/<group>/events` | `?kinds=&since=&until=&limit=` | `{"events": [...]}` | new |
-| site session, member of the group | `POST /site/groups/<group>/events` | `{"kind": 8571 \| 8572 \| 28572, "tags", "content", "client_id"?}` | 201 `{"id"}` | new |
+| site session, member of the group | `GET /site/groups/<group>/events` | `?kinds=&since=&until=&limit=` (kinds 8571, 8572; also 39000, 39001, 39002: the group's metadata as the relay signed it, raw) | `{"events": [...]}` | new |
+| site session, member of the group | `POST /site/groups/<group>/events` | `{"kind": 8571 \| 8572 \| 28572, "tags", "content", "client_id"?}` | 201 `{"id", "event": <the signed event>}` | new |
 
 - `GET /groups/<group>/key` serves only `pod-hosts-` groups in this version, to: a member of the
   group, or an account with a record (application, thread or ticket) for the group's event. It returns
