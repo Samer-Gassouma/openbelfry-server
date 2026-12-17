@@ -187,40 +187,80 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   used, and totals. A buyer is named only with their consent (`public_name`), else counted
   anonymously; never an address, an amount or an order. Test, unpaid and refunded orders never
   count. (docs/sales.md §17)
+- **EV-73** [all] Discount codes for an event's tickets. A host of the event (its creator or a
+  co-host, EV-14) makes them; never a belfry admin who is not a host, never through the console.
+  A code takes a percentage OR a fixed amount off each ticket (never below zero), for all of the
+  event's tickets or chosen ones, with any of: a limit on the number of tickets, a limit on the
+  total value given, an expiry date and time; the first limit reached closes it. The code is
+  chosen by the host or made at random, unique on the belfry, case does not matter. One person
+  may use it any number of times within the limits. It never combines with another reduction
+  (an approved offer, a grant, a given-away pass): an order carries one reduction or none. Event
+  tickets only, never the belfry's own products. The hosts see each code's use: who used it,
+  tickets, value given, what is left; they pause or delete it. A use is held while its order
+  waits for payment and released if the order is cancelled or never paid. Owner, 2026-12-16:
+  "codes can't be combined, belfry admins can't issue them, they have to be issued by one
+  co-host. … any amount of times within limits … event tickets only … hosts". Contract:
+  docs/sales.md §18 (not built).
+- **EV-74** [all] An event's questions are answered at checkout too (the website's and the
+  apps'), and the answers go into a private conversation between the buyer and the event's hosts
+  (end-to-end encrypted, docs/event-applications.md), which the buyer sees with their other
+  direct messages. Owner, 2026-12-16 (for CHAOSScon's dietary question): "both, at checkout one
+  should be able to answer those questions and those questions should be sent as part of a
+  conversation between that user and the hosts, so the user should be able to see that as part
+  of their direct messages."
+  Built on the server 2026-12-17: any ticket whose holder is asked something (the event's
+  questions, or the ticket's own `prompt`), free and joined tickets included; the same thread as
+  an application's, one per person and event; the checkout names the thread, the answers never
+  pass through the belfry. → docs/event-applications.md §4b, docs/sales.md §19
+- **EV-75** [all] Discount codes (EV-73), the lead's choices the owner approved with the boards
+  (2026-12-16): the code field sits in a "Your order" step between Buy and payment; no code on a
+  ticket the hosts must approve; a paused code tells the buyer "This code is paused"; when a buyer
+  already has an approved reduction, that reduction applies and a code is refused ("This order
+  already has a reduction.").
+- **EV-76** [all] A ticket is given (the buyer admitted) only once it is paid, individuals and
+  professionals alike; an invoice sent and not yet paid only holds the place (as the server
+  does: ticketsales HOLDING). Owner, 2026-12-16, on the old events canvas: "remove, should
+  only be when paid."
+- **EV-77** [server] Invoicing is a choice in the belfry's sales settings: (1) the belfry makes a
+  PDF invoice itself (setup: a Cc e-mail address, a preview), or (2) Odoo (setup: the Odoo
+  connection, a preview). Owner, 2026-12-16: "Show instead different options for invoicing:
+  Generate a PDF invoice (setup -> cc email address, preview) / Use Odoo (setup -> odoo
+  connection settings, preview)". Today only Odoo makes invoices; without it the buyer gets a
+  receipt (docs/sales.md §11). Boards first; not built.
 
 ## Applications (owner, 2026-12-15, said to the lead)
 
-- **EV-73** [all] "applications should just be sent to co-hosts, nothing to the chat of the
+- **EV-78** [all] "applications should just be sent to co-hosts, nothing to the chat of the
   event which should be only for approved people who have paid." Applying records the
   application at the belfry and tells the event's hosts (creator + co-hosts by role, EV-14)
   only; nothing is posted in the event's group (no 9021, no 9000). A pending applicant sees
   what anyone outside sees, plus their own application. → docs/event-applications.md
-- **EV-74** [all] "Add also a link 'My application' to check the status of the application
+- **EV-79** [all] "Add also a link 'My application' to check the status of the application
   which is in itself a thread that can have comments and reactions." Each application is a
   thread between the applicant and the hosts: comments and emoji reactions, from the website
   and the apps; the applicant is mailed when a host writes, the hosts when the applicant
   writes. Not end-to-end encrypted: the belfry can read it, as the public requests.
-- **EV-75** [all] Getting in: a free ticket: approval lets the person into the event's chat. A
+- **EV-80** [all] Getting in: a free ticket: approval lets the person into the event's chat. A
   priced ticket the checkout sells: approval only lets them pay; they are let in when paid. A
   priced ticket the checkout does not sell: the host settles it and the approval lets them in
   (EV-21). A priced ticket that takes no application: in on payment, as before.
-- **EV-76** [server] Applications sent before 2026-12-15 (join requests in the event's group)
+- **EV-81** [server] Applications sent before 2026-12-15 (join requests in the event's group)
   stay as they are and are answered as before.
-- **EV-77** [apps] The apps apply through `POST /events/<d>/apply` (members too, never their
+- **EV-82** [apps] The apps apply through `POST /events/<d>/apply` (members too, never their
   own 9021 in the group) and show the hosts the applications from
   `GET /events/<link>/applications`, deciding with `/decide`.
-- **EV-78** [server] Deciding an application needs a host's own key (an app); a host's website
+- **EV-83** [server] Deciding an application needs a host's own key (an app); a host's website
   session may read, comment and react, never decide.
 
-- **EV-79** [all] An application is a private conversation between the applicant and the
+- **EV-84** [all] An application is a private conversation between the applicant and the
   event's hosts (creator + co-hosts): its own private group, end-to-end encrypted like any
   private group (the answers, the comments, the reactions); the belfry can't read it. Owner,
   2026-12-15: "application is basically a private thread with the co-hosts (so a dedicated
-  group) so it should be encrypted, same for responses." Replaces the readable thread of EV-74.
-- **EV-80** [web] Hosts approve and decline from the community's website too (status, the list,
+  group) so it should be encrypted, same for responses." Replaces the readable thread of EV-79.
+- **EV-85** [web] Hosts approve and decline from the community's website too (status, the list,
   Approve / Decline); the encrypted conversation opens in the web chat. Owner, 2026-12-15:
-  "approving or declining should be able to do from the website as well." Replaces EV-78.
-- **EV-81** [all] Co-hosts ask the participants questions, part of applying like the
+  "approving or declining should be able to do from the website as well." Replaces EV-83.
+- **EV-86** [all] Co-hosts ask the participants questions, part of applying like the
   agreements: a short answer, a long answer, or a list of options (one or several answers),
   each with a "required" switch. A question added later, or to someone already approved, is
   asked in their private conversation; hosts see who hasn't answered. Answers live only in the
@@ -230,25 +270,25 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   either a simple input, a textarea, or a list of options (with one or multiple answers
   possible) and a toggle for required. Those questions should be part of the private
   conversation between the participant / applicant and the co-hosts."
-- **EV-82** [all] Questions may ask private details (phone, diet, allergies, arrival…): the
+- **EV-87** [all] Questions may ask private details (phone, diet, allergies, arrival…): the
   answers are end-to-end encrypted. The conversations are NOT deleted automatically after the
   event (owner, 2026-12-15, answering "may the questions ask private details?" yes, and "delete
   each conversation 30 days after the event?" no).
-- **EV-83** [all] The applicant can withdraw their application (found missing by the iPhone
+- **EV-88** [all] The applicant can withdraw their application (found missing by the iPhone
   build; part of the owner's brief of 2026-12-15). Declined and withdrawn people stay in the
   conversation with the hosts and keep writing (owner, 2026-12-15: yes); they may apply again. → docs/event-applications.md §4, §9
-- **EV-84** [all] The community's website is an app of its own: a website session's browser key
+- **EV-89** [all] The community's website is an app of its own: a website session's browser key
   is a device of the account (on its device list), and the website encrypts and decrypts the
   conversation with the hosts itself, with the web chat's encryption code as a library, like
   any app (website trust accepted by the owner, 2026-12-15; no trust levels between apps). Owner,
   2026-12-15: "the website is an app on its own and should be able to directly encrypt for the
-  private group of co-hosts." Replaces "the conversation opens in the web chat" of EV-80.
+  private group of co-hosts." Replaces "the conversation opens in the web chat" of EV-85.
   → docs/event-applications.md §7, §10
-- **EV-85** [all] The hosts' questions are asked of every participant, whatever their ticket:
+- **EV-90** [all] The hosts' questions are asked of every participant, whatever their ticket:
   applicants and holders of open, bought or gifted tickets alike; a holder without an
   application gets a conversation group with the hosts too. Owner, 2026-12-15: "Questions are for
   all participants regardless of their ticket (for now…)". → docs/event-applications.md §3, §11
-- **EV-86** [all] Questions are per event for now, and the format already allows them per ticket:
+- **EV-91** [all] Questions are per event for now, and the format already allows them per ticket:
   a question may carry the list of tickets it is for (none = all); apps ignore it for now. Owner,
   2026-12-15: "per event for now, but make sure the format allows for both."
   → docs/event-applications.md §11

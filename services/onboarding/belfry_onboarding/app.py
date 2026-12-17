@@ -436,7 +436,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     imap.register_console(app)  # belfry.<domain>/mail-apps: admins turn it on or off
     outside.register(app)  # /api/outside-*: messages with other Nostr clients (outside.py)
     eventchat.register(app)  # /api/events/<link>/chat, photos, links, participants
-    eventapps.register(app)  # applications to events: a thread with the hosts (EV-73)
+    eventapps.register(app)  # applications to events: a thread with the hosts (EV-78)
     eventthreads.register(app)  # applications as encrypted threads (ENC-63, ENC-64)
     sitenotify.register(app)  # /api/site/notifications, /notifications/<token> (sitenotify.py)
     volunteer.register(app)  # /shifts, /admin/shifts: volunteers' shifts (volunteer.py)

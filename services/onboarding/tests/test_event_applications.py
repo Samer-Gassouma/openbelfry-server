@@ -61,7 +61,7 @@ def test_an_application_is_a_record_for_the_hosts_only(tsvc, world, keycast):
         r = call(c, bea, "POST", f"/{D}/apply", {"ticket": "sp"})
         assert r.status_code == 200, r.text
         app_id = r.json()["application"]
-        # nothing in the event's group (EV-73)
+        # nothing in the event's group (EV-78)
         assert len([e for e in world.grp.events if events.tag(e, "h") == GROUP]) == n
         [told] = [m for m in mailer.SENT if "applied to Garden day" in m["Subject"]]
         assert told["To"] == "ada@belfry.test" and "encrypted conversation" in _body(told)
@@ -167,7 +167,7 @@ def test_a_host_s_website_session_decides(tsvc, world, keycast, monkeypatch):
             return real(svc, key)
 
         monkeypatch.setattr(sitesessions, "acting", acting)
-        # the website is an app like any other (EV-84): a host's website session decides
+        # the website is an app like any other (EV-89): a host's website session decides
         r = call(c, site_key, "POST", f"/{D}/decide", {"application": app_id, "action": "approve"})
         assert r.status_code == 200 and r.json()["application"] == app_id
         assert call(c, site_key, "GET", f"/{D}/applications").status_code == 200

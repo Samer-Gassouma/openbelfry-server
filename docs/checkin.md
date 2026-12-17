@@ -497,7 +497,7 @@ for every `/api/*` (the chat's origin is allowed). Cached 60 s by clients.
 or a price to ask for) or a full one (the waitlist). Rule EV-70.
 
 **Since 2026-12-15 an application is recorded at the belfry for the hosts only and is a
-thread** (docs/event-applications.md, EV-73 … EV-78): nothing goes to the event's group, a
+thread** (docs/event-applications.md, EV-78 … EV-83): nothing goes to the event's group, a
 member applies here too (no more `publish_yourself`), `answer` replaces the signed `request`
 (still accepted: its content is the answer, it is not handed in), and someone new may send
 `answer` in the first call so that the right code records the application at once. What

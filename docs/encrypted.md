@@ -851,7 +851,7 @@ members only (§25: guests are out). No change to any vector.
 
 ## 31. Guests, website sessions, group keys and thread keys (2026-12-15, contract, not built)
 
-Owner, 2026-12-15, ENC-61, ENC-63, ENC-64, EV-84. Detail and wire: docs/event-applications.md
+Owner, 2026-12-15, ENC-61, ENC-63, ENC-64, EV-89. Detail and wire: docs/event-applications.md
 §5, §6, §10, §12.
 
 - **Guests** are devices like members (the belfry already lists a guest's "Chat (guest)"
