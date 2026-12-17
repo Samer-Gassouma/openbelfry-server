@@ -790,7 +790,6 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str, str]]]] = [
             ("/website", "Website", "website", "admin"),
             ("/sales", "Sales", "sales", "admin"),
             ("/cards", "Printed cards", "cards", "admin"),
-            ("/airtable", "Airtable", "airtable", "member"),
         ],
     ),
     (
@@ -830,7 +829,9 @@ def menu_items(who: dict[str, Any]) -> list[tuple[str, list[tuple[str, str, str]
         mine = [
             (h, t, i)
             for h, t, i, need in items
-            if (need == "member" or who.get("admin")) and (i not in features.FEATURES or i in on)
+            # Plugins: the admins', and every member's once a plugin of their own (Airtable) is on
+            if (need == "member" or who.get("admin") or (h == "/plugins" and "airtable" in on))
+            and (i not in features.FEATURES or i in on)
         ]
         if mine:
             out.append((section, mine))

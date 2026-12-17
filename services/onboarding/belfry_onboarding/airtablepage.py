@@ -1,11 +1,18 @@
-"""``belfry.<domain>/airtable``: a member connects their own Airtable base (airtable.py,
-docs/airtable.md).
+"""``belfry.<domain>/plugins/airtable``: a member connects their own Airtable base (airtable.py,
+docs/airtable.md §6). A column of the Plugins page (plugins.py), in four parts that keep the two
+levels apart:
 
-The page: the connect form (personal access token + base) or the connected base (token "saved",
-its last 4 at most), the events the member hosts with a switch each and each one's last round,
-"Sync now" and "Disconnect". Every form carries the console's csrf; every answer is a fixed
-sentence chosen here (flash.py), never text from the URL or from Airtable. Buttons lock while
-their action runs (busy.js, ``data-busy-label``). The belfry without the Airtable app: 404.
+- **On this belfry**: an admin added the Airtable app (Apps). That makes it available and shares
+  nothing: the belfry has no Airtable account of its own.
+- **Your connection**: the member's own token and base (token "saved", its last 4 at most),
+  "Sync now", "Disconnect". It works like an agent of theirs: for them, with their rights.
+- **Events to sync**: the events they host, a toggle each, and each one's last round.
+- **What Airtable gets** and **What Airtable may do in your name**: the fields sent, what is
+  never sent, and the one thing a change in Airtable does.
+
+Every form carries the console's csrf; every answer is a fixed sentence chosen here (flash.py),
+never text from the URL or from Airtable. Buttons and toggles lock while their action runs
+(busy.js). The belfry without the Airtable app: 404.
 """
 
 from __future__ import annotations
@@ -20,12 +27,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import airtable, console, consoleui, flash
+from . import airtable, console, consoleui, flash, plugins
 from .core import Services
 
 log = logging.getLogger(__name__)
 E = html.escape
-PATH = "/airtable"
+PATH = "/plugins/airtable"
 TITLE = "Airtable"
 
 MSG = {
@@ -47,16 +54,26 @@ MSG = {
     "failed": "That did not work. Try again.",
 }
 
+# what one row carries, in a person's words (the fields are airtable.FIELDS)
+SENT = (
+    "their name and their username on this belfry",
+    "the ticket they asked for or hold",
+    "their status: Pending, Approved, Declined, Going or Waitlist",
+    "when they applied, and who decided",
+    "their answer to the ticket's question",
+)
+NEVER = (
+    "e-mail addresses",
+    "events you turned off, and events you do not host",
+    "messages, groups, payments and anything else of the belfry",
+    "answers that are end-to-end encrypted: the belfry cannot read them itself",
+)
+
 STYLE = """<style>
-.at .lead{color:var(--fg-muted);max-width:720px}
-.at form.inline{display:inline;margin:0}
-.at .evs{list-style:none;padding:0;margin:0}
-.at .evs li{display:flex;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--border);padding:12px 0}
-.at .evs li:first-child{border-top:0}
-.at .evs small{display:block;color:var(--fg-muted)}
-.at .bad{color:var(--k-err)}
-.at input.in{font-size:16px;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid var(--k-fb);background:var(--k-field);color:inherit}
-.at .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.at ul.pts{margin:6px 0 0;padding-left:18px;font-size:14px;line-height:1.55}
+.at ul.pts.no{color:var(--k-mut)}
+.at form.swrow{margin:0}
+.at .base b{font-size:15px}
 </style>"""
 
 
@@ -66,76 +83,153 @@ def _when(ts: Any) -> str:
     return dt.datetime.fromtimestamp(int(ts), dt.UTC).strftime("%-d %b %Y, %H:%M UTC")
 
 
+def _pts(items: tuple[str, ...], cls: str = "") -> str:
+    lis = "".join(f"<li>{E(i)}</li>" for i in items)
+    return f'<ul class="pts{" " + cls if cls else ""}">{lis}</ul>'
+
+
 def _connect_form(csrf: str) -> str:
-    return f"""<form method="post" action="{PATH}/connect" autocomplete="off">
+    ui = consoleui
+    return f"""<form class="cform" method="post" action="{PATH}/connect" autocomplete="off">
 <input type="hidden" name="csrf" value="{E(csrf)}">
-{consoleui.label("Personal access token", "at-token")}
-<input class="in" id="at-token" type="password" name="token" required autocomplete="off" spellcheck="false">
-{consoleui.help_("Make one at airtable.com/create/tokens with the scopes data.records:read, data.records:write, schema.bases:read and schema.bases:write, and add your base to it.")}
-{consoleui.label("Base", "at-base")}
-<input class="in" id="at-base" type="text" name="base" required autocomplete="off" spellcheck="false" placeholder="app… or the base's address">
-{consoleui.help_("The base's id (it starts with app) or its address: only the id is kept.")}
-<div class="row"><button class="btn" type="submit" data-busy-label="Checking…">Connect</button></div></form>"""
+{ui.label("Personal access token", "at-token")}
+<input id="at-token" type="password" name="token" required autocomplete="off" spellcheck="false">
+{ui.help_("Make one at airtable.com/create/tokens with the scopes data.records:read, data.records:write, schema.bases:read and schema.bases:write, and add only this base to it. Kept on the server, never shown again.")}
+{ui.label("Base", "at-base")}
+<input id="at-base" type="text" name="base" required autocomplete="off" spellcheck="false" placeholder="app… or the base's address">
+{ui.help_("The base's id (it starts with app) or its address: only the id is kept.")}
+<div class="actions"><button class="btn" type="submit" data-busy-label="Checking…">Connect</button></div></form>"""
 
 
-def page_html(svc: Services, who: dict[str, Any], owner: str, msg: str, err: str) -> str:
-    head = (
-        '<h1>Airtable</h1><p class="lead">Keep an Airtable base of your own in step with the '
-        "events you host: who applied, their status and their answers. Change a status to "
-        "Approved or Declined in Airtable and the belfry decides for you, as "
-        f"“{E(who.get('name') or 'you')} via Airtable”.</p>"
+def _belfry_part(svc: Services, who: dict[str, Any]) -> str:
+    """The belfry's side: the app an admin added, which by itself shares nothing."""
+    out = (
+        '<p class="hint">An admin added Airtable to this belfry. That only makes it available: '
+        "the belfry has no Airtable account of its own and sends nothing anywhere. Each member "
+        "who hosts an event may connect one base of their own, below.</p>"
     )
-    note = consoleui.notes(msg, err)
+    if who.get("admin"):
+        n = len(airtable.store(svc).owners()) if airtable.own(svc) else 0
+        count = (
+            "No member has connected a base yet."
+            if not n
+            else f"{n} member{'s have' if n != 1 else ' has'} connected a base."
+        )
+        out += (
+            f'<p class="hint">{E(count)} As an admin you see this count, never their bases, '
+            'their tokens or their rows. Remove the app on <a href="/apps">Apps</a>: every '
+            "connection then stops.</p>"
+        )
+    return out
+
+
+def _sharing_part(name: str, events_on: int, people: int | None) -> str:
+    ui = consoleui
+    if events_on:
+        now = f"Now: {events_on} event{'s' if events_on != 1 else ''}"
+        if people is not None:
+            now += f", {people} {'person' if people == 1 else 'people'}"
+        now += "."
+    else:
+        now = "Now: nothing, no event is turned on."
+    return (
+        ui.cap("What Airtable gets")
+        + '<p class="hint">For each event you turn on, one row per person who applied or holds '
+        "a ticket: what you already see as a host.</p>"
+        + _pts(SENT)
+        + f'<p class="hint"><strong>{E(now)}</strong> Whoever can open your base at Airtable '
+        "sees these rows: that is yours to manage there.</p>"
+        + '<p class="hint">Never sent:</p>'
+        + _pts(NEVER, "no")
+        + ui.cap("What Airtable may do in your name")
+        + '<p class="hint">One thing: setting <strong>Status</strong> to Approved or Declined on '
+        "a pending row decides for you, exactly as if you did it in the app, and is recorded as "
+        f"“{E(name)} via Airtable”. Only for the events turned on, only while you host them. "
+        "Any other change is put back, with the reason in the row's Sync note.</p>"
+    )
+
+
+def column_html(svc: Services, who: dict[str, Any], owner: str, msg: str, err: str) -> str:
+    ui = consoleui
+    name = who.get("name") or "you"
+    note = ui.notes(msg, err)
+    head = (
+        '<p class="intro">Keep an Airtable base of your own in step with the events you host. '
+        "It works like an agent of yours: it acts for you, with your rights as a host, on the "
+        "events you pick.</p>"
+    )
+    top = note + head + ui.cap("On this belfry") + _belfry_part(svc, who)
     if not airtable.own(svc):
-        body = f"<p>{E('Airtable needs the belfry’s own register.')}</p>"
-        return console.frame(TITLE, PATH, who, f'{STYLE}<div class="at">{head}{body}</div>')
+        return top + '<p class="hint">Airtable needs the belfry’s own register.</p>'
+    mine = ui.cap("Your connection")
     if not owner:
-        body = "<p>Airtable is for the belfry’s members.</p>"
-        return console.frame(TITLE, PATH, who, f'{STYLE}<div class="at">{head}{body}</div>')
+        return top + mine + '<p class="hint">Airtable is for the belfry’s members.</p>'
     st = airtable.status(svc, owner)
     csrf = who["csrf"]
     hidden = f'<input type="hidden" name="csrf" value="{E(csrf)}">'
     if not st["connected"]:
         if not st["events"]:
-            body = "<p>You host no event yet. Once you do, connect a base here.</p>"
+            body = '<p class="hint">You host no event yet. Once you do, connect a base here.</p>'
         else:
-            body = _connect_form(csrf)
-        return console.frame(TITLE, PATH, who, f'{STYLE}<div class="at">{head}{note}{body}</div>')
+            body = (
+                '<p class="hint">Not connected: nothing of yours goes to Airtable.</p>'
+                + _connect_form(csrf)
+            )
+        return top + mine + body + _sharing_part(name, 0, None)
     base = st["base"] or {}
     tok = st["token"] or {}
     shown = f"Token saved, ending in {tok['last4']}" if tok.get("last4") else "Token saved"
-    state = (
-        f'<p class="bad">{E(airtable.RESULT["refused"])}</p>{_connect_form(csrf)}'
+    again = (
+        f'<p class="bad">{E(airtable.RESULT["refused"])} Nothing is sent until you save a '
+        f"token again.</p>{_connect_form(csrf)}"
         if st["refused"]
         else ""
     )
-    last = f"Last round: {E(_when(st['round_at']))}." if st["round_at"] else "No round yet."
-    conn = f"""<h2>Your base</h2><p><b>{E(base.get("name") or "Your Airtable base")}</b> · {E(shown)}<br><small>{last}</small></p>{state}
-<div class="row"><form class="inline" method="post" action="{PATH}/sync">{hidden}<button class="btn" type="submit" data-busy-label="Syncing…"{" disabled" if st["refused"] else ""}>Sync now</button></form>
-<form class="inline" method="post" action="{PATH}/disconnect" onsubmit="return confirm('Disconnect this base? Its tables stay in Airtable; the belfry stops writing to them.')">{hidden}<button type="submit" data-busy-label="Disconnecting…">Disconnect</button></form></div>"""
-    items = ""
+    last = f"Last round: {_when(st['round_at'])}." if st["round_at"] else "No round yet."
+    conn = f"""<p class="base"><b>{E(base.get("name") or "Your Airtable base")}</b></p>
+<p class="hint">{E(shown)} · {E(last)} A round runs every 2 minutes.</p>{again}
+<div class="actions"><form class="inline" method="post" action="{PATH}/sync">{hidden}<button class="btn" type="submit" data-busy-label="Syncing…"{" disabled" if st["refused"] else ""}>Sync now</button></form>
+<form class="inline" method="post" action="{PATH}/disconnect" onsubmit="return confirm('Disconnect this base? Its tables stay in Airtable; the belfry stops writing to them.')">{hidden}<button class="btn ghost" type="submit" data-busy-label="Disconnecting…">Disconnect</button></form></div>"""
+    rows = ""
+    events_on, people, counted = 0, 0, True
     for ev in st["events"]:
-        r = ev["last"]
-        sub = ""
-        if r:
-            text = r["text"]
+        r, on = ev["last"], ev["on"]
+        if on:
+            events_on += 1
+            if r and r["ok"] and r.get("people") is not None:
+                people += int(r["people"])
+            else:
+                counted = False
+        if not on:
+            sub = "Not in Airtable"
+        elif not r:
+            sub = "Waiting for the next round"
+        else:
+            sub = r["text"]
             if r["ok"] and r.get("people") is not None:
-                text += f" · {int(r['people'])} {'person' if r['people'] == 1 else 'people'}"
-            sub = f"{_when(r['at'])} · {text}"
-        on = ev["on"]
-        items += (
-            f"<li><span><b>{E(ev['title'])}</b><small>{E(sub or ('Not in Airtable' if not on else 'Waiting for the next round'))}</small></span>"
-            f'<form class="inline" method="post" action="{PATH}/event">{hidden}'
-            f'<input type="hidden" name="d" value="{E(ev["d"])}"><input type="hidden" name="on" value="{"0" if on else "1"}">'
-            f'<button type="submit" data-busy-label="Saving…">{"Turn off" if on else "Turn on"}</button></form></li>'
+                sub += f" · {int(r['people'])} {'person' if r['people'] == 1 else 'people'}"
+            sub = f"{_when(r['at'])} · {sub}"
+        label = f"Sync {ev['title']}"
+        rows += (
+            f'<form method="post" action="{PATH}/event" class="swrow">{hidden}'
+            f'<input type="hidden" name="d" value="{E(ev["d"])}">'
+            f'<input type="hidden" name="on" value="{"0" if on else "1"}">'
+            f"<span><b>{E(ev['title'])}</b><small>{E(sub)}</small></span>"
+            f'<button class="sw" type="submit" role="switch" aria-checked="{"true" if on else "false"}" '
+            f'aria-label="{E(label)}"><span class="tr"></span></button></form>'
         )
-    evs = (
-        f'<h2>Events you host</h2><ul class="evs">{items}</ul>'
-        if items
-        else "<p>You host no event now.</p>"
+    evs = ui.cap("Events to sync") + (
+        rows or '<p class="hint">You host no event now: nothing is sent.</p>'
     )
-    body = f'{STYLE}<div class="at">{head}{note}{conn}{evs}</div>'
-    return console.frame(TITLE, PATH, who, body)
+    return top + mine + conn + evs + _sharing_part(name, events_on, people if counted else None)
+
+
+def page_html(svc: Services, who: dict[str, Any], owner: str, msg: str, err: str) -> str:
+    body = column_html(svc, who, owner, msg, err)
+    column = consoleui.column(
+        TITLE, "Your own base", f'{STYLE}<div class="pl at">{body}</div>', close=plugins.PATH
+    )
+    return plugins._page(svc, who, TITLE, "airtable", column)
 
 
 def register(app: FastAPI) -> None:
@@ -156,7 +250,7 @@ def register(app: FastAPI) -> None:
         body = "<h1>Not found</h1><p>There is no such page here.</p>"
         return HTMLResponse(console.frame("Not found", PATH, me, body), status_code=404)
 
-    @app.get("/console/airtable", response_class=HTMLResponse)
+    @app.get("/console/plugins/airtable", response_class=HTMLResponse)
     async def airtable_page(request: Request):
         s = svc(request)
         me = await who(request)
@@ -168,6 +262,13 @@ def register(app: FastAPI) -> None:
         msg, err = flash.peek(request, s)
         out = await run_in_threadpool(page_html, s, me, owner, msg, err)
         return flash.clear(HTMLResponse(out, headers={"Cache-Control": "no-store"}), request)
+
+    @app.get("/console/airtable")
+    async def airtable_moved(request: Request):
+        """Where the page was in its first days."""
+        if not await run_in_threadpool(airtable.available, svc(request)):
+            return missing(await who(request))
+        return RedirectResponse(PATH, status_code=303)
 
     async def member_form(request: Request) -> tuple[str, Any, Any]:
         """(the member's key or "", the form, a 404 when the app is off)."""
@@ -197,7 +298,7 @@ def register(app: FastAPI) -> None:
             return back(request, err=exc.error if exc.error in MSG else "failed")
         return back(request, msg=done(form) if callable(done) else done)
 
-    @app.post("/console/airtable/connect")
+    @app.post("/console/plugins/airtable/connect")
     async def airtable_connect(request: Request):
         return await act(
             request,
@@ -207,11 +308,11 @@ def register(app: FastAPI) -> None:
             lambda f: str(f.get("base") or ""),
         )
 
-    @app.post("/console/airtable/disconnect")
+    @app.post("/console/plugins/airtable/disconnect")
     async def airtable_disconnect(request: Request):
         return await act(request, airtable.disconnect, "disconnected")
 
-    @app.post("/console/airtable/event")
+    @app.post("/console/plugins/airtable/event")
     async def airtable_event(request: Request):
         return await act(
             request,
@@ -221,7 +322,7 @@ def register(app: FastAPI) -> None:
             lambda f: f.get("on") == "1",
         )
 
-    @app.post("/console/airtable/sync")
+    @app.post("/console/plugins/airtable/sync")
     async def airtable_sync(request: Request):
         return await act(request, airtable.sync_now, "synced")
 
