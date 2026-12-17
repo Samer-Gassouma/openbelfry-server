@@ -60,6 +60,13 @@ thread. Clear it when the session's key is dropped (logout), not before.
      called `POST /events/<link>/application/sent`.
    - `'held'`: the hosts have no key yet. The answers wait in `storage` and the hosts have nothing
      yet. Show "Ready, not sent yet: they go as soon as the hosts can read them".
+     Also `'held'` when the thread's own group isn't on the relay yet (right after `/apply`: a
+     404, 403 or `not_member`): the library tries three times over about 6 s first, and
+     `retryHeld` starts the thread once the group is there. Never an error (votc, 17 Dec).
+   - It throws a `FormError` (exported; `e.code`) before anything is sent: `'form_coord'` when
+     `form.coord` is not `30168:<64 hex>:<the event's d>` (pass the event's `questions` from
+     `GET /events/<link>`, never a stand-in naming the event), `'no_answers'` when no key of
+     `values` is a field id of the form.
 4. **Retry held answers** on every visit of the applicant (each page load while logged in), and
    every 15 minutes while the page stays open:
    ```js
