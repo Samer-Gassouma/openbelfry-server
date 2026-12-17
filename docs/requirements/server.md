@@ -337,7 +337,7 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   ticket or apply to an event (Stripe and Odoo when set up, questions when set up). More tests are
   added by describing them to a test agent (one's own agent, or a belfry-run agent with an
   OpenRouter key). Every test is a thread; every run is a message by the agent with a status tag
-  and optional screenshots. Owner, 2026-12-17. Contract: docs/tests.md (to write).
+  and optional screenshots. Owner, 2026-12-17. Contract: docs/tests.md.
   Owner, 2026-12-17 (answers): the threads live in a stewards-only `tests` channel; tests run by
   themselves before an update and before a website publish, and by hand; each test has a
   "blocking" option (on by default, set when making or editing it): a failed blocking test stops
