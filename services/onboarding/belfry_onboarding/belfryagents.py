@@ -299,6 +299,12 @@ def all_agents(svc: Services) -> list[dict[str, Any]]:
     return sorted(out, key=lambda a: (a.get("created") or 0, a["pubkey"]))
 
 
+def run_keys(svc: Services) -> list[str]:
+    """The keys of the agents this belfry runs, sorted (belfry.json and whois ``agents_run``,
+    docs/belfry-agents.md §13): a conversation with one goes through the belfry."""
+    return sorted(a["pubkey"] for a in all_agents(svc))
+
+
 def _put(svc: Services, agent: dict[str, Any]) -> None:
     data = {k: v for k, v in agent.items() if k != "pubkey"}
     svc.odoo.set_param(PARAM + agent["pubkey"], json.dumps(data, separators=(",", ":")))

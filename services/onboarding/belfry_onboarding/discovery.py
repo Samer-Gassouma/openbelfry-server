@@ -603,6 +603,16 @@ def register(app: FastAPI) -> None:
                     doc["agent_names"] = named
             except Exception as exc:  # noqa: BLE001
                 log.warning("belfry.json: agent names unknown: %s", exc)
+        # the agents this belfry runs (docs/belfry-agents.md §13): a private conversation with
+        # one goes through the belfry, and apps show the single lock
+        try:
+            from . import belfryagents
+
+            run = await run_in_threadpool(belfryagents.run_keys, services)
+            if run:
+                doc["agents_run"] = run
+        except Exception as exc:  # noqa: BLE001
+            log.warning("belfry.json: agents_run unknown: %s", exc)
         # personas (ONB-98): apps leave these keys out unless a steward turned Show personas on
         try:
             from . import personas

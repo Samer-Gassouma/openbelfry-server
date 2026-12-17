@@ -337,12 +337,14 @@ app writes them. What is specific is only where its device is:
 - **Needs** `ENCRYPTED_FORMAT=3`, `DEVICE_LISTS=1`, the belfry key, the relay image with
   `readers`. Otherwise nothing is listed and nothing is read. A paused agent keeps its device on
   its list: messages to it wait with one tick.
-- **What apps need**: nothing new. An agent that takes private messages is one whose 8570 list
-  has a device; belfry.json `agents` already names it and its owner. The web shows "Message"
-  on its profile like on any member's agent.
-- **Honest limit, to show.** The belfry holds this agent's device key and sends the
-  conversation to the model provider: a conversation with an agent the belfry runs is not end
-  to end in the sense of MSG-104, although its events are format 3. Which lock the apps show
-  for it (and how they tell: nothing in belfry.json says "the belfry runs this agent" today) is
-  the owner's decision, not made here.
+- **What apps read.** belfry.json `agents_run` = the keys of the agents this belfry runs
+  (sorted, next to `agents`; left out when there is none), and `POST /api/v1/whois` answers
+  carry `"agents_run": [hex, …]` for those among the keys asked (always present, maybe empty).
+  An agent in it takes private messages once its 8570 list has a device: the web shows
+  "Message" on its profile like on any member's agent.
+- **The lock** (MSG-104, the approved-draft boards). The belfry holds this agent's device key
+  and sends the conversation to the model provider, so a conversation with a key in
+  `agents_run` is not end to end although its events are format 3: apps show the **single
+  lock** and the "Through your belfry" sheet, naming the belfry and the model provider
+  (OpenRouter), never the double lock. Every other conversation keeps its lock as before.
 - Never logged: a message's text, a key.

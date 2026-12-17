@@ -12,8 +12,10 @@ import time
 
 import pytest
 from coincurve import PrivateKey
+from fastapi.testclient import TestClient
 
 from belfry_onboarding import agentdms, agentrunner, belfryagents, devices, enc, openrouter
+from belfry_onboarding.app import create_app
 from belfry_onboarding.sealed import pubkey_of, sign
 
 from .test_belfry_agents import KEY, client, make, pk, world  # noqa: F401 — fixtures
@@ -334,3 +336,19 @@ def test_removing_the_agent_forgets_its_device(dm):
     belfryagents.remove(rsvc, agent)
     assert belfryagents.device(rsvc, me) is None
     assert rsvc.odoo.param(belfryagents.DMSEEN + me, "") == ""
+
+
+def test_belfry_json_and_whois_name_the_agents_the_belfry_runs(dm):
+    from belfry_onboarding import whois
+
+    rsvc, key, agent, _ = dm
+    me, lina = agent["pubkey"], pk(key)
+    with TestClient(create_app(rsvc)) as c:
+        doc = c.get("/.well-known/belfry.json").json()
+    assert doc["agents_run"] == [me]
+    got = whois.answer(rsvc, lina, [lina, me, "f" * 64])
+    assert got["agents_run"] == [me] and got["people"][me] == "agent"
+    assert whois.answer(rsvc, lina, [lina])["agents_run"] == []
+    belfryagents.remove(rsvc, agent)
+    with TestClient(create_app(rsvc)) as c:
+        assert "agents_run" not in c.get("/.well-known/belfry.json").json()

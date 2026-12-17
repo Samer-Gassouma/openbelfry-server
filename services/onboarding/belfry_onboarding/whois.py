@@ -21,6 +21,9 @@ event saying so unless a label was published). The register knows, so it answers
 - And ``"agent_names": {"<hex>": "<name>"}``: for the members' own agents among the keys, the
   name their member gave them (agents.py), when one is set. Apps show it first, then the
   agent's own profile name.
+- And ``"agents_run": ["<hex>", …]``: the keys among those asked that are agents this belfry
+  runs itself (belfryagents.py; also belfry.json ``agents_run``). A private conversation with
+  one goes through the belfry: apps show the single lock (docs/belfry-agents.md §13).
 - ``{"directory": true}`` (members and their own agents; the chat's Members directory) →
   ``{"members": [{"pubkey", "name", "role"?}], "agents": {"<agent>": "<its member>"},
   "names": {"<agent>": "<profile name>"}, "agent_names": {"<agent>": "<name its member gave
@@ -95,6 +98,13 @@ def answer(svc: Services, caller: str, keys: list[str]) -> dict[str, Any]:
         out["agent_names"] = {k: given[k] for k in keys if known.get(k) == "agent" and k in given}
     except Exception:  # noqa: BLE001
         out["agent_names"] = {}
+    try:  # the agents this belfry runs among the keys (docs/belfry-agents.md §13)
+        from . import belfryagents
+
+        run = set(belfryagents.run_keys(svc))
+        out["agents_run"] = sorted(k for k in set(keys) if k in run and known.get(k) == "agent")
+    except Exception:  # noqa: BLE001
+        out["agents_run"] = []
     try:
         out["tags"] = guest_tags(svc, [k for k in keys if known.get(k) == "guest"])
     except Exception:  # noqa: BLE001

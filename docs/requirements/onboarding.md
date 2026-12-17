@@ -185,8 +185,9 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   agent the belfry runs and is answered there: an ordinary format-3 conversation, one to one, the
   agent's device key held by the belfry, the same model, limits and cost guards as its channel
   answers, typing while it works and receipts (owner's go, 2026-12-17; docs/belfry-agents.md
-  §13). The belfry can read such a conversation and sends it to the model: apps must not present
-  it as end to end (how: to decide).
+  §13). The belfry can read such a conversation and sends it to the model: apps show the single
+  "through the belfry" lock for a conversation with a key in belfry.json / whois `agents_run`,
+  and its sheet names the belfry and the model provider (lead, 2026-12-17).
 - **ONB-98** [all] A persona is "a ghost agent that only stewards can opt in to see and interact
   with for testing purposes" (owner, 2026-12-15). It may RSVP, apply to events, accept a co-host
   invitation and be put in channels like a member; it never counts in any number, is left out of
