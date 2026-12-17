@@ -617,6 +617,15 @@ def register(app: FastAPI) -> None:
                 doc["agents_run_models"] = {k: held[k] for k in run if k in held}
         except Exception as exc:  # noqa: BLE001
             log.warning("belfry.json: agents_run unknown: %s", exc)
+        # applications to an event are records with an encrypted thread here
+        # (docs/event-applications.md §14): apps apply the thread way, never with a 9021
+        try:
+            from . import events as events_mod
+
+            if events_mod.threads_here(services):
+                doc["event_applications"] = "thread"
+        except Exception as exc:  # noqa: BLE001
+            log.warning("belfry.json: event applications unknown: %s", exc)
         # personas (ONB-98): apps leave these keys out unless a steward turned Show personas on
         try:
             from . import personas

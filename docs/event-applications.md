@@ -517,6 +517,9 @@ The first readable version (5c602c1: `answer` stored at the belfry, comments, re
 quoting them) **was never live**: it never reached main, no belfry ran it and no released app
 uses it. It is removed, not kept beside this one.
 
+- **How an app knows**: `/.well-known/belfry.json` carries `"event_applications": "thread"` exactly
+  where applications are records with threads. Absent: the join request path (a 9021 with the
+  answer). An app that gets 422 `private_answers` reads belfry.json again and goes the thread way.
 - **A belfry with its own register and format 3** (all five boxes): **every** application is a
   record with a thread, with or without questions. Groups are made at the first application of
   an event; `/apply`, the code form, `/apply/verify` and a website session's apply refuse
