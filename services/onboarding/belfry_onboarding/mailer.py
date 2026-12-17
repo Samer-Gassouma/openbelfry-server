@@ -130,6 +130,25 @@ def _held(msg: EmailMessage, to: list[str], rcpts: list[str]) -> tuple[list[str]
     return [r for r in rcpts if not r.strip().lower().endswith(NEVER)], False
 
 
+def held_raw(raw: bytes, rcpts: list[str]) -> tuple[list[str], bool]:
+    """``_held`` for a mail that is made already (a member's or a channel's own mail on its way
+    out, mail.smtp_send): (who the provider still gets it for, whether a test run kept it). A
+    watched recipient keeps the whole mail from every provider; an address under ``.invalid``
+    is never handed on."""
+    low = [r.strip().lower() for r in rcpts]
+    with _watch_lock:
+        hit = [r for r in low if r in _watched]
+        if hit:
+            msg = email.message_from_bytes(raw, policy=email.policy.default)
+            for r in hit:
+                _watched[r].append(msg)  # type: ignore[arg-type]
+                del _watched[r][:-20]
+    if hit:
+        log.info("mailer: a mail for the belfry's tests was kept, not sent")
+        return [], True
+    return [r for r in rcpts if not r.strip().lower().endswith(NEVER)], False
+
+
 def one_line(text: str) -> str:
     """A header's value: a name with a line break in it would make the message unbuildable."""
     return " ".join(str(text).split())

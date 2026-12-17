@@ -18,9 +18,10 @@ built-in tests keep theirs. The thread itself is the same kind 9 with the ``belf
 label; a change of the words is a kind 1010 by the same key; removing it a kind 9005.
 
 Hard limits on the belfry's agent, each run: turns of the model, seconds, tokens, dollars
-(when OpenRouter says the cost), screenshots, addresses. Only the belfry's own sites open in
-the browser. An address of the tests' can never order for real (sales.checkout refuses it):
-buying is a tester's test order, cancelled at the end.
+(when OpenRouter says the cost), screenshots, addresses. A run that reaches one is skipped, with
+the limit in words (SRV-112): only what the agent itself judged false is a failed test. Only
+the belfry's own sites open in the browser. An address of the tests' can never order for real
+(sales.checkout refuses it): buying is a tester's test order, cancelled at the end.
 """
 
 from __future__ import annotations
@@ -61,6 +62,8 @@ STEPS_KEPT = 40
 SAID_MAX = 600
 
 # a steward's own agent
+# after the limit's own words: a run that reached a limit says nothing about the feature
+LIMIT_WORDS = " The test was not judged, so it counts as skipped."
 WAIT = 300  # seconds the belfry waits for its run (setting TESTS_AGENT_WAIT)
 POLL = 3.0
 MAILBOX_MAILS = 10
@@ -457,6 +460,7 @@ class AgentRun:
         self.max_seconds = _limit(svc, "tests_agent_seconds", SECONDS)
         self.max_tokens = int(_limit(svc, "tests_agent_tokens", TOKENS))
         self.max_cost = _limit(svc, "tests_agent_cost", COST)
+        self.limit = ""  # the limit this run reached, in words
 
     # ── where it may go ─────────────────────────────────────────────────────────────────────
     def own_link(self, url: str) -> bool:
@@ -618,9 +622,10 @@ class AgentRun:
         return ""
 
     def loop(self) -> tuple[str, str]:
-        """→ (status, the agent's words). OpenRouter refusing or not answering: skipped (the
-        test was not tried); a limit reached: failed (a visitor's task that can't be done in
-        that many steps)."""
+        """→ (status, the agent's words). Only what the agent itself judged is passed or failed
+        (its ``done``). Everything else is skipped, with the reason, and so never stops an
+        update (SRV-112): OpenRouter refusing or not answering, a limit reached (steps, time,
+        tokens, cost: ``self.limit`` says so), an answer that names no status."""
         from . import openrouter
 
         svc = self.svc
@@ -650,7 +655,8 @@ class AgentRun:
         for _turn in range(self.max_steps):
             why = self.over()
             if why:
-                return FAILED, why
+                self.limit = why
+                return SKIPPED, why + LIMIT_WORDS
             try:
                 out = openrouter.step(self.key, model, messages, TOOLS, MAX_TOKENS)
             except openrouter.Refused as exc:
@@ -673,7 +679,10 @@ class AgentRun:
                 if call["name"] == "done":
                     status = str(call["args"].get("status") or "")
                     words = selftests._clip(call["args"].get("words") or "")[:SAID_MAX]
-                    verdict = (status if status in (PASSED, FAILED, SKIPPED) else FAILED, words)
+                    if status not in (PASSED, FAILED, SKIPPED):
+                        # no judgement of its own: not a failed test
+                        status, words = SKIPPED, "The agent ended without saying how it went."
+                    verdict = (status, words)
                     answer = "Noted."
                 elif verdict is not None:
                     answer = "The test has ended."
@@ -690,7 +699,8 @@ class AgentRun:
                     old["content"] = (
                         old["content"][:300] + "\n(the rest of this older page was cut)"
                     )
-        return FAILED, f"The agent did not finish in {self.max_steps} steps."
+        self.limit = f"The agent did not finish in {self.max_steps} steps."
+        return SKIPPED, self.limit + LIMIT_WORDS
 
     # ── nothing stays ───────────────────────────────────────────────────────────────────────
     def clean(self) -> None:
@@ -763,7 +773,7 @@ def run_belfry(svc: Any, name: str, spec: dict[str, Any], by: str) -> Result:
         except Exception as exc:  # noqa: BLE001 — the browser broke under it: not the feature
             log.exception("tests: %s: the test agent's run stopped", name)
             status, said = SKIPPED, f"The run stopped with an error ({type(exc).__name__})."
-        if status != SKIPPED and len(run.shots) < SHOTS:
+        if (status != SKIPPED or run.limit) and len(run.shots) < SHOTS:
             try:  # how it ended, whatever the agent kept
                 run.shots.append(("How it ended", browser.screenshot()))
             except Exception:  # noqa: BLE001
@@ -774,8 +784,11 @@ def run_belfry(svc: Any, name: str, spec: dict[str, Any], by: str) -> Result:
         except Exception:  # noqa: BLE001
             pass
         run.clean()
-    if any(s.title == "Nothing is left behind" for s in run.steps):
-        status = FAILED
+    # what could not be cleaned up stays a failed step in the run's message and in the log; it
+    # is the belfry's trouble, not the agent's judgement, so it never makes the test "failed"
+    if status == PASSED and any(s.title == "Nothing is left behind" for s in run.steps):
+        status = SKIPPED
+        said = "The test went as described, but the belfry could not clean up after it."
     shots: list[list[str]] = []
     files = [(caption, "image/jpeg", body) for caption, body in run.shots if body]
     if files:

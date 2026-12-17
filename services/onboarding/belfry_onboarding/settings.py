@@ -266,9 +266,10 @@ class Settings(BaseSettings):
     smtp_encryption: str = Field(default="starttls", alias="SMTP_ENCRYPTION")
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
     # The belfry's own tests (selftests.py, docs/tests.md) run by themselves before a new
-    # version of the website goes live ("website") and before an update ("update"); a failed
-    # blocking test stops it. Space or comma separated; "off": only by hand.
-    tests_before: str = Field(default="website update", alias="TESTS_BEFORE")
+    # version of the website goes live ("website"), before an update ("update"), and before
+    # and after a `belfry apply` that brings other code ("deploy"); a failed blocking test
+    # stops what it runs before. Space or comma separated; "all"; "off": only by hand.
+    tests_before: str = Field(default="website update deploy", alias="TESTS_BEFORE")
     # Tests described in words (testagent.py, docs/tests.md §8). The tests' browser: a headless
     # Chromium's DevTools address (compose profile tests-browser; empty: none, the belfry's
     # test agent's tests are skipped). The limits of one run of the belfry's test agent, as

@@ -127,6 +127,14 @@ GUEST_LINK_DAYS_DEFAULT = 1  # …and works for a day, unless its maker asks for
 CARD_NEW_GUESTS_PER_DAY = 100
 
 
+# the tests' ghost people (docs/tests.md §11): the models that hold them, and the fields that
+# name one record of each (a question by one of these finds a ghost; a list never does)
+GHOST_MODELS: dict[str, tuple[str, ...]] = {
+    "belfry.pass": ("keycast_pubkey", "partner_id", "npub"),
+    "res.partner": ("email", "belfry_npub"),
+}
+
+
 class Register(OdooApi):
     def __init__(self, path: str | Path, settings: Any, mailer: Mailer | None = None):
         self.path = str(path)
@@ -226,11 +234,17 @@ class Register(OdooApi):
         self._profile_visibility_once()
 
     # ── storage ──────────────────────────────────────────────────────────────────────────────
-    def _all(self, model: str) -> list[dict[str, Any]]:
+    def _all(self, model: str, ghosts: bool = False) -> list[dict[str, Any]]:
+        """Every record of MODEL. The tests' ghost people (SRV-111: a contact and a pass
+        marked ``ghost``, selftests.ghost) are in no list: only GHOSTS=True, or a question
+        that names one record (``_names_one``), sees them."""
         rows = self._db.execute(
             "SELECT id, data FROM records WHERE model = ? ORDER BY id", (model,)
         ).fetchall()
-        return [{**json.loads(d), "id": i} for i, d in rows]
+        out = [{**json.loads(d), "id": i} for i, d in rows]
+        if not ghosts and model in GHOST_MODELS:
+            out = [r for r in out if not r.get("ghost")]
+        return out
 
     def _get(self, model: str, rec_id: int) -> dict[str, Any] | None:
         row = self._db.execute(
@@ -491,8 +505,24 @@ class Register(OdooApi):
             ">=": actual >= value,
         }[op]
 
+    @staticmethod
+    def _names_one(model: str, domain: Any) -> bool:
+        """Whether DOMAIN asks for one record by what names it (its id, its key, its contact,
+        its address) or for the ghosts themselves: only then is a ghost among the answers."""
+        for clause in domain or []:
+            if not isinstance(clause, (list, tuple)) or len(clause) != 3:
+                continue
+            field, op, value = clause
+            if field == "ghost" and value not in (False, None, ""):
+                return True
+            if field == "id" and op in ("=", "in"):
+                return True
+            if op in ("=", "=ilike") and value and field in GHOST_MODELS.get(model, ()):
+                return True
+        return False
+
     def _search_read(self, model, domain, fields, limit, order):
-        rows = self._all(model)
+        rows = self._all(model, ghosts=self._names_one(model, domain))
         for clause in domain or []:
             if clause in ("&", "|", "!"):
                 raise OdooError("The register supports AND domains only.")
@@ -2882,6 +2912,46 @@ class Register(OdooApi):
                 )
                 gone[what] += 1
         return gone
+
+    def ghosts(self) -> list[dict[str, Any]]:
+        """The tests' ghost people: ``{"partner", "pass", "role", "pubkey", "email"}`` each."""
+        with self._lock:
+            people = {p["id"]: p for p in self._all("res.partner", ghosts=True) if p.get("ghost")}
+            return [
+                {
+                    "partner": p.get("partner_id"),
+                    "pass": p["id"],
+                    "role": str(p.get("ghost")),
+                    "pubkey": p.get("keycast_pubkey") or "",
+                    "email": (people.get(p.get("partner_id")) or {}).get("email") or "",
+                }
+                for p in self._all("belfry.pass", ghosts=True)
+                if p.get("ghost")
+            ]
+
+    def ghosts_remove(self, domain: str) -> int:
+        """Take the tests' ghost people away: every pass and contact marked ``ghost`` whose
+        address is at DOMAIN (a name under ``.invalid``). Returns how many people went."""
+        end = "@" + domain.strip().lower()
+        if not end.endswith(".invalid"):
+            raise ValueError("only addresses under .invalid are forgotten")
+        with self._lock:
+            people = {
+                p["id"]
+                for p in self._all("res.partner", ghosts=True)
+                if p.get("ghost") and str(p.get("email") or "").strip().lower().endswith(end)
+            }
+            drop = [
+                ("belfry.pass", p["id"])
+                for p in self._all("belfry.pass", ghosts=True)
+                if p.get("ghost") and p.get("partner_id") in people
+            ]
+            drop += [("res.partner", pid) for pid in people]
+            for model, rec_id in drop:
+                self._db.execute(
+                    "DELETE FROM records WHERE model = ? AND id = ?", (model, int(rec_id))
+                )
+        return len(people)
 
     # ── followers ────────────────────────────────────────────────────────────────────────────
     def _channel(self, channel: str) -> str:

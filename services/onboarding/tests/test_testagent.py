@@ -381,27 +381,34 @@ def test_a_run_has_hard_limits(ada, grelay, monkeypatch):
     rsvc.settings.tests_agent_steps = "4"
     seen, made = scripted(monkeypatch, loop)
     res = run(rsvc, tid)
-    assert res.status == "failed" and res.said == "The agent did not finish in 4 steps."
-    assert len(seen) == 4 and made[0].closed
+    # a limit says nothing about the feature: skipped, with the limit as the reason (SRV-112)
+    assert res.status == "skipped" and res.said.startswith("The agent did not finish in 4 steps.")
+    assert "not judged" in res.said and len(seen) == 4 and made[0].closed
     # tokens
     rsvc.settings.tests_agent_steps = ""
     rsvc.settings.tests_agent_tokens = "250"
     seen, _ = scripted(monkeypatch, loop, tokens=100)
     res = run(rsvc, tid)
-    assert res.status == "failed" and "limit of tokens" in res.said and len(seen) == 3
+    assert res.status == "skipped" and "limit of tokens" in res.said and len(seen) == 3
     # dollars
     rsvc.settings.tests_agent_tokens = ""
     rsvc.settings.tests_agent_cost = "0.25"
     seen, _ = scripted(monkeypatch, loop, cost=0.2)
     res = run(rsvc, tid)
-    assert res.status == "failed" and "cost more" in res.said and len(seen) == 2
+    assert res.status == "skipped" and "cost more" in res.said and len(seen) == 2
     # seconds
     rsvc.settings.tests_agent_cost = ""
     rsvc.settings.tests_agent_seconds = "0.01"
     seen, _ = scripted(monkeypatch, [[("wait", {"seconds": 0.05})]])
     monkeypatch.setattr(Browser, "wait", lambda self, s: time.sleep(0.03))
     res = run(rsvc, tid)
-    assert res.status == "failed" and "did not finish in" in res.said and len(seen) <= 2
+    assert res.status == "skipped" and "did not finish in" in res.said and len(seen) <= 2
+    # none of them could stop an update, though the test is a blocking one
+    assert selftests.blocking(rsvc, tid)
+    # an agent that ends without a judgement of its own: skipped too
+    scripted(monkeypatch, [[("done", {"status": "meh", "words": "Hm."})]])
+    res = run(rsvc, tid)
+    assert res.status == "skipped" and "without saying how it went" in res.said
     # pictures and addresses
     rsvc.settings.tests_agent_seconds = ""
     seen, _ = scripted(

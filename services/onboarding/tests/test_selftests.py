@@ -204,7 +204,7 @@ def test_tickets_a_testers_order_in_the_test_environment_then_cancelled(fair, ke
 def test_with_odoo_as_the_register_every_test_is_skipped(services):
     with TestClient(create_app(services)) as c:
         got = go(c.app)
-    assert [r.status for r in got] == ["skipped"] * 3
+    assert [r.status for r in got] == ["skipped"] * 4
 
 
 # ── the record: a thread per test, a message per run ────────────────────────────────────────
@@ -246,7 +246,7 @@ def failing(monkeypatch, *names):
     if names and isinstance(names[0], dict):
         names = names[0]
 
-    async def run(app, wanted=None, by="", before=""):
+    async def run(app, wanted=None, by="", before="", **limits):
         return [
             selftests.Result(
                 n,
@@ -322,7 +322,7 @@ def test_the_setting_as_the_environment_gives_it():
 def test_a_skipped_test_never_blocks_and_never_warns(rsvc, monkeypatch):
     rsvc.settings.tests_before = "update"
     with TestClient(create_app(rsvc)) as c:
-        failing(monkeypatch, {"follow": "skipped", "apply": "skipped", "tickets": "skipped"})
+        failing(monkeypatch, dict.fromkeys(selftests.TESTS, "skipped"))
         out = asyncio.run(selftests.gate(c.app, "update"))
     assert out["ran"] and out["blocked"] == [] and out["warned"] == []
     assert not selftests.stopped(rsvc)
@@ -357,7 +357,7 @@ def test_the_page_is_the_admins_and_runs_on_a_form_with_its_csrf(desk):
     for words in (
         "Run all",
         "Run by themselves before the belfry is updated or the website published, and by hand.",
-        "Defaults · 3",
+        "Defaults · 4",
         "Subscribe to updates",
         "Apply to join",
         "Buy a ticket",

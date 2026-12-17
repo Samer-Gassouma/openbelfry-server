@@ -92,15 +92,25 @@ def main(argv: list[str] | None = None) -> int:
         "tests",
         help="the belfry's own tests (docs/tests.md): `tests` lists them with their last "
         "result, `tests run [NAME…]` runs them in the running service (exit 1 when one failed), "
-        "`tests allow website|update` lets the next one through although a test failed",
+        "`tests allow website|update|deploy` lets the next one through although a test "
+        "failed, `tests ghosts [remove]` lists or removes the tests' ghost people",
     )
-    tst.add_argument("action", nargs="?", default="list", choices=["list", "run", "allow"])
-    tst.add_argument("names", nargs="*", help="follow, apply, tickets (none: all)")
+    tst.add_argument(
+        "action", nargs="?", default="list", choices=["list", "run", "allow", "ghosts"]
+    )
+    tst.add_argument("names", nargs="*", help="follow, apply, tickets, mail (none: all)")
     tst.add_argument(
         "--before",
         default="",
-        choices=["", "update", "website"],
-        help="the run before an update or a website version: exit 3 when a blocking test failed",
+        choices=["", "update", "website", "deploy"],
+        help="the run before an update, a website version or a deploy: exit 3 when a "
+        "blocking test failed",
+    )
+    tst.add_argument(
+        "--after",
+        default="",
+        choices=["", "deploy"],
+        help="the run right after a deploy: never stops anything, the stewards are told",
     )
     rst = sub.add_parser(
         "setup-reset",
@@ -222,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "tests":
         from . import selftests
 
-        return selftests.cli(settings, args.action, args.names, args.before)
+        return selftests.cli(settings, args.action, args.names, args.before, args.after)
     if args.command == "register-import":
         from .clients.odoo import OdooClient
         from .register import Register

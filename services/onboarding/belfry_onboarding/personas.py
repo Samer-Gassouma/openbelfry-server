@@ -46,9 +46,28 @@ def keys(svc: Services) -> frozenset[str]:
         ["keycast_pubkey", "persona"],
     )
     found = frozenset(str(r["keycast_pubkey"]) for r in rows if r.get("persona"))
+    found |= ghosts(svc)  # the tests' ghost people are left out wherever a persona is
     with _lock:
         _cache[id(svc.odoo)] = (now, found)
     return found
+
+
+def ghosts(svc: Services) -> frozenset[str]:
+    """The keys of the belfry's tests' ghost people (SRV-111, selftests.ghost): hidden like
+    personas, and shown to nobody, a steward who turned Show personas on included."""
+    lister = getattr(svc.odoo, "ghosts", None)
+    if lister is None:
+        return frozenset()
+    try:
+        return frozenset(str(g["pubkey"]) for g in lister() if g.get("pubkey"))
+    except Exception:  # noqa: BLE001 — not knowing hides nobody else
+        return frozenset()
+
+
+def hidden(svc: Services, show: bool = False) -> frozenset[str]:
+    """The keys to leave out: every persona and ghost, or (SHOW: a steward who asked for the
+    personas) the tests' ghosts alone."""
+    return ghosts(svc) if show else keys(svc)
 
 
 def is_persona(svc: Services, pubkey: str) -> bool:
@@ -70,10 +89,8 @@ def shown_to(svc: Services, caller: str, asked: Any) -> bool:
 
 def hide(svc: Services, pubkeys: Any, show: bool = False) -> list[str]:
     """PUBKEYS without the personas (unless SHOW)."""
-    if show:
-        return list(pubkeys)
-    ghosts = keys(svc)
-    return [k for k in pubkeys if k not in ghosts]
+    out = hidden(svc, show)
+    return [k for k in pubkeys if k not in out]
 
 
 def steward_shows(svc: Services, partner: int) -> bool:
@@ -88,4 +105,13 @@ def set_steward_shows(svc: Services, partner: int, show: bool) -> None:
     svc.odoo.set_param(SHOW + str(int(partner)), "1" if show else "")
 
 
-__all__ = ["keys", "is_persona", "shown_to", "hide", "steward_shows", "set_steward_shows"]
+__all__ = [
+    "keys",
+    "ghosts",
+    "hidden",
+    "is_persona",
+    "shown_to",
+    "hide",
+    "steward_shows",
+    "set_steward_shows",
+]

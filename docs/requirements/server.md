@@ -405,3 +405,32 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   confirmations, reminders or passes to give away. The buyer downloads their invoice with the
   order's own proof (signed, or the link in the order's signed answer); admins from the order's
   row. (Owner, 2026-12-17)
+
+- **SRV-110** [server] A fourth default test, "Outside e-mail reaches a group and the reply goes
+  out": mail from an outside ghost address to a group's address is taken by the same code as
+  real inbound mail and shows as the group's e-mail card; a reply from the group's address
+  leaves through the outgoing path with the right From, To, In-Reply-To and References; the
+  outsider's follow-up lands in the same thread. Blocking by default. Nothing reaches a real
+  mailbox, no member is notified, and the test removes what it made (a group of its own, for
+  the run). Owner, 2026-12-17. Contract: docs/tests.md §1.
+- **SRV-111** [server] The tests have ghost people, a member and a steward, to try signed-in
+  things: never in Members, a directory, whois, a count, a mention picker or the statistics,
+  never mailed or pushed; made when first needed, reused, removed with one command
+  (`belfry tests ghosts remove`). The ghost steward has a steward's say only while a test acts
+  as it. Owner, 2026-12-17. Contract: docs/tests.md §11.
+- **SRV-112** [server] A test agent that reaches its limits (steps, time, tokens, cost) or stops
+  on an error that is not its own judgement is recorded as skipped, with the reason: never
+  failed, never stopping an update. Only an assertion the agent itself judged false is a failed
+  test. Owner, 2026-12-17.
+- **SRV-113** [server] The tests run before every deploy: `belfry apply` runs them against what
+  is running whenever the checkout's commit differs from the one applied last (an apply of
+  settings only runs nothing). A failed blocking test stops the apply, unless `--anyway` /
+  `BELFRY_APPLY_ANYWAY=1` or a steward's `belfry tests allow deploy`. A tests' command that
+  crashes, does not answer or takes more than five minutes never stops an apply; a first
+  install is not tested before. `TESTS_BEFORE` gains `deploy` (default `website update
+  deploy`; `all`; `off` for none; an explicit older value keeps its meaning).
+  Owner, 2026-12-17. Contract: docs/tests.md §12.
+- **SRV-114** [server] The tests run again right after every deploy, on the new code. A failure
+  never rolls anything back: the stewards are told once per apply (one mail to the admins, the
+  runs' messages in the stewards' `tests` channel, a row on the console's Status).
+  Owner, 2026-12-17. Contract: docs/tests.md §12.

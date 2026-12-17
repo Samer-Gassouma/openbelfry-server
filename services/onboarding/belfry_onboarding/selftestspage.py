@@ -866,8 +866,13 @@ def register(app: FastAPI) -> None:
         if any(n not in sp for n in names):
             return JSONResponse({"error": "unknown_test"}, status_code=404)
         what = str(data.get("before") or "")
-        if what in selftests.BEFORE:
+        if str(data.get("after") or "") == selftests.DEPLOY:
+            # right after a deploy (SRV-114): nothing is stopped, the stewards are told
+            return JSONResponse(await selftests.after(request.app))
+        if what in selftests.GATES:
             out = await selftests.gate(request.app, what)
+            if "results" in out:  # around a deploy: only what this run ran
+                return JSONResponse(out)
             last = await run_in_threadpool(selftests.last, s) if out["ran"] else {}
             return JSONResponse({**out, "results": list(last.values())})
         if selftests.running():
@@ -881,10 +886,27 @@ def register(app: FastAPI) -> None:
         if not internal(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         what = str((await body_of(request)).get("what") or "")
-        if what not in selftests.BEFORE:
+        if what not in selftests.GATES:
             return JSONResponse({"error": "invalid"}, status_code=422)
         until = await run_in_threadpool(selftests.allow, svc(request), what)
         return JSONResponse({"allowed": what, "until": until})
+
+    @app.post("/internal/tests/ghosts", include_in_schema=False)
+    async def tests_ghosts_internal(request: Request) -> JSONResponse:
+        """The tests' ghost people (SRV-111): ``{}`` → ``{"ghosts": [{"role", "name"}]}``;
+        ``{"remove": true}`` → ``{"removed": n}``. Never a key or an address."""
+        if not internal(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        s = svc(request)
+        if (await body_of(request)).get("remove") is True:
+            if selftests.running():
+                return JSONResponse({"error": "running"}, status_code=409)
+            gone = await run_in_threadpool(selftests.ghosts_remove, s)
+            return JSONResponse({"removed": gone})
+        rows = await run_in_threadpool(selftests.ghosts, s)
+        return JSONResponse(
+            {"ghosts": [{"role": g["role"], "name": selftests.GHOSTS[g["role"]]} for g in rows]}
+        )
 
     # ── for the agent that owes a run (docs/tests.md §8) ────────────────────────────────────
     from .holder_invites import ApiError, authenticate

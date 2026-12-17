@@ -349,7 +349,7 @@ async def relay_stream(
     from . import monitor, personas
 
     # personas' events only for a steward who turned Show personas on (ONB-98)
-    ghosts = frozenset() if show_personas else personas.keys(svc)
+    ghosts = personas.hidden(svc, show_personas)
     sign = belfry_signer(svc)
     source = monitor.sources(svc)[0]
     url = source.read_url

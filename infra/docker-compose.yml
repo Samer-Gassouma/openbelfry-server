@@ -738,7 +738,7 @@ services:
       # here, 1 = always, 0 = never
       MAILCHECK: ${MAILCHECK:-}
       # the belfry's own tests run before these (docs/tests.md); "off": only by hand
-      TESTS_BEFORE: ${TESTS_BEFORE:-website update}
+      TESTS_BEFORE: ${TESTS_BEFORE:-website update deploy}
       # tests described in words (docs/tests.md §8): the tests' browser (set by the belfry
       # command with TESTS_BROWSER=1) and the limits of one run of the belfry's test agent
       TESTS_BROWSER_URL: ${TESTS_BROWSER_URL:-}

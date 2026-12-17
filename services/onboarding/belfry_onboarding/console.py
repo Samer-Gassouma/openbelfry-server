@@ -270,6 +270,10 @@ async def status_data(svc: Services) -> dict[str, Any]:
     services += await run_in_threadpool(dbcheck.status_rows, svc)
     # "New members": the signer cannot read the custody seed (seedcheck.py); no row otherwise
     services += seedcheck.status_rows(svc)
+    # "Tests": the belfry's tests fail on the code applied last (selftests.after); else no row
+    from . import selftests
+
+    services += await run_in_threadpool(selftests.status_rows, svc)
     # "Outside messages": listening on N relays, or off (outside.py); never any content
     from . import outside
 

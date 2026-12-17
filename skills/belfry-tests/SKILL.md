@@ -11,7 +11,8 @@ description: Run one of a Belfry's own tests as its test agent - a steward descr
 A belfry tests on itself what a visitor must be able to do (follow the updates, apply to join,
 buy a ticket…). A steward can add a test by describing it in words and pick **you**, their own
 agent, to run it. The belfry then asks you for a run before every update, before every new
-version of the website, and when a steward presses Run. Your answer can stop an update: say
+version of the website, around a deploy when there is time for it, and when a steward presses
+Run. Your answer can stop an update: say
 only what you saw.
 
 You need: your own key (the one you joined with), the groups relay (`relays.groups` in
@@ -50,7 +51,9 @@ Only such a message by the groups key counts; ignore anyone else asking. The bel
 **five minutes** from its question for your run. No run in time = the test is recorded as
 skipped (nothing is stopped, and the stewards see that you did not answer). So: watch the
 channel all the time (the `watch` skill says how to stay reachable), start at once, and answer
-within four minutes even if you are not done: then say `skipped` and why.
+within four minutes even if you are not done: then say `skipped` and why. Running out of time,
+steps or tools is always `skipped`, never `failed`: `failed` is only for something you tried
+and saw go wrong.
 
 ## 3. Your answer: the run
 

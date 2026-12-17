@@ -22,6 +22,11 @@ the website version; a failed test that is not blocking only warns.
 | `follow` | Anyone can subscribe to public updates | the website's form (`POST /follow`) takes an address · a confirmation mail is written · the link in the mail confirms · the apps' way in (`POST /api/v1/follow`) takes an address and writes the mail too · the link to unsubscribe works |
 | `apply` | Anyone can apply to join | new accounts can be made (the signer's seed is unlocked) · the questions can be read (the charter's agreements; all are ticked) · the form is taken and a code is mailed (`/apply/start`) · a wrong code is refused · the right code stores the request (`/apply/verify`) · the visitor sees their request waiting (`/apply/status`) · the stewards have it in their list |
 | `tickets` | Anyone can buy a ticket or apply to an event | the list of public events answers · an event's page answers (API and page) · someone new can ask for a place: a code is mailed (`/events/<d>/apply`; the code is not entered, so nothing is stored) · a ticket can be bought in the test environment (a tester's order, §3) · the test order is cancelled |
+| `mail` | Outside e-mail reaches a group and the reply goes out | a group with its own address is made for the test · the belfry takes mail for the group's address (`/internal/mail/rcpt`) · an e-mail from outside is taken (`/internal/mail/data`) · it shows in the group as an e-mail (a card by the belfry) · a reply as the group leaves for the sender (From the group's address, To the sender, In-Reply-To and References name their e-mail) · what went out shows in the group · the sender's answer lands in the same thread · the test's group is removed |
+
+`apply` has two more steps since 2026-12-17, done signed in as the tests' ghost people (§11):
+a steward who is signed in sees the request (with the address); a member sees it without the
+address and cannot answer it (403).
 
 A step is **passed**, **failed** or **skipped**, with plain words and how long it took. A failed
 step ends its test (what follows would fail for the same reason). A step is skipped when the
@@ -171,7 +176,10 @@ shown (a test's name in a path only picks a test).
 
 ## 6. Before an update and before a website version
 
-Setting `TESTS_BEFORE` (default `website update`; `off`, or empty, for only by hand).
+Setting `TESTS_BEFORE`: words apart by spaces or commas, any case. `website`, `update`,
+`deploy` (§12); `all` for the three; `off`, or empty, for only by hand. Default
+`website update deploy`. A belfry whose settings say `website update` (the default before
+2026-12-17, written out) keeps exactly that: nothing runs around its deploys.
 
 - **A website version** (`website.publish_from`: an approved proposal, the publish button, the
   API; and `belfry homepage publish` on the server): every test runs first, recorded as "run by
@@ -202,11 +210,18 @@ Then (`selftests.gate`):
 - `belfry tests`: the list.
 - `belfry tests run [NAME…]`: runs them in the running service and prints each step. Exit 1
   when a test failed, 2 when the service could not be asked.
-- `belfry tests run --before update|website`: the gate's run; exit 3 when a blocking test
-  failed.
-- `belfry tests allow website|update`: §6.
+- `belfry tests run --before update|website|deploy`: the gate's run; exit 3 when a blocking
+  test failed.
+- `belfry tests run --after deploy`: the run right after a deploy (§12); exit 0 whatever
+  failed, 2 when the service could not be asked.
+- `belfry tests allow website|update|deploy`: §6, §12.
+- `belfry tests ghosts`: the tests' ghost people (§11), by role, never a key or an address.
+  `belfry tests ghosts remove` takes them away (409 while a run is going on); the next test
+  that needs one makes it again.
+- `belfry apply --anyway` (or `BELFRY_APPLY_ANYWAY=1`): §12.
 
-They go through `POST /internal/tests/run` and `/internal/tests/allow` on the service (the
+They go through `POST /internal/tests/run`, `/internal/tests/allow` and
+`/internal/tests/ghosts` on the service (the
 hook token; `/internal/*` is refused by the proxy on every host).
 
 ## 8. Tests added by describing them
@@ -329,7 +344,8 @@ in belfry.json).
   its rate limits, DNS and certificates are not exercised. A described test run by the belfry's
   agent does go through them (§8.3).
 - **Signed-in things.** A test agent is a visitor: it cannot sign in as a member, so nothing
-  behind a session is tried.
+  behind a session is tried by it. The built-in tests sign calls as the ghost people (§11),
+  which proves the API's rules, not a session in a browser or the signer.
 - **Real delivery.** The mail is caught before the provider: a paused provider, a wrong key or
   a rejected sender is not seen.
 - **The request as a message.** `apply` does not post in "Requests to join", makes no account
@@ -337,6 +353,10 @@ in belfry.json).
   asked whether its seed is unlocked.
 - **Paying.** Nobody pays the Stripe test session; the webhook, the admission and the receipt
   are not tried. The event application stops at the code.
+- **Real mail.** `mail` starts at the routes mail-in calls and ends where the provider would
+  be given the message: port 25, TLS, DKIM / SPF / DMARC of a real sender (its sender is
+  unproven, as a stranger's), the provider's answer and the outside mailbox are not tried.
+  The group's address is its id (`pod-tests-…@domain`), not a plain alias.
 - **Live relays and providers.** Nothing here has run against a real relay, signer, Stripe or
   Odoo yet: the channel `tests` and its messages on zooid (a closed, non-private channel; who
   can read it), the `#l` lookup, Stripe's test mode, a test Odoo's invoice and credit note.
@@ -348,8 +368,8 @@ in belfry.json).
 2. The belfry's test agent has no identity of its own: its runs are by the groups key, its
    name only in the console. An account for it (a key in the signer, a profile) would show a
    face in the thread, at the cost of an account that members see.
-3. A limit reached is "failed" (so a blocking test stops an update when the model wanders);
-   a silent own agent is "skipped". Either could be the other.
+3. Decided 2026-12-17 (SRV-112): a limit reached is "skipped", like a silent own agent. Only
+   what the agent itself judged false is "failed".
 4. The board says a described test "answers in the test's thread with the steps it will take"
    and that a reply in the thread changes it: not built. A test is changed on the console's
    page; the agent decides its steps anew at each run.
@@ -364,3 +384,72 @@ in belfry.json).
    refused; and against a desktop Chromium: typing, a list, a click, a refused outside link.
 7. The run before every website version adds its time and one message per test in `tests`;
    described tests add up to three minutes each (five for an own agent that does not answer).
+
+## 11. Ghost people: a member and a steward nobody sees
+
+Tests of signed-in things need someone to sign in as. The belfry keeps two **ghost people**
+for that (`selftests.ghost`), made the first time a test needs one and reused after:
+
+| role | name | address | what it is |
+|---|---|---|---|
+| `member` | Test Member | `ghost-member@belfry-tests.invalid` | a contact and an active pass, tier member |
+| `steward` | Test Steward | `ghost-steward@belfry-tests.invalid` | the same; **not** a registered admin |
+
+- **The key** is derived at each use from the belfry's hook token (HMAC) and kept nowhere; the
+  signer has no account for a ghost. A test signs its calls (NIP-98) with it, as an app does.
+- **Hidden by the register itself.** Their contact and pass carry `ghost`; every list, count
+  and search of the register leaves them out (`Register._all`). Only a question that names one
+  (its key, its contact, its address) finds it, which is what a signed call needs. So no
+  Members list, directory, whois, relay allow list, statistics, digest or mention picker has
+  them, without each of those having to know. They are hidden like personas too
+  (`personas.keys`), also from a steward who asked to see personas.
+- **Never mailed, never pushed.** The address can't get mail (`.invalid`, never handed to a
+  provider); a ghost registers no device.
+- **A say only during a run.** The ghost steward is in no list of admins. While a test acts as
+  it (`T.ghost`, undone when the test ends), `membership.is_admin` / `is_member` answer yes
+  for its key. Today that covers the requests to join (`POST /api/v1/applications`); other
+  admin checks (`apps.admin_pubkeys`) do not know it. In a group a test made, the ghost
+  steward is a steward by the group's own role (9000).
+- **Removing them**: `belfry tests ghosts remove`. What a run forgets (`selftest_forget`)
+  never touches them.
+- **Groups of the tests** have ids starting `pod-tests-` and live for one run. Nobody is
+  pushed about a message in one (`push.Watcher.handle`).
+
+Not built: the test agent's browser signing in as a ghost. It needs a session the signer
+knows (an account for the ghost in the signer, or a console session minted for the tests'
+browser): next, with its own decision on what such a session may do.
+
+## 12. Before and after a deploy
+
+`belfry apply` runs the tests itself when it brings **other code** than the one applied last
+(`applied.json` in the setup folder holds that commit, written when an apply ends; a change of
+settings only is the same commit and runs nothing). With `deploy` in `TESTS_BEFORE` (§6):
+
+1. **Before**, against what runs now (`belfry tests run --before deploy`, recorded as "run by
+   the belfry, before a deploy"). A failed blocking test ends the apply before anything is
+   pulled or restarted, exit 1, with: "The belfry's tests failed, so the new code was not
+   applied: “…”. … To go ahead anyway, a steward runs on the server: belfry tests allow deploy
+   (or: belfry apply --anyway)". `belfry apply --anyway`, `BELFRY_APPLY_ANYWAY=1` and
+   `belfry tests allow deploy` go ahead (the first two are written in the changelog).
+   When the service does not run yet (a first install) nothing is asked.
+   `belfry update` has run them already before fetching (its own gate, §6): its apply does not
+   run them a second time.
+2. **After**, on the new code (`belfry tests run --after deploy`, "after a deploy"; the
+   command is tried again for a minute while the service starts). Nothing is ever undone. Tests
+   that failed, blocking or not, are told to the stewards once per apply: **one mail** to the
+   admins with the tests' titles, the **runs' own messages** in `tests`, and a row **Tests** on
+   the console's Status ("failing since the update of …") until a later run after a deploy
+   passes.
+
+Only a failed blocking test stops an apply. A tests' command that crashes, is not known to
+the running (older) code, gets no answer or takes more than five minutes stops nothing: the
+command gives up after 300 s, `timeout` ends it after 330 s, and the apply goes on.
+
+Both runs have 240 seconds (`DEPLOY_SECONDS`). A test that could take longer than what is
+left (a described test of the belfry's agent may take its 180 s; a steward's own agent is
+waited for 300 s) is **not started**; the output names it ("Not run, for lack of time"). The
+four defaults always fit. `BELFRY_SKIP_TESTS=1` skips both runs.
+
+The first apply of this code on a belfry finds no `applied.json`: it counts as other code.
+Its before-run asks the old code, which does not know `--before deploy`, so nothing is
+stopped; its after-run is the first real one.

@@ -4,7 +4,10 @@
 #   belfry status                    containers, public checks, what is configured (no secrets shown)
 #   belfry config [FILE]             apply BELFRY_* settings from FILE (KEY=VALUE lines) or the
 #                                    environment to infra/.env and infra/secrets/, then `belfry apply`
-#   belfry apply                     start or update the stack: up, bootstrap, apps, onboarding restart
+#   belfry apply [--anyway]          start or update the stack: up, bootstrap, apps, onboarding restart.
+#                                    With other code than the one applied last, the belfry's tests
+#                                    run before (a failed blocking one stops it, unless --anyway
+#                                    or BELFRY_APPLY_ANYWAY=1) and again after (the stewards are told)
 #   belfry add-steward EMAIL [NAME]  let someone use the steward pages (and give them a pass)
 #   belfry smoke                     the end-to-end test over HTTPS (creates a test participant)
 #   belfry update [REF]              fetch REF (default: the checked-out branch), rebuild, apply
@@ -13,7 +16,9 @@
 #   belfry tests [run [NAME…]]       the belfry's own end-to-end tests (docs/tests.md): follow,
 #                                    apply, tickets; exit 1 when one failed. They also run before
 #                                    `update` and `homepage publish`: a failed blocking one stops it
-#   belfry tests allow update|website  the next one goes ahead whatever the tests say (once, 1 h)
+#   belfry tests allow update|website|deploy  the next one goes ahead whatever the tests say (once, 1 h)
+#   belfry tests ghosts [remove]     the tests' ghost member and ghost steward: list them, or take
+#                                    them away (a test that needs one makes it again)
 #   belfry mailcheck                 port 25 of the MX over IPv4 and IPv6, from this server (also at
 #                                    the end of apply; every 5 min: belfry-mailcheck.timer)
 #   belfry version                   the code this belfry runs, and whether a newer one is out
@@ -605,7 +610,80 @@ if before is not None:
   fi
 }
 
+# The code applied last (applied.json in the setup folder, written when an apply ends): an apply
+# of the same commit is a change of settings only and runs no tests (SRV-113).
+applied_commit() {
+  python3 - "$SETUP_DIR/applied.json" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    print(str(json.load(open(sys.argv[1])).get("commit") or ""))
+except Exception:
+    pass
+PY
+}
+write_applied() {
+  [[ -d "$SETUP_DIR" ]] || return 0
+  python3 - "$SETUP_DIR/applied.json" "$(git rev-parse HEAD 2>/dev/null || true)" <<'PY'
+import datetime, json, os, sys
+path, commit = sys.argv[1:3]
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump({"commit": commit, "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, f)
+os.chmod(tmp, 0o664)
+os.replace(tmp, path)
+PY
+}
+code_changed() {
+  local now; now=$(git rev-parse HEAD 2>/dev/null || true)
+  [[ -n "$now" && "$now" != "$(applied_commit)" ]]
+}
+onboarding_runs() { [[ -n "$(compose --profile app ps -q --status running onboarding 2>/dev/null)" ]]; }
+
+# The belfry's own tests around an apply that brings other code (SRV-113, SRV-114):
+#   deploy_tests before   against what runs now. Exit code 3 of the tests' command (a blocking
+#                         test failed) stops the apply, unless --anyway / BELFRY_APPLY_ANYWAY=1.
+#   deploy_tests after    against the new code. Never stops or undoes anything: the service
+#                         tells the stewards (one mail, the runs in #tests, a Status row).
+# Only a failed blocking test stops an apply: a tests' command that does not answer, crashes or
+# takes more than 5 minutes (the command gives up then, exit 2; `timeout` ends one that hangs)
+# never does. TESTS_BEFORE decides in the service (off: nothing runs).
+deploy_tests() {
+  [[ "${BELFRY_SKIP_TESTS:-}" == 1 ]] && return 0
+  local when=$1 rc=0 try
+  if [[ $when == before ]]; then
+    onboarding_runs || return 0  # a first install: nothing runs yet, nothing to ask
+    say "The belfry's tests, before the new code (TESTS_BEFORE; skip: BELFRY_SKIP_TESTS=1)"
+    timeout 330 "$SELF" tests run --before deploy || rc=$?
+    if [[ $rc -eq 3 ]]; then
+      if [[ "${BELFRY_APPLY_ANYWAY:-}" == 1 ]]; then
+        say "A blocking test failed (see above): applying anyway, as asked (--anyway)"
+        record "Applied new code although a blocking test failed (--anyway)" || true
+        return 0
+      fi
+      die "stopped by the belfry's tests (see above): the new code was not applied. To go ahead anyway: belfry apply --anyway"
+    fi
+    [[ $rc -eq 0 || $rc -eq 1 ]] || say "  the tests could not be run (exit $rc): going ahead"
+    return 0
+  fi
+  say "The belfry's tests, on the new code"
+  for try in 1 2 3 4 5 6; do  # the service has just restarted: it may not answer yet
+    rc=0
+    timeout 330 "$SELF" tests run --after deploy || rc=$?
+    [[ $rc -eq 2 ]] || break
+    sleep 10
+  done
+  [[ $rc -eq 0 ]] || say "  the tests could not be run after the apply (exit $rc)"
+  return 0
+}
+
 cmd_apply() {
+  local arg
+  for arg in "$@"; do
+    case $arg in
+      --anyway) export BELFRY_APPLY_ANYWAY=1 ;;
+      *) die "usage: belfry apply [--anyway]" ;;
+    esac
+  done
   # one apply at a time on a box: two at once race on the same containers (compose renames one,
   # the other finds "No such container" and the signer stays down). A second one waits.
   if [[ -z "${BELFRY_APPLY_LOCKED:-}" ]] && command -v flock >/dev/null; then
@@ -620,6 +698,13 @@ cmd_apply() {
   fi
   bootstrap_env
   legacy_settings
+  # other code than the one applied last: the tests run before it and again after (SRV-113)
+  local deploy=0
+  if code_changed; then
+    deploy=1
+    # `belfry update` ran them already, before it fetched (its own gate)
+    [[ "${BELFRY_TESTS_DONE:-}" == before ]] || deploy_tests before
+  fi
   local -a sig_images=() prebuilt=()
   mkdir -p infra/data/changelog infra/data/theme "$SETUP_DIR"
   if [[ "${BELFRY_BUILD_LOCAL:-}" == 1 ]] || local_changes; then
@@ -681,8 +766,10 @@ print(" ".join(sorted(k for k, v in (c.get("secrets") or {}).items()
   reload_proxy  # a running proxy keeps its old Caddyfile until told
   [[ -x infra/scripts/changelog.sh ]] && { infra/scripts/changelog.sh build || true; }
   write_version fetch || true
+  write_applied || true
   prune_images || true
   mail_check || true
+  [[ $deploy -eq 0 ]] || deploy_tests after || true
   say "Done. belfry status shows the state."
 }
 
@@ -821,7 +908,7 @@ cmd_update() {
   say "At $(git rev-parse --short HEAD)"
   record "Updated the code to $(git rev-parse --short HEAD) ($ref)"
   infra/scripts/gen-secrets.sh >/dev/null
-  cmd_apply
+  BELFRY_TESTS_DONE=before cmd_apply
 }
 
 # version.json in the setup folder: what the admin console shows (Status) and belfry.json reports
@@ -1686,7 +1773,7 @@ cmd_domains() {
 case "${1:-help}" in
   status) cmd_status ;;
   config) shift; cmd_config "$@" ;;
-  apply) cmd_apply ;;
+  apply) shift; cmd_apply "$@" ;;
   add-steward) shift; [[ -n "${1:-}" ]] || die "usage: belfry add-steward EMAIL [NAME]"
     compose --profile app exec -T onboarding python -m belfry_onboarding add-steward "$@" ;;
   smoke) cmd_smoke ;;

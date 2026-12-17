@@ -70,13 +70,22 @@ RUN_MAX = 600  # a test that has run for longer than this is taken for dead
 RUNS_KEPT = 5  # the runs of each test the console's page shows (every run is in the thread)
 GHOST = "selftest"  # on the pass of a tester the tests made for one run (register.selftest_forget)
 WORDS_MAX = 300
-BEFORE = ("website", "update")  # when the tests run by themselves (setting TESTS_BEFORE)
+BEFORE = ("website", "update")  # what the console's page can show as stopped
+DEPLOY = "deploy"  # `belfry apply` with other code than the one applied last (SRV-113)
+AFTER = "after"  # the run right after such an apply, on the new code (SRV-114)
+GATES = (*BEFORE, DEPLOY)  # when the tests run by themselves (setting TESTS_BEFORE)
 ALLOW_SECONDS = 3600  # how long a steward's "go ahead anyway" waits to be used
+DEPLOY_SECONDS = 240  # the tests a run around a deploy starts fit in this (the command waits 300)
 BY = {
     "website": "the belfry, before a website update",
     "update": "the belfry, before an update",
+    "deploy": "the belfry, before a deploy",
+    "after": "the belfry, after a deploy",
     "cli": "the command line",
 }
+# the tests' ghost people (SRV-111): a member and a steward that exist for the tests alone
+GHOSTS = {"member": "Test Member", "steward": "Test Steward"}
+GHOST_GROUP = "pod-tests-"  # a group a test makes for one run and removes (SRV-110)
 
 
 class Skip(Exception):
@@ -133,6 +142,111 @@ def quiet(email: Any) -> bool:
     return e.endswith("@" + DOMAIN) and mailer.watched(e)
 
 
+def ghost_group(channel: Any) -> bool:
+    """CHANNEL is a group a test made for its run: nobody is told about what happens in it."""
+    return isinstance(channel, str) and channel.startswith(GHOST_GROUP)
+
+
+# ── ghost people: a member and a steward for signed-in steps ────────────────────────────────
+_acting: dict[str, str] = {}  # a ghost's key → its role, only while a run acts as it
+
+
+def acting(pubkey: Any) -> str:
+    """ "member" or "steward" while a run acts as the ghost that holds PUBKEY, else "". What a
+    ghost may do is wired where a test needs it (membership.is_member / is_admin): a ghost
+    steward is nowhere a steward of the belfry outside a run."""
+    return _acting.get(str(pubkey or ""), "")
+
+
+def ghost_key(svc: Any, role: str) -> Any:
+    """The ghost's own key: made from a secret of this server, so it is the same at every run
+    and is kept nowhere."""
+    import hmac as _hmac
+
+    from coincurve import PrivateKey
+
+    s = svc.settings
+    seed = str(getattr(s, "hook_token", "") or getattr(s, "pass_page_secret", "") or "")
+    if not seed:
+        raise Skip("Not set up: this belfry has no secret to make the tests' people from.")
+    for n in range(8):  # a digest that is no key: the next one (never happens in practice)
+        raw = _hmac.new(seed.encode(), f"belfry-tests ghost {role} {n}".encode(), "sha256")
+        try:
+            return PrivateKey(raw.digest())
+        except ValueError:
+            continue
+    raise Skip("The tests' people could not be made.")
+
+
+def ghost(svc: Any, role: str) -> dict[str, Any]:
+    """The tests' ghost member or ghost steward (SRV-111), made when there is none and used
+    again at every run: a contact at the tests' domain and an active member's pass, both marked
+    ``ghost``, with a key of its own. No account in the signer, no mail, no welcome, no
+    channel. The register leaves ghosts out of every list (register._all), so it is in no
+    Members list, directory, count, mention picker, relay allow list, mail or push.
+    → ``{"role", "key", "pubkey", "partner", "email", "name"}``."""
+    if role not in GHOSTS:
+        raise ValueError("unknown")
+    if not own(svc) or not hasattr(svc.odoo, "ghosts"):
+        raise Skip("Tests need the belfry's own register.")
+    from . import personas
+    from .nostr import hex_to_npub
+
+    key = ghost_key(svc, role)
+    pubkey = key.public_key_xonly.format().hex()
+    email, name = f"ghost-{role}@{DOMAIN}", GHOSTS[role]
+    found = next((g for g in svc.odoo.ghosts() if g["role"] == role), None)
+    vals = {
+        "tier": "member",
+        "state": "active",
+        "ghost": role,
+        "keycast_pubkey": pubkey,
+        "npub": hex_to_npub(pubkey),
+        "date_end": "2099-12-31",
+    }
+    if found is None:
+        pid = svc.odoo.create("res.partner", {"name": name, "email": email, "ghost": role})
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        svc.odoo.create("belfry.pass", {"partner_id": pid, "date_start": today, **vals})
+        log.info("tests: made the ghost %s", role)
+    else:
+        pid = found["partner"]
+        row = svc.odoo.read_one("belfry.pass", found["pass"], ["state", "keycast_pubkey"]) or {}
+        if row.get("state") != "active" or row.get("keycast_pubkey") != pubkey:
+            svc.odoo.write("belfry.pass", [found["pass"]], vals)
+    personas.forget()  # hidden wherever a persona is, from now
+    return {
+        "role": role,
+        "key": key,
+        "pubkey": pubkey,
+        "partner": pid,
+        "email": email,
+        "name": name,
+    }
+
+
+def ghosts(svc: Any) -> list[dict[str, Any]]:
+    """The ghost people this belfry has (``belfry tests ghosts``)."""
+    if not own(svc) or not hasattr(svc.odoo, "ghosts"):
+        return []
+    return [g for g in svc.odoo.ghosts() if g.get("role") in GHOSTS]
+
+
+def ghosts_remove(svc: Any) -> int:
+    """Take the ghost people away (``belfry tests ghosts remove``); the next test that needs
+    one makes it again. Returns how many went."""
+    if not own(svc) or not hasattr(svc.odoo, "ghosts_remove"):
+        return 0
+    from . import personas
+
+    for g in svc.odoo.ghosts():
+        _acting.pop(str(g.get("pubkey") or ""), None)
+    gone = int(svc.odoo.ghosts_remove(DOMAIN))
+    personas.forget()
+    log.info("tests: %d ghost people removed", gone)
+    return gone
+
+
 def _clip(text: Any) -> str:
     return " ".join(str(text).split())[:WORDS_MAX]
 
@@ -145,6 +259,7 @@ class T:
         self.app, self.svc, self.client, self.name = app, svc, client, name
         self.steps: list[Step] = []
         self.watching: list[str] = []
+        self.acting: list[str] = []
         self.after: list[Callable[[], Awaitable[None]]] = []
         self.base = (svc.settings.public_url or "").rstrip("/")
 
@@ -163,6 +278,13 @@ class T:
         from coincurve import PrivateKey
 
         return PrivateKey()
+
+    async def ghost(self, role: str) -> dict[str, Any]:
+        """Act as the ghost member or the ghost steward until this test ends (SRV-111)."""
+        g = await self.do(ghost, self.svc, role)
+        _acting[g["pubkey"]] = role
+        self.acting.append(g["pubkey"])
+        return g
 
     async def do(self, fn: Callable[..., Any], *args: Any) -> Any:
         return await run_in_threadpool(fn, *args)
@@ -382,7 +504,37 @@ async def apply(t: T) -> None:
     await t.step("A wrong code is refused", wrong)
     await t.step("The right code stores the request", verify)
     await t.step("The visitor sees their request waiting", status)
+
+    def mine(got: dict[str, Any]) -> dict[str, Any] | None:
+        rows = got.get("applications") or []
+        return next((r for r in rows if r.get("motivation") == words), None)
+
+    async def steward_sees() -> str:
+        steward = await t.ghost("steward")
+        row = mine(expect(await t.call(steward["key"], "/api/applications", {}), 200))
+        if row is None:
+            raise Fail("A steward who is signed in does not get the request.")
+        if (row.get("email") or "").lower() != visitor or not row.get("verified"):
+            raise Fail("The steward gets the request without its proven address.")
+        form["request"] = row["id"]
+        return "Asked as the tests' ghost steward."
+
+    async def member_sees() -> str:
+        member = await t.ghost("member")
+        row = mine(expect(await t.call(member["key"], "/api/applications", {}), 200))
+        if row is None:
+            raise Fail("A member who is signed in does not see who asks to join.")
+        if "email" in row:
+            raise Fail("A member who is no steward gets the applicant's address.")
+        body = {"decide": form.get("request") or row["id"], "approve": True}
+        r = await t.call(member["key"], "/api/applications", body)
+        if r.status_code != 403:
+            raise Fail(f"A member's answer to the request was answered {r.status_code}.")
+        return "Asked as the tests' ghost member: no address, and no say."
+
     await t.step("The stewards have it in their list", listed)
+    await t.step("A steward who is signed in sees the request", steward_sees)
+    await t.step("A member sees it without the address and cannot answer it", member_sees)
 
 
 def _tester(svc: Any) -> dict[str, Any] | None:
@@ -557,6 +709,276 @@ async def tickets(t: T) -> None:
     await t.step("The test order is cancelled", cancel)
 
 
+GROUP_WAIT = 6.0  # seconds a step waits for the groups relay to show what was just written
+
+
+def _mail_raw(frm: str, to: str, subject: str, text: str, mid: str, refs: list[str]) -> bytes:
+    """An e-mail as a mail app writes it (plain text), answering REFS when there are some."""
+    import email.policy
+    import email.utils
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["From"] = frm
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = email.utils.formatdate(localtime=False)
+    msg["Message-ID"] = mid
+    if refs:
+        msg["In-Reply-To"] = refs[-1]
+        msg["References"] = " ".join(refs)
+    msg.set_content(text + "\n")
+    return msg.as_bytes(policy=email.policy.SMTP)
+
+
+async def mail(t: T) -> None:
+    """Outside e-mail reaches a group and the reply goes out (SRV-110). A closed group is made
+    for the run (``pod-tests-…``, its shared inbox on, the ghost steward its steward) and
+    removed at the end; the outsider is one of the tests' addresses, so its mail is kept by
+    the run. The mail comes in through the routes mail-in itself calls (``/internal/mail/*``)
+    and the reply leaves through ``mail.handle_mail`` (the checks, the provider's hand-over,
+    the card of what went out)."""
+    from . import events, followers
+    from . import mail as post
+
+    svc = t.svc
+    seen: dict[str, Any] = {}
+    hook = {"Authorization": f"Bearer {svc.settings.hook_token}"}
+
+    def need() -> str:
+        if not seen.get("channel"):
+            raise Skip("No group was made for the test.")
+        return str(seen["channel"])
+
+    async def until(fn: Callable[[], Any], words: str) -> Any:
+        end = time.monotonic() + GROUP_WAIT
+        while True:
+            got = await t.do(fn)
+            if got:
+                return got
+            if time.monotonic() > end:
+                raise Fail(words)
+            await asyncio.sleep(0.25)
+
+    def cards(channel: str) -> list[dict[str, Any]]:
+        relay, sign = seen["relay"]
+        return relay.query([{"kinds": [9], "#h": [channel], "limit": 50}], sign) or []
+
+    def card(channel: str, mid: str, client: str) -> dict[str, Any] | None:
+        for e in cards(channel):
+            if post.tag(e, "message-id") == mid and post.tag(e, "client") == client:
+                return e
+        return None
+
+    def remove(channel: str) -> bool:
+        events.forget_reads()
+        return events.publish(svc, 9008, [["h", channel]])
+
+    async def tidy() -> None:  # whatever happened, the test's group does not stay
+        if seen.get("channel"):
+            await t.do(remove, seen.pop("channel"))
+
+    async def made() -> str:
+        if not svc.settings.hook_token or not await t.do(post.enabled, svc):
+            raise Skip("Not set up: this belfry takes no e-mail (MAIL_IN).")
+        got = await t.do(followers._relay, svc)
+        if got is None:
+            raise Skip("Not set up: this belfry has no groups relay.")
+        relay, sign = seen["relay"] = got
+        steward = seen["steward"] = await t.ghost("steward")
+        channel = GHOST_GROUP + secrets.token_hex(3)
+        seen["address"] = f"{channel}@{post.domain(svc)}"
+
+        def make() -> None:
+            followers._publish(relay, sign, 9007, [["h", channel], ["closed"]])
+            followers._publish(
+                relay,
+                sign,
+                9002,
+                [
+                    ["h", channel],
+                    ["name", "Tests: e-mail"],
+                    ["about", "Made by the belfry's own tests for one run. It goes right away."],
+                    ["closed"],
+                ],
+            )
+            followers._publish(
+                relay,
+                sign,
+                9000,
+                [["h", channel], ["p", steward["pubkey"], "admin"], ["role", "admin"]],
+            )
+            events.forget_reads()
+
+        await t.do(make)
+        seen["channel"] = channel  # from here on it is removed, whatever happens
+        await until(lambda: post.channel_exists(svc, channel), "The group did not appear.")
+        if not await t.do(post.set_inbox, svc, channel, True):
+            raise Fail("The group's shared inbox could not be turned on.")
+
+        def runs() -> bool:
+            events.forget_reads()
+            return steward["pubkey"] in post.group_admins(svc, channel)
+
+        await until(runs, "The tests' steward was not made the group's steward.")
+        return "A closed group with a shared inbox; the tests' ghost steward runs it."
+
+    async def known() -> None:
+        need()
+        r = await t.client.post(
+            t.base + "/internal/mail/rcpt", json={"address": seen["address"]}, headers=hook
+        )
+        got = expect(r, 200)
+        if got.get("code") != 250:
+            raise Fail(f"The belfry answered {got.get('code')} for the group's address.")
+
+    async def send(raw: bytes) -> None:
+        r = await t.client.post(
+            t.base + "/internal/mail/data",
+            content=raw,
+            headers={
+                **hook,
+                "x-rcpt": seen["address"],
+                "x-mail-from": seen["outsider"],
+                "x-peer": "127.0.0.1",
+                "x-helo": DOMAIN,
+            },
+        )
+        got = expect(r, 200)
+        if got.get("code") != 250:
+            raise Fail(_clip(f"The belfry answered {got.get('code')}: {got.get('message')}"))
+
+    async def arrives() -> None:
+        need()
+        seen["outsider"] = t.person()
+        seen["first"] = f"<{secrets.token_hex(8)}.1@{DOMAIN}>"
+        await send(
+            _mail_raw(
+                f"Test Sender <{seen['outsider']}>",
+                seen["address"],
+                "A question from outside",
+                "An e-mail written by the belfry's own tests. It is removed right away.",
+                seen["first"],
+                [],
+            )
+        )
+
+    async def shown() -> str:
+        channel = need()
+        e = await until(
+            lambda: card(channel, seen["first"], "belfry-mail"),
+            "The e-mail is not in the group.",
+        )
+        if post.tag(e, "mail-from") != seen["outsider"]:
+            raise Fail("The card does not say who the e-mail is from.")
+        if e.get("pubkey") != sign_key():
+            raise Fail("The card was not posted by the belfry's groups key.")
+        seen["card"] = e["id"]
+        return "As a card by the belfry, from an unproven sender."
+
+    def sign_key() -> str:
+        from . import checkin
+
+        return checkin.groups_pubkey(svc)
+
+    async def reply() -> str:
+        need()
+        steward = seen["steward"]
+        raw = _mail_raw(
+            f"Tests <{seen['address']}>",
+            seen["outsider"],
+            "Re: A question from outside",
+            "An answer written by the belfry's own tests.",
+            f"<{secrets.token_hex(8)}.2@{post.domain(svc)}>",
+            [seen["first"]],
+        )
+        rumor = {
+            "id": secrets.token_hex(32),
+            "kind": post.MAIL,
+            "pubkey": steward["pubkey"],
+            "created_at": int(time.time()),
+            "content": raw.decode(),
+            "tags": [
+                ["mail-from", seen["address"]],
+                ["rcpt-to", seen["outsider"]],
+                ["e", seen.get("card") or ""],
+            ],
+        }
+        before = len(mailer.caught(seen["outsider"]))
+        got = await t.do(
+            lambda: post.handle_mail(
+                svc, steward["pubkey"], rumor, rumor["id"], encrypted=True, quiet=True
+            )
+        )
+        if not got or not 200 <= got[0] < 300:
+            raise Fail(_clip(f"The reply was refused: {got[0]} {got[1]}" if got else "Not sent."))
+        out = await t.mail(seen["outsider"], after=before)
+        if post.address_of(out["From"]) != seen["address"]:
+            raise Fail("The reply did not leave from the group's own address.")
+        if seen["outsider"] not in str(out["To"] or "").lower():
+            raise Fail("The reply is not addressed to the person who wrote.")
+        if str(out["In-Reply-To"] or "").strip() != seen["first"]:
+            raise Fail("The reply does not say which e-mail it answers (In-Reply-To).")
+        if seen["first"] not in str(out["References"] or ""):
+            raise Fail("The reply does not carry the e-mail it answers in References.")
+        seen["second"] = str(out["Message-ID"] or "").strip()
+        return "From the group's address, to the sender, as an answer to their e-mail."
+
+    async def went() -> None:
+        channel = need()
+        if not seen.get("second"):
+            raise Skip("No reply went out.")
+        e = await until(
+            lambda: card(channel, seen["second"], "belfry-mail-out"),
+            "What went out is not in the group.",
+        )
+        seen["sent"] = e["id"]
+
+    async def follow_up() -> str:
+        channel = need()
+        if not seen.get("second"):
+            raise Skip("No reply went out.")
+        third = f"<{secrets.token_hex(8)}.3@{DOMAIN}>"
+        refs = [seen["first"], seen["second"]]
+        await send(
+            _mail_raw(
+                f"Test Sender <{seen['outsider']}>",
+                seen["address"],
+                "Re: A question from outside",
+                "A second e-mail from the same sender, written by the belfry's own tests.",
+                third,
+                refs,
+            )
+        )
+        e = await until(
+            lambda: card(channel, third, "belfry-mail"), "The second e-mail is not in the group."
+        )
+        named = post.tag(e, "references").split()
+        if seen["first"] not in named or seen["second"] not in named:
+            raise Fail("The second e-mail does not name the e-mails it follows.")
+        root = await t.do(post.thread_of, svc, channel, refs)
+        if root is None or root.get("id") != seen.get("sent"):
+            raise Fail("The second e-mail is not found under the reply it answers.")
+        return "It names the first e-mail and the reply: one thread."
+
+    async def removed() -> str:
+        channel = need()
+        seen.pop("channel")
+        if not await t.do(remove, channel):
+            raise Fail("The test's group could not be removed: look for it in the chat.")
+        return "Its messages go with it."
+
+    t.after.append(tidy)
+    await t.step("A group with its own address is made for the test", made)
+    await t.step("The belfry takes mail for the group's address", known)
+    await t.step("An e-mail from outside is taken", arrives)
+    await t.step("It shows in the group as an e-mail", shown)
+    await t.step("A reply as the group leaves for the sender", reply)
+    await t.step("What went out shows in the group", went)
+    await t.step("The sender's answer lands in the same thread", follow_up)
+    await t.step("The test's group is removed", removed)
+
+
 TESTS: dict[str, dict[str, Any]] = {
     "follow": {
         "title": "Anyone can subscribe to public updates",
@@ -581,6 +1003,15 @@ TESTS: dict[str, dict[str, Any]] = {
         "about": "The public events, asking for a place, and a tester's order through the "
         "test environment (Stripe's test mode, the test Odoo): no real money.",
         "run": tickets,
+    },
+    "mail": {
+        "title": "Outside e-mail reaches a group and the reply goes out",
+        "short": "E-mail with the outside",
+        "line": "Someone outside writes to a group; the group answers by e-mail",
+        "about": "A group made for the run takes an e-mail from outside as a card, its "
+        "steward's reply leaves from the group's address as an answer to it, and the "
+        "sender's next e-mail lands in the same thread. No real mailbox gets anything.",
+        "run": mail,
     },
 }
 
@@ -719,6 +1150,8 @@ async def _clean(t: T) -> None:
             )
         )
     finally:
+        for pubkey in t.acting:
+            _acting.pop(pubkey, None)
         for address in t.watching:
             mailer.unwatch(address)
 
@@ -737,14 +1170,33 @@ async def _described(app: Any, svc: Any, name: str, spec: dict[str, Any], by: st
         return Result(name, SKIPPED, [Step("The test agent runs it", SKIPPED, words)], 0, at, by)
 
 
+def _longest(svc: Any, spec: dict[str, Any]) -> float:
+    """How long a test may take at most, for a run that has only so much time."""
+    if spec.get("kind") == "default":
+        return 30.0
+    from . import testagent
+
+    if spec.get("agent") == BELFRY_AGENT:
+        return testagent._limit(svc, "tests_agent_seconds", testagent.SECONDS) + 30
+    return testagent._limit(svc, "tests_agent_wait", testagent.WAIT) + 10
+
+
 async def run(
-    app: Any, names: list[str] | None = None, by: str = "", before: str = ""
+    app: Any,
+    names: list[str] | None = None,
+    by: str = "",
+    before: str = "",
+    budget: float | None = None,
+    left_out: list[str] | None = None,
 ) -> list[Result]:
     """Run the tests NAMES (all of them when none), one after the other; each result is kept
-    and posted as a message in its thread. One run at a time: [] when one is going on."""
+    and posted as a message in its thread. One run at a time: [] when one is going on.
+    BUDGET (seconds, the runs around a deploy): a test that may take longer than what is left
+    is not started; its name goes into LEFT_OUT."""
     if running():
         return []
     svc = app.state.services
+    t0 = time.monotonic()
     _running.update(at=time.time(), names=["…"], all=[], by=by, started=int(time.time()))
     out: list[Result] = []
     try:
@@ -756,12 +1208,17 @@ async def run(
         # what a run that stopped halfway left (the service restarted under it)
         await run_in_threadpool(forget, svc)
         for name in names:
+            if budget is not None and time.monotonic() - t0 + _longest(svc, sp[name]) > budget:
+                if left_out is not None:
+                    left_out.append(name)
+                _running["names"] = [n for n in _running["names"] if n != name]
+                continue
             _running["at"] = time.time()
             if sp[name]["kind"] == "default":
                 res = await _one(app, svc, name, by or "the belfry")
             else:
                 res = await _described(app, svc, name, sp[name], by or "the belfry")
-            res.title, res.before = sp[name]["title"], before if before in BEFORE else ""
+            res.title, res.before = sp[name]["title"], before if before in (*GATES, AFTER) else ""
             try:
                 await run_in_threadpool(record, svc, res, sp[name])
             except Exception:  # noqa: BLE001 — the result is returned whatever the record
@@ -791,10 +1248,16 @@ async def _started(app: Any, names: list[str] | None, by: str) -> None:
 
 
 def wanted_before(svc: Any, what: str) -> bool:
-    """Whether the tests run before WHAT (TESTS_BEFORE: both unless the belfry says otherwise;
-    ``off`` for none)."""
+    """Whether the tests run around WHAT (setting TESTS_BEFORE, read as the text the
+    environment gives: words apart by spaces or commas, any case). ``website``: before a new
+    version of the website; ``update``: before ``belfry update``; ``deploy``: before and after
+    a ``belfry apply`` that brings other code. ``all``: the three. ``off``, or nothing: none.
+    A value written before ``deploy`` existed ("website update") means what it meant."""
     raw = str(getattr(svc.settings, "tests_before", "") or "")
-    return what in BEFORE and what in {w.strip() for w in raw.replace(",", " ").split()}
+    words = {w.strip().lower() for w in raw.replace(",", " ").split()}
+    if "off" in words:
+        return False
+    return what in GATES and (what in words or "all" in words)
 
 
 def blocking(svc: Any, name: str) -> bool:
@@ -817,7 +1280,7 @@ def allow(svc: Any, what: str, now: float | None = None, by: str = "") -> int:
     """A steward goes ahead anyway (``belfry tests allow website|update``, or the console's
     "Update anyway"): the next WHAT, within ALLOW_SECONDS, is not stopped by a failed test.
     Used once. Returns until when. BY (a partner's id, or "the server") is logged."""
-    if what not in BEFORE:
+    if what not in GATES:
         raise ValueError("unknown")
     until = int(time.time() if now is None else now) + ALLOW_SECONDS
 
@@ -852,13 +1315,17 @@ def stopped(svc: Any, data: dict[str, Any] | None = None) -> dict[str, dict[str,
 
 def blocked_words(svc: Any, what: str, names: list[str]) -> str:
     """What a stopped update or website version says (fixed words and the tests' own titles)."""
-    thing = "the website was not updated" if what == "website" else "the update did not start"
+    thing = {
+        "website": "the website was not updated",
+        "deploy": "the new code was not applied",
+    }.get(what, "the update did not start")
     sp = specs(svc)
     titles = "; ".join(f"“{sp[n]['title']}”" for n in names if n in sp)
     host = httpx.URL(getattr(svc.settings, "console_url", "") or "").host or "belfry.<domain>"
     return (
         f"The belfry's tests failed, so {thing}: {titles}. See {host}/tests for what failed. "
         f"To go ahead anyway, a steward runs on the server: belfry tests allow {what}"
+        + (" (or: belfry apply --anyway)" if what == DEPLOY else "")
     )
 
 
@@ -887,13 +1354,24 @@ async def gate(app: Any, what: str) -> dict[str, Any]:
     svc = app.state.services
     if not wanted_before(svc, what):
         return out
+    left: list[str] = []
     try:
-        got = await run(app, None, BY[what], before=what)
+        got = await run(
+            app,
+            None,
+            BY[what],
+            before=what,
+            budget=DEPLOY_SECONDS if what == DEPLOY else None,
+            left_out=left,
+        )
     except Exception:  # noqa: BLE001 — a broken runner is not a failed test
         log.exception("tests: the run before %s stopped", what)
         return out
     failed = [r.name for r in got if r.status == FAILED]
     out["ran"] = bool(got)
+    if what == DEPLOY:
+        out["results"] = [r.public() for r in got]
+        out["not_run"] = left
     if not got:
         return out
     hard = [n for n in failed if await run_in_threadpool(blocking, svc, n)]
@@ -909,6 +1387,118 @@ async def gate(app: Any, what: str) -> dict[str, Any]:
         out["message"] = await run_in_threadpool(blocked_words, svc, what, hard)
         log.warning("tests: before %s: stopped by %s", what, ", ".join(hard))
     return out
+
+
+# ── right after a deploy ────────────────────────────────────────────────────────────────────
+def after_words(svc: Any, names: list[str]) -> str:
+    sp = specs(svc)
+    titles = "; ".join(f"“{sp[n]['title']}”" for n in names if n in sp)
+    host = httpx.URL(getattr(svc.settings, "console_url", "") or "").host or "belfry.<domain>"
+    return (
+        f"The belfry runs its new code, and its tests fail on it: {titles}. Nothing was "
+        f"undone. See {host}/tests for what failed."
+    )
+
+
+def _tell_after(svc: Any, names: list[str]) -> bool:
+    """One mail to the belfry's admins: the tests that fail on the code just applied."""
+    from . import agentrequests
+
+    try:
+        to = [a["email"] for a in agentrequests.admins(svc) if a.get("email")]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("tests: admins not readable: %s", type(exc).__name__)
+        return False
+    if not to:
+        return False
+    community = getattr(svc.settings, "community_name", "") or "your belfry"
+    sp = specs(svc)
+    lines = [
+        f"• {sp[n]['title']}" + (" (blocking)" if blocking(svc, n) else "")
+        for n in names
+        if n in sp
+    ]
+    console = (getattr(svc.settings, "console_url", "") or "").rstrip("/")
+    try:
+        m = getattr(svc.odoo, "mailer", None) or mailer.Mailer(svc.settings)
+        return bool(
+            m.send(
+                to,
+                f"{community}: tests fail after the last update of the belfry",
+                [
+                    "The belfry was just updated to new code. Its own tests ran again right "
+                    "after, and these failed:",
+                    "\n".join(lines),
+                    "Nothing was undone: the belfry runs the new code. Each run is a message "
+                    "in the stewards' channel “Tests”, with the step that failed.",
+                ],
+                button=(console + "/tests", "Open the tests") if console else None,
+                footer="You get this because you are an admin of " + community + ".",
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("tests: the e-mail to the admins failed: %s", type(exc).__name__)
+        return False
+
+
+async def after(app: Any) -> dict[str, Any]:
+    """Right after a ``belfry apply`` that brought other code (SRV-114): every test runs again,
+    on the new code, and is recorded ("run by the belfry, after a deploy"). Nothing is ever
+    undone. Tests that fail (blocking or not) are told to the stewards, once: one mail to the
+    admins, the runs' own messages in ``tests``, and a row on the console's Status until a
+    later run after a deploy passes. → ``{"ran", "failed": [names], "not_run", "results",
+    "message"}``."""
+    out: dict[str, Any] = {"ran": False, "failed": [], "not_run": [], "results": []}
+    svc = app.state.services
+    if not wanted_before(svc, DEPLOY):
+        return out
+    left: list[str] = []
+    try:
+        got = await run(app, None, BY[AFTER], before=AFTER, budget=DEPLOY_SECONDS, left_out=left)
+    except Exception:  # noqa: BLE001 — a broken runner is not a failed test
+        log.exception("tests: the run after a deploy stopped")
+        return out
+    out.update(ran=bool(got), not_run=left, results=[r.public() for r in got])
+    if not got:
+        return out
+    failed = [r.name for r in got if r.status == FAILED]
+    out["failed"] = failed
+
+    def note(data: dict[str, Any]) -> None:
+        if failed:
+            data["after"] = {"names": list(failed), "at": int(time.time())}
+        else:
+            data.pop("after", None)
+
+    await run_in_threadpool(change, svc, note)
+    if failed:
+        out["message"] = await run_in_threadpool(after_words, svc, failed)
+        log.warning("tests: after a deploy: failed: %s", ", ".join(failed))
+        out["told"] = await run_in_threadpool(_tell_after, svc, failed)
+    return out
+
+
+def status_rows(svc: Any) -> list[dict[str, Any]]:
+    """A row for the console's Status while tests fail on the code applied last (the run
+    right after a deploy), none otherwise."""
+    try:
+        got = stored(svc).get("after")
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(got, dict) or not isinstance(got.get("names"), list) or not got["names"]:
+        return []
+    sp = specs(svc)
+    titles = ", ".join(sp[n]["short"] for n in got["names"] if n in sp) or "a test"
+    return [
+        {
+            "name": "Tests",
+            "up": False,
+            "ms": 0,
+            "detail": "failing since the update of "
+            + time.strftime("%d %b %H:%M UTC", time.gmtime(int(got.get("at") or 0)))
+            + f": {titles}",
+        }
+    ]
 
 
 async def before(svc: Any, what: str) -> dict[str, Any] | None:
@@ -1114,29 +1704,81 @@ def thread_url(svc: Any, thread: str) -> str:
 # ── the command line ────────────────────────────────────────────────────────────────────────
 SERVICE = "http://127.0.0.1:8100"  # the running service, from inside its own container
 CLI_WAIT = 3600  # a run with agents' tests takes minutes
+DEPLOY_WAIT = 300  # around a deploy the command gives up after five minutes (and stops nothing)
 
 
-def _ask(settings: Any, path: str, body: dict[str, Any]) -> httpx.Response | None:
+def _ask(
+    settings: Any, path: str, body: dict[str, Any], wait: float = CLI_WAIT
+) -> httpx.Response | None:
     try:
         return httpx.post(
             SERVICE + path,
             json=body,
             headers={"Authorization": f"Bearer {settings.hook_token}"},
-            timeout=CLI_WAIT,
+            timeout=wait,
         )
     except httpx.HTTPError as exc:
         print(f"the service did not answer: {type(exc).__name__}")
         return None
 
 
-def cli(settings: Any, action: str, names: list[str], why: str = "") -> int:
-    """``belfry tests`` / ``belfry tests run [NAME…]`` / ``belfry tests allow website|update``:
-    everything happens in the running service (its mails are caught there); this only asks and
-    prints. Exit 1: a test failed; 2: could not be asked; 3 (with ``--before``): a blocking test
-    failed, the caller stops."""
+def _print(results: list[dict[str, Any]]) -> None:
+    for res in results:
+        title = res.get("title") or (TESTS.get(res["name"]) or {}).get("title") or res["name"]
+        print(f"{SAID.get(res['status'], '?'):8} {title} ({res['seconds']:.1f} s)")
+        if res.get("said"):
+            print(f"  {res['said']}")
+        for s in res.get("steps") or []:
+            words = f": {s['words']}" if s.get("words") else ""
+            print(f"  {MARK.get(s['status'], '?')} {s['title']}{words}")
+
+
+def cli(settings: Any, action: str, names: list[str], why: str = "", then: str = "") -> int:
+    """``belfry tests`` / ``belfry tests run [NAME…]`` / ``belfry tests allow
+    website|update|deploy`` / ``belfry tests ghosts [remove]``: everything happens in the
+    running service (its mails are caught there); this only asks and prints. Exit 1: a test
+    failed; 2: could not be asked; 3 (with ``--before``): a blocking test failed, the caller
+    stops. ``--after deploy``: the run right after a deploy; exit 0 whatever failed (nothing
+    is undone; the stewards are told)."""
+    if action == "ghosts":
+        if names not in ([], ["remove"]):
+            print("usage: belfry tests ghosts [remove]")
+            return 2
+        r = _ask(settings, "/internal/tests/ghosts", {"remove": names == ["remove"]})
+        if r is None or r.status_code != 200:
+            return 2
+        got = r.json()
+        if names:
+            print(
+                f"{got.get('removed', 0)} ghost people removed. "
+                "A test that needs one makes it again."
+            )
+            return 0
+        rows = got.get("ghosts") or []
+        if not rows:
+            print("No ghost people yet: a test that needs one makes it.")
+        for g in rows:
+            print(f"{g['role']:8} {g['name']} (seen by nobody; remove: belfry tests ghosts remove)")
+        return 0
+    if then:
+        r = _ask(settings, "/internal/tests/run", {"after": then}, DEPLOY_WAIT)
+        if r is None or r.status_code != 200:
+            return 2
+        got = r.json()
+        _print(got.get("results") or [])
+        if got.get("not_run"):
+            print("Not run, for lack of time: " + ", ".join(got["not_run"]))
+        if got.get("failed"):
+            print(got.get("message") or "Tests failed after the deploy.")
+            print(
+                "The stewards were told."
+                if got.get("told")
+                else "The stewards could not be mailed."
+            )
+        return 0
     if action == "allow":
-        if len(names) != 1 or names[0] not in BEFORE:
-            print("usage: belfry tests allow website|update")
+        if len(names) != 1 or names[0] not in GATES:
+            print("usage: belfry tests allow website|update|deploy")
             return 2
         r = _ask(settings, "/internal/tests/allow", {"what": names[0]})
         if r is None or r.status_code != 200:
@@ -1149,7 +1791,12 @@ def cli(settings: Any, action: str, names: list[str], why: str = "") -> int:
         print("Tests described in words are listed in the console.")
         print("Run them: belfry tests run [NAME…]. Results: belfry.<domain>/tests")
         return 0
-    r = _ask(settings, "/internal/tests/run", {"tests": names, "before": why})
+    r = _ask(
+        settings,
+        "/internal/tests/run",
+        {"tests": names, "before": why},
+        DEPLOY_WAIT if why == DEPLOY else CLI_WAIT,
+    )
     if r is None:
         return 2
     if r.status_code != 200:
@@ -1158,14 +1805,9 @@ def cli(settings: Any, action: str, names: list[str], why: str = "") -> int:
         return 2
     got = r.json()
     results = got.get("results") or []
-    for res in results:
-        title = res.get("title") or (TESTS.get(res["name"]) or {}).get("title") or res["name"]
-        print(f"{SAID.get(res['status'], '?'):8} {title} ({res['seconds']:.1f} s)")
-        if res.get("said"):
-            print(f"  {res['said']}")
-        for s in res.get("steps") or []:
-            words = f": {s['words']}" if s.get("words") else ""
-            print(f"  {MARK.get(s['status'], '?')} {s['title']}{words}")
+    _print(results)
+    if got.get("not_run"):
+        print("Not run, for lack of time: " + ", ".join(got["not_run"]))
     if why:
         if got.get("allowed"):
             print("A steward allowed it: going ahead although tests failed.")
@@ -1201,4 +1843,11 @@ __all__ = [
     "quiet",
     "thread_url",
     "ghost_tester",
+    "ghost",
+    "ghosts",
+    "ghosts_remove",
+    "acting",
+    "ghost_group",
+    "after",
+    "status_rows",
 ]
