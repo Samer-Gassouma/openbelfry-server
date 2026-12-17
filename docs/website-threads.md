@@ -44,7 +44,8 @@ thread. Clear it when the session's key is dropped (logout), not before.
 ## 3. An application, in order
 
 1. **Apply.** The site posts `POST /events/<d>/apply {"ticket", "agreed"?, "client_id"}`
-   (§9). The library does not apply. The answer carries `application`, `thread` (`pod-apply-…`)
+   (§9). The library does not apply. `client_id` is 8–64 characters of `[A-Za-z0-9-]` only (no colon, no
+   underscore); a UUID fits. The same rule holds for every call that takes one (retries.md). The answer carries `application`, `thread` (`pod-apply-…`)
    and `hosts` (`pod-hosts-…`). No answers go in that call.
 2. **The form.** `GET /events/<link>` → `questions` (the parsed form `{id, author, d, coord, at,
    fields}`, or null) and the ticket's `prompt`. The ticket's prompt is answered under the field
