@@ -71,6 +71,36 @@ def _groups_key(settings: Any) -> dict[str, str]:
     return {"pubkey": pk, "npub": hex_to_npub(pk)} if pk else {}
 
 
+_relay_self: dict[str, Any] = {"at": 0.0, "key": ""}
+
+
+def groups_relay_self(settings: Any) -> str:
+    """The key the groups relay signs its group metadata (39000–39003) with: `self` of its own
+    NIP-11, read over the internal address and kept an hour ("" when it can't be read: tried
+    again a minute later). In belfry.json because a website can't read the relay's NIP-11 from
+    a browser (no CORS there), and its threads library checks member lists against this key."""
+    import re
+    import time
+
+    import httpx
+
+    now = time.monotonic()
+    if _relay_self["at"] and now - _relay_self["at"] < (3600 if _relay_self["key"] else 60):
+        return str(_relay_self["key"])
+    key = ""
+    url = (getattr(settings, "groups_api_url", "") or "").rstrip("/")
+    if url:
+        try:
+            r = httpx.get(url, headers={"Accept": "application/nostr+json"}, timeout=3.0)
+            got = r.json().get("self") if r.status_code == 200 else None
+            if isinstance(got, str) and re.fullmatch(r"[0-9a-f]{64}", got):
+                key = got
+        except Exception as exc:  # noqa: BLE001 — left out; apps read the relay themselves
+            log.info("belfry.json: groups relay self not read: %s", type(exc).__name__)
+    _relay_self.update(at=now, key=key)
+    return key
+
+
 def _redirects(settings: Any) -> list[str]:
     from . import domains
 
@@ -624,6 +654,9 @@ def register(app: FastAPI) -> None:
 
             if events_mod.threads_here(services):
                 doc["event_applications"] = "thread"
+                me = await run_in_threadpool(groups_relay_self, services.settings)
+                if me:
+                    doc["groups_relay_self"] = me
         except Exception as exc:  # noqa: BLE001
             log.warning("belfry.json: event applications unknown: %s", exc)
         # personas (ONB-98): apps leave these keys out unless a steward turned Show personas on
