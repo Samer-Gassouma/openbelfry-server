@@ -437,7 +437,7 @@ PREVIEW_PATHS = re.compile(
     # session made there is not the real site's. Still never a comment, an edit or a join
     r"|login/start|login/verify|site/me|site/profile|site/logout|site/notifications"
     # the session's own applications (eventthreads.py, read only): "My application" on a preview
-    r"|me/applications"
+    r"|me/applications|events/[^/]+/application"
     # people's profile pages (villagers.py): the public list and one profile (read only)
     r"|villagers|villagers/[^/]+)$"
 )
