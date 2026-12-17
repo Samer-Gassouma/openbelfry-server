@@ -319,3 +319,27 @@ home.
   We should trust by default as a general rule." Web first.
 - **CH-107** [all] A new to-do starts on nobody. Deleting a to-do stays with its author and the
   place's stewards (editing is everyone's, CH-106). Owner, 2026-12-17.
+- **CH-108** [all] A to-do's description is its own field: one `["description", <text>]` tag (at most 2000 characters, the first such tag counts) on
+  the 2100 and on each 1010 version (absent = none), as the iPhone app already writes it. Owner,
+  2026-12-17: "Description field". Moving a to-do waits for a proper design.
+- **CH-109** [all] A to-do can be moved to another place (a channel, a group, a private
+  conversation, or to nobody's: a personal to-do). Owner, 2026-12-17: "Go with your proposal for
+  moving todos. Once moved we shouldn't be able to add new comments on it on its old location."
+  - It stays the same to-do: title, description, files, due date, who is on it and whether it is
+    done come along, and every link to it opens it in its new place for those who can read that
+    place.
+  - In the old place a line stays, "moved to <place>", with the old comments readable there and
+    nothing more: no new comment, no edit, no claim, no tick. Apps show no composer there, and
+    ignore any comment or change dated after the move.
+  - New activity happens in the new place. The old comments are not copied.
+  - Anyone who may do the to-do (CH-106) and may write in the new place may move it.
+  - Moving out of an encrypted conversation asks first: "This to-do will leave this encrypted
+    conversation. People in <place> will be able to read it." The old comments stay encrypted
+    where they were.
+  - Wire (no new kind): in the new place a kind 2100 with everything of the latest version plus
+    `["moved-from", <old place, "" for a personal to-do>, <the to-do's first id>]`; in the old
+    place a kind 2101 with status `moved` and `["moved-to", <new place>, <the new 2100's id>]`,
+    left out naming the place when the old place's readers may not all know it exists (a private
+    conversation or private group: `["moved-to", "", ""]`, the line then reads "moved"). The new
+    2100 is sent first; the old place's 2101 is the authority there and is retried from the
+    outbox. A to-do moved twice keeps the FIRST id in `moved-from`. Web first; the phones later.

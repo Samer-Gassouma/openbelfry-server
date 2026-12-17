@@ -49,6 +49,7 @@ SKILLS = {
     "todos": "belfry-todos",
     "watch": "belfry-watch",
     "messages": "belfry-messages",
+    "tests": "belfry-tests",
 }
 
 
@@ -611,6 +612,9 @@ def register(app: FastAPI) -> None:
             run = await run_in_threadpool(belfryagents.run_keys, services)
             if run:
                 doc["agents_run"] = run
+                # what each runs on (MSG-110): the lock sheet names it under the agent's name
+                held = await run_in_threadpool(belfryagents.run_models, services)
+                doc["agents_run_models"] = {k: held[k] for k in run if k in held}
         except Exception as exc:  # noqa: BLE001
             log.warning("belfry.json: agents_run unknown: %s", exc)
         # personas (ONB-98): apps leave these keys out unless a steward turned Show personas on

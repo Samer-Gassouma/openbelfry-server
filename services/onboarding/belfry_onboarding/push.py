@@ -578,6 +578,10 @@ class Watcher:
             return self.dm(e, gap=DM_GAP if e.get("kind") == ENC_MSG else 0.0)
         if e.get("created_at", 0) < self.clock() - MAX_AGE:
             return []
+        from . import selftests
+
+        if selftests.ghost_group(_tag(e, "h")):
+            return []  # a channel the belfry's own tests made for one run: nobody is told
         if e.get("kind") == ENC_MSG:
             return [] if silent else self.encrypted(e)
         if e.get("kind") in (9, 1111):

@@ -211,7 +211,7 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   Built on the server 2026-12-17: any ticket whose holder is asked something (the event's
   questions, or the ticket's own `prompt`), free and joined tickets included; the same thread as
   an application's, one per person and event; the checkout names the thread, the answers never
-  pass through the belfry. → docs/event-applications.md §4b, docs/sales.md §19
+  pass through the belfry. → docs/event-applications.md §4b, docs/sales.md §20
 - **EV-75** [all] Discount codes (EV-73), the lead's choices the owner approved with the boards
   (2026-12-16): the code field sits in a "Your order" step between Buy and payment; no code on a
   ticket the hosts must approve; a paused code tells the buyer "This code is paused"; when a buyer
@@ -225,8 +225,11 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   PDF invoice itself (setup: a Cc e-mail address, a preview), or (2) Odoo (setup: the Odoo
   connection, a preview). Owner, 2026-12-16: "Show instead different options for invoicing:
   Generate a PDF invoice (setup -> cc email address, preview) / Use Odoo (setup -> odoo
-  connection settings, preview)". Today only Odoo makes invoices; without it the buyer gets a
-  receipt (docs/sales.md §11). Boards first; not built.
+  connection settings, preview)". Built 2026-12-17, server and console (docs/sales.md §19,
+  SRV-115…119): Plugins → Invoicing, per environment, with the seller's details, the copy
+  address and a preview of the PDF invoice; the Odoo choice links to the Odoo connection (no
+  preview of an Odoo invoice). With neither chosen and no Odoo, the buyer gets a receipt as
+  before (docs/sales.md §11). The page follows the console's existing pages: no board yet.
 
 ## Applications (owner, 2026-12-15, said to the lead)
 

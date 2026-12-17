@@ -342,5 +342,95 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   themselves before an update and before a website publish, and by hand; each test has a
   "blocking" option (on by default, set when making or editing it): a failed blocking test stops
   the update or publish, a failed non-blocking one only warns.
+  Owner, 2026-12-17 (second answers): the `tests` channel is closed, not encrypted; a test's
+  visitors are ghosts like personas (the apply test never posts a real request members see); the
+  ticket test may create its own tester when the belfry has none; a skipped test never blocks;
+  only stewards may let an update or publish go past a failed blocking test; the test agent
+  (browser, screenshots, tests described in words) is built now. The gate is on at
+  opensourcevillage.org, votc.commonshub.dev and openbelfry.org first.
+  Built 2026-12-17 (docs/tests.md §5, §8): the console page to the boards; "Update anyway" /
+  "Publish anyway" for stewards on the stopped state (asks first; logged with who); described
+  tests kept in the register with their thread; the belfry's test agent (OpenRouter key of the
+  steward who added the test, a headless browser in the optional `tests-browser` container,
+  hard limits per run, own domains only, never a real order); a steward's own agent asked in
+  the thread (skills/belfry-tests, `POST /api/v1/tests/mailbox`).
 - **SRV-98** [server] (EV-77) The invoice Cc gets invoices only: a copy of exactly what the buyer
   receives. Owner, 2026-12-17.
+- **SRV-99** [server] (EV-77) PDF invoices are for every buyer, people and companies; the logo on
+  them is the belfry's logo. Owner, 2026-12-17.
+- **SRV-100** [server] Airtable is an app a belfry admin adds on the console's Apps page
+  (`features.py` `airtable`). Without it, every Airtable page, form and endpoint answers 404 and
+  the round does nothing. Own register only (409 `unsupported` on Odoo). Owner, 2026-12-17.
+  Contract: docs/airtable.md.
+- **SRV-101** [server] A member (not a guest, not an agent) who hosts an event connects one
+  Airtable base of their own with a personal access token. The token is a secret: checked against
+  Airtable before it is saved, kept in `airtable-secrets.json` (mode 600) keyed by the member,
+  never in the register, an answer, a log line or an error; shown back as its last 4 at most.
+  Owner, 2026-12-17.
+- **SRV-102** [server] Only what a host already sees in the apps goes to Airtable, and only of
+  the events the connection's owner hosts at that moment: no e-mail address. A person no longer
+  listed, or removed from the belfry, loses their rows at the next round. Owner, 2026-12-17.
+- **SRV-103** [server] A status changed to Approved or Declined in Airtable is the owner deciding:
+  the same code as `POST /events/<d>/decide`, acting as the owner (who must host the event then),
+  the 9000 / 9001 tagged `["by", <owner>]` and `["via", "airtable"]`; who decided reads
+  "<Name> via Airtable". Any other change is put back with a fixed note. The belfry is the truth.
+  Owner, 2026-12-17.
+- **SRV-104** [server] The Airtable round: every 2 minutes, one connection at a time, under 4
+  calls a second per base, 10 records a call, 30 s back-off on 429; a token Airtable refuses (401 /
+  403) stops its connection until its owner saves a token again. Owner, 2026-12-17.
+- **SRV-115** [server] (EV-77) How a belfry invoices is chosen per environment (production,
+  test) on Plugins → Invoicing: its own PDF invoices, or Odoo. Nothing chosen: Odoo when one is
+  connected, else a receipt and no invoice, as before. The way is fixed on each order when it
+  is made: an order never changes its way afterwards. PDF invoices need the seller's legal
+  name, address and country; they never ask Odoo and never ask VIES. Owner, 2026-12-17;
+  docs/sales.md §19.
+- **SRV-116** [server] The belfry's own invoices are numbered `<PREFIX>/<year>/<00001>` without
+  a gap: one sequence per belfry, environment and year, the number taken in the same
+  transaction that keeps the document, never reused. Credit notes (`<PREFIX>-CN/…`) and the
+  test environment (`TEST-<PREFIX>/…`, the page says TEST) have their own sequences.
+  (Owner, 2026-12-17)
+- **SRV-117** [server] An issued invoice never changes: the PDF's bytes and what it says are
+  kept as issued, and every download (the buyer's, an admin's, the mail's attachment) is that
+  stored file. A mistake is corrected by a credit note, never by editing; nothing deletes a
+  document. The amounts and the tax treatment on it are the order's own, never computed again.
+  (Owner, 2026-12-17)
+- **SRV-118** [server] (EV-76) When the own invoice is issued: a card order's when it is paid,
+  mailed with its PDF ("Your invoice <number>"); a bank transfer's at the checkout, with how
+  to pay, and the ticket or pass only once it is marked paid, followed by a short confirmation
+  and no second invoice. A free order has none. An invoiced order that ends unpaid, or that is
+  marked refunded, gets a credit note that cancels its invoice in full; paid after all, it
+  gets a new invoice. (Owner, 2026-12-17)
+- **SRV-119** [server] (SRV-98) With the belfry's own invoices the copy address (Cc) receives
+  the invoice and credit-note mails only, exactly as the buyer gets them, never the receipts,
+  confirmations, reminders or passes to give away. The buyer downloads their invoice with the
+  order's own proof (signed, or the link in the order's signed answer); admins from the order's
+  row. (Owner, 2026-12-17)
+
+- **SRV-110** [server] A fourth default test, "Outside e-mail reaches a group and the reply goes
+  out": mail from an outside ghost address to a group's address is taken by the same code as
+  real inbound mail and shows as the group's e-mail card; a reply from the group's address
+  leaves through the outgoing path with the right From, To, In-Reply-To and References; the
+  outsider's follow-up lands in the same thread. Blocking by default. Nothing reaches a real
+  mailbox, no member is notified, and the test removes what it made (a group of its own, for
+  the run). Owner, 2026-12-17. Contract: docs/tests.md §1.
+- **SRV-111** [server] The tests have ghost people, a member and a steward, to try signed-in
+  things: never in Members, a directory, whois, a count, a mention picker or the statistics,
+  never mailed or pushed; made when first needed, reused, removed with one command
+  (`belfry tests ghosts remove`). The ghost steward has a steward's say only while a test acts
+  as it. Owner, 2026-12-17. Contract: docs/tests.md §11.
+- **SRV-112** [server] A test agent that reaches its limits (steps, time, tokens, cost) or stops
+  on an error that is not its own judgement is recorded as skipped, with the reason: never
+  failed, never stopping an update. Only an assertion the agent itself judged false is a failed
+  test. Owner, 2026-12-17.
+- **SRV-113** [server] The tests run before every deploy: `belfry apply` runs them against what
+  is running whenever the checkout's commit differs from the one applied last (an apply of
+  settings only runs nothing). A failed blocking test stops the apply, unless `--anyway` /
+  `BELFRY_APPLY_ANYWAY=1` or a steward's `belfry tests allow deploy`. A tests' command that
+  crashes, does not answer or takes more than five minutes never stops an apply; a first
+  install is not tested before. `TESTS_BEFORE` gains `deploy` (default `website update
+  deploy`; `all`; `off` for none; an explicit older value keeps its meaning).
+  Owner, 2026-12-17. Contract: docs/tests.md §12.
+- **SRV-114** [server] The tests run again right after every deploy, on the new code. A failure
+  never rolls anything back: the stewards are told once per apply (one mail to the admins, the
+  runs' messages in the stewards' `tests` channel, a row on the console's Status).
+  Owner, 2026-12-17. Contract: docs/tests.md §12.

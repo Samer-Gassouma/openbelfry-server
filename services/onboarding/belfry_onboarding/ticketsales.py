@@ -85,7 +85,7 @@ def can_sell(svc: Services, env: str = "live", vat: bool = True, kind: str | Non
     KIND: see ``tax_ok``."""
     if not (sales.stripe_ready(svc, env) or sales.bank_ready(svc)):
         return False
-    if not sales.odoo_ready(svc, env):
+    if sales.invoicing(svc, env) != "odoo":
         return True
     st = sales.settings(svc, env)
     return bool((odoo_product(st) or not st["ticket_product_refused"]) and tax_ok(st, vat, kind))
@@ -98,7 +98,8 @@ def missing(svc: Services, env: str = "live", vat: bool = True, kind: str | None
     st = sales.settings(svc, env)
     where = "Test" if env == "test" else "Production"
     parts = []
-    if sales.odoo_ready(svc, env):  # without Odoo nothing of it is needed: only a way to pay
+    # without Odoo's invoices (none, or the belfry's own PDFs) only a way to pay is needed
+    if sales.invoicing(svc, env) == "odoo":
         if not odoo_product(st) and st["ticket_product_refused"]:
             parts.append(
                 "Odoo did not let Belfry create the product “Event ticket” (its API key's user "
@@ -131,7 +132,7 @@ def prepare(svc: Services, env: str = "live", force: bool = False) -> None:
     from . import salesodoo
 
     st = sales.settings(svc, env)
-    if not sales.odoo_ready(svc, env) or odoo_product(st):
+    if sales.invoicing(svc, env) != "odoo" or odoo_product(st):
         return
     key = f"{svc.settings.register_path}:{env}"
     if st["ticket_product_refused"] and not force:
@@ -747,7 +748,7 @@ def _activate_gifts_only(svc: Services, o: dict[str, Any]) -> None:
 
 
 def questions_fields(svc: Services, o: dict[str, Any], make: bool = False) -> dict[str, Any]:
-    """EV-74: what the order's answer says about the event's questions (docs/sales.md §19):
+    """EV-74: what the order's answer says about the event's questions (docs/sales.md §20):
     ``{"questions": {"event", "thread", "hosts"}}`` once the buyer has a thread with the hosts.
     Whose thread: the account the order is on (a signed-in person, a website session), else the
     account the ticket went to when it was paid. MAKE: at the checkout itself, the thread of an

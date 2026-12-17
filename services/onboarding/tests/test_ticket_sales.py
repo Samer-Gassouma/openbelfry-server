@@ -801,7 +801,7 @@ def thread_members(w: World, group: str) -> set[str]:
 
 
 def test_a_buyer_answers_the_events_questions_in_a_thread_with_the_hosts(fair, keycast):
-    """EV-74 (docs/sales.md §19): the checkout of a ticket of an event that asks questions names
+    """EV-74 (docs/sales.md §20): the checkout of a ticket of an event that asks questions names
     the buyer's thread with the hosts, the same one an application gets; the answers never pass
     through the belfry."""
     rsvc, w, ada, _live, _t, _made = fair

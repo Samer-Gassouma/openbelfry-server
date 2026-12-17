@@ -266,9 +266,22 @@ class Settings(BaseSettings):
     smtp_encryption: str = Field(default="starttls", alias="SMTP_ENCRYPTION")
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
     # The belfry's own tests (selftests.py, docs/tests.md) run by themselves before a new
-    # version of the website goes live ("website") and before an update ("update"); a failed
-    # blocking test stops it. Space or comma separated; "off": only by hand.
-    tests_before: str = Field(default="website update", alias="TESTS_BEFORE")
+    # version of the website goes live ("website"), before an update ("update"), and before
+    # and after a `belfry apply` that brings other code ("deploy"); a failed blocking test
+    # stops what it runs before. Space or comma separated; "all"; "off": only by hand.
+    tests_before: str = Field(default="website update deploy", alias="TESTS_BEFORE")
+    # Tests described in words (testagent.py, docs/tests.md §8). The tests' browser: a headless
+    # Chromium's DevTools address (compose profile tests-browser; empty: none, the belfry's
+    # test agent's tests are skipped). The limits of one run of the belfry's test agent, as
+    # text (empty: the default): turns of the model (25), seconds (180), tokens (150000),
+    # US dollars (0.50); and how long the belfry waits for a steward's own agent (300 s).
+    tests_browser_url: str = Field(default="", alias="TESTS_BROWSER_URL")
+    tests_agent_model: str = Field(default="", alias="TESTS_AGENT_MODEL")
+    tests_agent_steps: str = Field(default="", alias="TESTS_AGENT_STEPS")
+    tests_agent_seconds: str = Field(default="", alias="TESTS_AGENT_SECONDS")
+    tests_agent_tokens: str = Field(default="", alias="TESTS_AGENT_TOKENS")
+    tests_agent_cost: str = Field(default="", alias="TESTS_AGENT_COST")
+    tests_agent_wait: str = Field(default="", alias="TESTS_AGENT_WAIT")
     # A notice on every page during a test run ("Test run: no real money …"); empty: none.
     test_run_notice: str = Field(default="", alias="TEST_RUN_NOTICE")
     # Tokens (decision 2026-10-24): Belfry's Cashu mint (cdk-mintd, no monetary value). MINT_URL is

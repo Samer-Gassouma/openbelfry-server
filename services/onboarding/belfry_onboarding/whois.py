@@ -24,6 +24,10 @@ event saying so unless a label was published). The register knows, so it answers
 - And ``"agents_run": ["<hex>", …]``: the keys among those asked that are agents this belfry
   runs itself (belfryagents.py; also belfry.json ``agents_run``). A private conversation with
   one goes through the belfry: apps show the single lock (docs/belfry-agents.md §13).
+- And ``"agents_run_models": {"<hex>": {"model", "model_name", "provider"}}`` for those same
+  keys: the model each runs on and the provider the belfry reaches it through, so the lock
+  sheet can list the agent as a reader with them under its name (MSG-110). The agent's whole
+  profile: ``GET /api/agents-run/<hex>`` (agentprofile.py).
 - ``{"directory": true}`` (members and their own agents; the chat's Members directory) →
   ``{"members": [{"pubkey", "name", "role"?}], "agents": {"<agent>": "<its member>"},
   "names": {"<agent>": "<profile name>"}, "agent_names": {"<agent>": "<name its member gave
@@ -105,6 +109,11 @@ def answer(svc: Services, caller: str, keys: list[str]) -> dict[str, Any]:
         out["agents_run"] = sorted(k for k in set(keys) if k in run and known.get(k) == "agent")
     except Exception:  # noqa: BLE001
         out["agents_run"] = []
+    try:  # …and what each runs on, for the lock sheet's readers (MSG-110)
+        held_models = belfryagents.run_models(svc) if out["agents_run"] else {}
+        out["agents_run_models"] = {k: held_models[k] for k in out["agents_run"]}
+    except Exception:  # noqa: BLE001
+        out["agents_run_models"] = {}
     try:
         out["tags"] = guest_tags(svc, [k for k in keys if known.get(k) == "guest"])
     except Exception:  # noqa: BLE001

@@ -101,10 +101,15 @@ class Store:
                 created INTEGER NOT NULL, updated INTEGER NOT NULL,
                 decided_by TEXT, decided_at INTEGER, agreed TEXT,
                 kind TEXT NOT NULL DEFAULT 'application', answers_sent_at INTEGER,
-                withdrawn_at INTEGER, UNIQUE (d, pubkey));
+                withdrawn_at INTEGER, decided_via TEXT, UNIQUE (d, pubkey));
             CREATE INDEX IF NOT EXISTS applications_pubkey ON applications (pubkey);
             """
         )
+        # decided_via: the interface a host decided from when it was not an app ("airtable");
+        # added in place where the table was made before the column
+        have = {r[1] for r in self._db.execute("PRAGMA table_info(applications)")}
+        if "decided_via" not in have:
+            self._db.execute("ALTER TABLE applications ADD COLUMN decided_via TEXT")
         from .eventthreads import SCHEMA as THREADS
 
         self._db.executescript(THREADS)
@@ -2025,9 +2030,13 @@ def invite_own(svc: Services) -> bool:
     return invite.own(svc)
 
 
-def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[str, Any]:
+def decide(
+    svc: Services, ev: Event, caller: str, data: dict[str, Any], via: str = ""
+) -> dict[str, Any]:
     """A host who can't moderate on the groups relay (a guest co-host) approves or declines
-    through the belfry: the groups key publishes the 9000 / 9001, naming the host."""
+    through the belfry: the groups key publishes the 9000 / 9001, naming the host. VIA: the
+    interface the host decided from, when it is not an app (``airtable``, docs/airtable.md):
+    ``["via", VIA]`` on the event, as ``["via", "mail-client"]`` on a sent card."""
     from . import eventapps
     from .holder_invites import ApiError
 
@@ -2044,15 +2053,16 @@ def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[
         row = eventapps.get(svc, str(data["application"])) if threads_here(svc) else None
         if row is None or row["d"] != ev.d:
             raise ApiError(404, "unknown", "No such application.")
-        return eventapps.decide(svc, ev, caller, row, data)
+        return eventapps.decide(svc, ev, caller, row, data, via=via)
     who = str(data.get("pubkey") or "").lower()
     if not re.fullmatch(r"[0-9a-f]{64}", who):
         raise ApiError(422, "invalid", 'Send {"pubkey", "action": "approve" | "decline"}.')
     row = eventapps.find(svc, ev.d, who) if threads_here(svc) else None
     if row is not None:
-        return eventapps.decide(svc, ev, caller, row, data)
+        return eventapps.decide(svc, ev, caller, row, data, via=via)
+    by = [["by", caller]] + ([["via", via]] if via else [])
     if action == "decline":
-        ok = publish(svc, 9001, [["h", ev.group], ["p", who], ["by", caller]])
+        ok = publish(svc, 9001, [["h", ev.group], ["p", who], *by])
         return {"declined": ok}
     t = _pick(tickets(svc, ev), str(data.get("ticket") or "") or None)
     if t is None:
@@ -2062,7 +2072,7 @@ def decide(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[
         if who in ppl.holders:
             return {"already": True}
         app = ppl.applications.get(who)
-        extra = [["by", caller]] + ([["e", app["id"]]] if app else [])
+        extra = by + ([["e", app["id"]]] if app else [])
         ok = publish(svc, 9000, _ticket_tags(ev, who, t, extra))
     return {"approved": ok}
 

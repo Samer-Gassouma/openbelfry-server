@@ -1263,6 +1263,15 @@ def deliver(
 # ── out: a member's mail through the belfry's SMTP server ───────────────────────────────────
 def smtp_send(svc: Services, mail_from: str, rcpts: list[str], raw: bytes) -> tuple[int, str]:
     s = svc.settings
+    from . import mailer
+
+    # the belfry's own tests (docs/tests.md): a mail for an address a run watches is kept for
+    # the run and handed to nobody; an address under .invalid never reaches a provider
+    rcpts, kept = mailer.held_raw(raw, rcpts)
+    if kept:
+        return 250, "OK"
+    if not rcpts:
+        return 550, "5.1.2 This address can never get mail."
     if not s.smtp_host:
         raise MailError(554, "This belfry has no mail provider yet.")
     enc = (s.smtp_encryption or "").lower()
@@ -1613,17 +1622,26 @@ def handle_encrypted(svc: Services, event: dict[str, Any]) -> None:
 
 
 def handle_mail(
-    svc: Services, sender: str, rumor: dict[str, Any], event_id: str, encrypted: bool = False
-) -> None:
+    svc: Services,
+    sender: str,
+    rumor: dict[str, Any],
+    event_id: str,
+    encrypted: bool = False,
+    quiet: bool = False,
+) -> tuple[int, str] | None:
+    """A member's kind 1301 on its way out: the checks, the provider, the delivery report, the
+    card of what went out as a channel. → (SMTP code, answer), None when it was not for
+    sending. QUIET (the belfry's own tests, selftests.py): no delivery report is looked for or
+    written (the sender is a ghost: nobody reads it); everything else is the same."""
     if rumor.get("kind") != MAIL:
-        return
+        return None
     if rumor.get("created_at", 0) < time.time() - (WINDOW_DAYS + 1) * 86400:
-        return
+        return None
     email_id = tag(rumor, "email-id") or rumor.get("id") or event_id
-    if reported(svc, email_id):
-        return  # sent before a restart
+    if not quiet and reported(svc, email_id):
+        return None  # sent before a restart
     chain = None
-    if not encrypted:
+    if not encrypted and not quiet:
         try:
             # whom the report is for (their letterbox, or their account key), known before the
             # mail leaves: a report is never encrypted to the account key because the read
@@ -1637,7 +1655,8 @@ def handle_mail(
     except MailError as exc:
         rcpts, code, answer = tags(rumor, "rcpt-to")[:MAX_RCPT], exc.code, exc.message
     log.info("mail: out from %s… to %d recipients: %s", sender[:8], len(rcpts), code)
-    report(svc, sender, email_id, rcpts, code, answer, chain)
+    if not quiet:
+        report(svc, sender, email_id, rcpts, code, answer, chain)
     if sent and 200 <= code < 300:
         try:
             sent_card(
@@ -1645,6 +1664,7 @@ def handle_mail(
             )
         except Exception as exc:  # noqa: BLE001 — the mail is gone; the card is a courtesy
             log.warning("mail: sent card in %s failed: %r", sent[0], exc)
+    return code, answer
 
 
 # How long after each failed try a wrap that hit a ``Later`` is tried again: 30 s, 2 min, 10 min,

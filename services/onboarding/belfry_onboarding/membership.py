@@ -155,16 +155,18 @@ def change(svc: Services, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def is_admin(svc: Services, pubkey: str) -> bool:
-    from . import apps
+    from . import apps, selftests
 
-    return pubkey in apps.admin_pubkeys(svc)
+    # …or the tests' ghost steward, only while a test acts as it (SRV-111)
+    return pubkey in apps.admin_pubkeys(svc) or selftests.acting(pubkey) == "steward"
 
 
 def is_member(svc: Services, pubkey: str) -> bool:
     """A member of the belfry: an active pass that is neither a guest's nor an agent's."""
-    from . import whois
+    from . import selftests, whois
 
-    return whois.kinds(svc).get(pubkey) == "member"
+    # …or one of the tests' ghosts while a test acts as it: the register lists none (SRV-111)
+    return whois.kinds(svc).get(pubkey) == "member" or bool(selftests.acting(pubkey))
 
 
 def may_invite_members(svc: Services, pubkey: str, steward: bool = False) -> bool:

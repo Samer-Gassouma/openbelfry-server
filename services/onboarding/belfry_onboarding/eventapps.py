@@ -111,7 +111,7 @@ def record(
             st.run(
                 "UPDATE applications SET state = 'pending', ticket = ?, waitlist = ?,"
                 " agreed = ?, updated = ?, decided_by = NULL, decided_at = NULL,"
-                " withdrawn_at = NULL WHERE id = ?",
+                " decided_via = NULL, withdrawn_at = NULL WHERE id = ?",
                 (t.d, int(waitlist), json.dumps(wanted), now, row["id"]),
             )
             return get(svc, row["id"]) or row, "again"
@@ -148,11 +148,12 @@ def agreed_view(svc: Services, row: dict[str, Any]) -> list[dict[str, str]]:
     return [{"id": i, "title": titles.get(i, "")} for i in ids]
 
 
-def _set_state(svc: Services, app_id: str, state: str, by: str) -> None:
+def _set_state(svc: Services, app_id: str, state: str, by: str, via: str = "") -> None:
+    """VIA: the interface BY decided from when it was not an app (``airtable``)."""
     events.store(svc).run(
-        "UPDATE applications SET state = ?, decided_by = ?, decided_at = ?, updated = ? "
-        "WHERE id = ?",
-        (state, by, _now(), _now(), app_id),
+        "UPDATE applications SET state = ?, decided_by = ?, decided_at = ?, decided_via = ?,"
+        " updated = ? WHERE id = ?",
+        (state, by, _now(), via or None, _now(), app_id),
     )
 
 
@@ -489,9 +490,17 @@ def _declined_mail(svc: Services, ev: events.Event, pubkey: str) -> None:
 
 # ── deciding (events.decide) ────────────────────────────────────────────────────────────────
 def decide(
-    svc: Services, ev: events.Event, caller: str, row: dict[str, Any], data: dict[str, Any]
+    svc: Services,
+    ev: events.Event,
+    caller: str,
+    row: dict[str, Any],
+    data: dict[str, Any],
+    via: str = "",
 ) -> dict[str, Any]:
-    """A host's answer to an application recorded here (docs/event-applications.md §3)."""
+    """A host's answer to an application recorded here (docs/event-applications.md §3). VIA:
+    the interface the host decided from when it is not an app (``airtable``): ``["via", VIA]``
+    next to ``by`` on what the groups key publishes, ``decided_via`` in the record."""
+    by = [["by", caller]] + ([["via", via]] if via else [])
     action = data.get("action")
     tks = events.tickets(svc, ev)
     wanted = str(data.get("ticket") or "") or row["ticket"]
@@ -503,11 +512,11 @@ def decide(
         ppl = events.people(svc, ev)
         if who in ppl.holders:
             # they hold a ticket already: taking it back is the group's 9001, as before
-            if not events.publish(svc, 9001, [["h", ev.group], ["p", who], ["by", caller]]):
+            if not events.publish(svc, 9001, [["h", ev.group], ["p", who], *by]):
                 raise ApiError(503, "relay", "The event could not be reached. Try again.")
         if row["state"] == "declined":
             return {"declined": True, "state": "declined", "application": row["id"]}
-        _set_state(svc, row["id"], "declined", caller)
+        _set_state(svc, row["id"], "declined", caller, via)
         _declined_mail(svc, ev, who)
         return {"declined": True, "state": "declined", "application": row["id"]}
     paid = data.get("paid") is True
@@ -515,7 +524,7 @@ def decide(
         ppl = events.people(svc, ev)
         if who in ppl.holders:
             if row["state"] != "approved":
-                _set_state(svc, row["id"], "approved", caller)
+                _set_state(svc, row["id"], "approved", caller, via)
             return {"approved": True, "already": True, "state": "in", "application": row["id"]}
         checkout = False
         if t.priced and not paid:
@@ -529,14 +538,14 @@ def decide(
             )
         if checkout:
             was = row["state"]
-            _set_state(svc, row["id"], "approved", caller)
+            _set_state(svc, row["id"], "approved", caller, via)
             if was != "approved":
                 _approved_mail(svc, ev, {**row, "ticket": t.d}, t, ppl)
             return {"approved": True, "state": "approved", "application": row["id"]}
-        tags = events._ticket_tags(ev, who, t, [["by", caller], ["application", row["id"]]])
+        tags = events._ticket_tags(ev, who, t, [*by, ["application", row["id"]]])
         if not events.publish(svc, 9000, tags):
             raise ApiError(503, "relay", "The event could not be reached. Try again.")
-        _set_state(svc, row["id"], "approved", caller)
+        _set_state(svc, row["id"], "approved", caller, via)
     return {"approved": True, "state": "in", "application": row["id"]}
 
 

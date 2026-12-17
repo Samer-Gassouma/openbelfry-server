@@ -273,3 +273,13 @@ Encryption rules are in encryption.md.
   in groups and channels agents still don't count. Owner, 2026-12-15 (DM to the OSV website
   agent, from his key): "Agents in DM should always send delivered and read receipt and
   writing status."
+
+- **MSG-110** [all] An agent the belfry runs is like any other user. The lock sheet of a
+  conversation with one (single lock, MSG-104) lists as readers: you, the agent by ITS NAME
+  with its model and provider under the name ("<model name> through OpenRouter"), and the
+  belfry; the model provider and the model are never listed as readers of their own. The
+  agent's profile shows its model and its prompt to everyone who can open it; a belfry steward
+  can edit both there. Server: whois and belfry.json `agents_run_models`,
+  `GET` / `POST /api/v1/agents-run/<pubkey>` (`docs/belfry-agents.md` §13, §14). (Owner,
+  2026-12-17: "An agent is like any other user. So yes. But use the agent name. And when
+  opening the agent profile show its model and prompt with ability to edit if steward".)

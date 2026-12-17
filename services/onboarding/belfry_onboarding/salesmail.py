@@ -52,6 +52,7 @@ def not_me_line(svc: Services, o: dict[str, Any], address: str) -> str:
 
 CANCEL_KINDS = (
     "invoice",
+    "own_invoice",
     "transfer",
     "reminder",
     "order_confirm",
@@ -161,10 +162,18 @@ def cc_of(svc: Services, m: dict[str, Any]) -> str | None:
     """The sales setting ``mail_cc``, copied on every mail of this outbox to a buyer (all of
     BUILD's kinds, a test order's too). Never on the example of a corrected invoice (it goes to
     an admin only, ``<order>:<round>:x<n>``), nor to the copy's own address."""
-    from . import sales
+    from . import invoicepdf, sales
 
     if m["kind"] == "invoice_reissued" and len(str(m["ref"]).split(":")) > 2:
         return None
+    if m["kind"] not in invoicepdf.MAIL_KINDS:
+        # the belfry's own PDF invoices (SRV-98): the copy gets the invoices only, exactly as
+        # the buyer gets them. An order of that kind, or (a mail that is no order's) a belfry
+        # that invoices that way now
+        oid = str(m["ref"]).split(":")[0]
+        o = _order(svc, oid) if sales.ORDER_RE.match(oid) else None
+        if invoicepdf.own(o) if o is not None else sales.invoicing(svc) == "pdf":
+            return None
     cc = sales.settings(svc).get("mail_cc") or ""
     return cc if cc and cc != str(m["address"]).strip().lower() else None
 
@@ -182,6 +191,8 @@ def _mark_test(svc: Services, m: dict[str, Any], built: Mail) -> Mail:
         "invoice",
         "invoice_pdf",
         "invoice_reissued",
+        "own_invoice",
+        "own_credit",
         "transfer",
         "reminder",
     ):
@@ -210,21 +221,27 @@ def _receipt(svc: Services, oid: str, address: str) -> Mail | None:
     lines = [f"Hello {_first(o['name'])},", f"Your {o['product_name']} for {name} is ready."]
     if sales.gifts_only(o):  # passes to give away only (gifts.py): nothing for the buyer
         lines[1] = f"Your passes to give away for {name} are ready."
+    pinv = (o.get("pdf_invoice") or {}) if o.get("invoicing") == "pdf" else {}
     if o["total"]["gross"]:
-        inv = (o.get("invoice") or {}).get("number")
+        inv = (o.get("invoice") or {}).get("number") or pinv.get("number")
         lines.append(
             f"Paid: {_money(o['total']['gross'])}" + (f" (invoice {inv})." if inv else ".")
         )
     elif o.get("discount"):
         lines.append("Nothing to pay: your code covered it.")
-    if sales.booked(o) or not o["total"]["gross"]:
+    if sales.booked(o) or not o["total"]["gross"] or pinv.get("number"):
         lines += discount_lines(o)  # without Odoo, the receipt's own lines say it
     if o.get("valid_from") or o.get("valid_until"):
         lines.append(f"Valid {o.get('valid_from') or 'now'} to {o.get('valid_until') or '—'}.")
     files = _pdf(svc, o, address)
     # no Odoo, so no invoice: the mail itself is the receipt of what was paid
-    own = bool(o["total"]["gross"]) and not sales.booked(o)
-    if own:
+    own = bool(o["total"]["gross"]) and not sales.booked(o) and not pinv.get("number")
+    if pinv.get("number"):
+        # the belfry's own invoice (docs/sales.md §19): a card order's left when it was paid,
+        # on its own with its PDF; a transfer's went at the checkout. Never a second invoice
+        if pinv.get("paid_when_issued"):
+            lines.append(OWN_INVOICE_APART)
+    elif own:
         lines[2:3] = receipt_lines(svc, o)
     elif o["total"]["gross"] and not (o.get("invoice") or {}).get("move_id"):
         # the invoice is slow (after_invoice mails it, paid, with its PDF, once it exists)
@@ -332,6 +349,7 @@ def receipt_lines(svc: Services, o: dict[str, Any]) -> list[str]:
 
 
 INVOICE_FOLLOWS = "Your invoice follows by e-mail."
+OWN_INVOICE_APART = "Your invoice comes in an e-mail of its own, with its PDF."
 PDF_FOLLOWS = "The PDF of your invoice follows in a separate e-mail."
 
 
@@ -452,6 +470,96 @@ def _invoice(svc: Services, ref: str, address: str) -> Mail | None:
     return f"Invoice {inv['number']}", lines, button, files
 
 
+def _own_document(svc: Services, o: dict[str, Any], kind: str) -> list[tuple[str, bytes, str]]:
+    from . import invoicepdf
+
+    got = invoicepdf.pdf_of(svc, o, kind)
+    if got is None:
+        raise NotYet(o["id"])
+    return [(got[0], got[1], "application/pdf")]
+
+
+def _own_invoice(svc: Services, ref: str, address: str) -> Mail | None:
+    """The belfry's own invoice (invoicepdf.py, docs/sales.md §19), always with its PDF: paid
+    (a card order: nothing to do), or with how to pay it by transfer. Dropped when that
+    invoice is not the order's current one any more."""
+    from . import sales
+
+    o = _order(svc, ref)
+    inv = (o or {}).get("pdf_invoice") or {}
+    if o is None or not inv.get("number") or ref != f"{o['id']}:{inv.get('round')}":
+        return None
+    if inv.get("credited"):
+        return None
+    name = _mailer(svc).name
+    paid = o["state"] in ("paid", "active")
+    lines = [
+        f"Hello {_first(o['name'])},",
+        f"Here is invoice {inv['number']} for your {o['product_name']} for {name}: "
+        f"{_money(o['total']['gross'])}.",
+    ]
+    button = None
+    if paid:
+        lines.append("It is paid: nothing to do. Keep the PDF for your records.")
+    elif o["state"] != "pending":
+        return None  # ended unpaid: its credit note says so
+    else:
+        if sales.bank_ready(svc):
+            lines.append(
+                "To pay by bank transfer, use the communication "
+                f"{o.get('reference') or inv['number']}. " + _held(o)
+            )
+            button = (sales.pay_url(svc, o["id"]), "How to pay")
+        else:
+            lines.append(_held(o))
+        lines.append("Your ticket or pass is yours once the payment has arrived.")
+        if address == o["email"].strip().lower():
+            lines.append(not_me_line(svc, o, address))
+    return f"Your invoice {inv['number']}", lines, button, _own_document(svc, o, "invoice")
+
+
+OWN_CREDIT_WHY = {
+    "unpaid": "Your order of a {what} ended without a payment",
+    "refunded": "Your {what} was refunded",
+}
+
+
+def _own_credit(svc: Services, ref: str, address: str) -> Mail | None:
+    """The credit note that cancels the belfry's own invoice (the order ended unpaid, or was
+    refunded), with its PDF."""
+    o = _order(svc, ref)
+    inv = (o or {}).get("pdf_invoice") or {}
+    if o is None or ref != f"{o['id']}:{inv.get('round')}":
+        # an order paid after it ended: its cancelled invoice is in the history
+        inv = next(
+            (
+                h
+                for h in (o or {}).get("history") or []
+                if h.get("credit_number") and ref == f"{o['id']}:{h.get('round')}"
+            ),
+            {},
+        )
+    if o is None or not inv.get("credit_number"):
+        return None
+    from . import invoicepdf, sales
+
+    row = sales.store(svc).document(inv["credit_number"])
+    if row is None:
+        raise NotYet(ref)
+    why = OWN_CREDIT_WHY.get(row["data"].get("reason") or "", OWN_CREDIT_WHY["unpaid"])
+    return (
+        f"Credit note {inv['credit_number']}",
+        [
+            f"Hello {_first(o['name'])},",
+            why.format(what=o["product_name"])
+            + f", so invoice {inv['number']} is cancelled by the credit note "
+            f"{inv['credit_number']}, attached. Nothing to pay.",
+        ],
+        None,
+        [(invoicepdf.filename(inv["credit_number"], "credit"), row["pdf"], "application/pdf")],
+    )
+
+
 def _transfer(svc: Services, oid: str, address: str) -> Mail | None:
     """How to pay an order that has no invoice (no Odoo) by bank transfer: the amount, the
     order's reference as the communication, until when the place is held."""
@@ -497,6 +605,7 @@ def _reminder(svc: Services, oid: str, address: str) -> Mail | None:
         button = (card, "Pay by card")
     else:
         button = None
+    inv = inv if inv.get("number") else (o.get("pdf_invoice") or {})
     what = (
         f"(invoice {inv['number']}, {_money(o['total']['gross'])})"
         if inv.get("number")
@@ -743,6 +852,8 @@ BUILD = {
     "order_confirm": _order_confirm,
     "invoice": _invoice,
     "invoice_pdf": _invoice_pdf,
+    "own_invoice": _own_invoice,
+    "own_credit": _own_credit,
     "transfer": _transfer,
     "reminder": _reminder,
     "offer_answer": _offer_answer,

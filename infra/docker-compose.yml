@@ -738,7 +738,16 @@ services:
       # here, 1 = always, 0 = never
       MAILCHECK: ${MAILCHECK:-}
       # the belfry's own tests run before these (docs/tests.md); "off": only by hand
-      TESTS_BEFORE: ${TESTS_BEFORE:-website update}
+      TESTS_BEFORE: ${TESTS_BEFORE:-website update deploy}
+      # tests described in words (docs/tests.md §8): the tests' browser (set by the belfry
+      # command with TESTS_BROWSER=1) and the limits of one run of the belfry's test agent
+      TESTS_BROWSER_URL: ${TESTS_BROWSER_URL:-}
+      TESTS_AGENT_MODEL: ${TESTS_AGENT_MODEL:-}
+      TESTS_AGENT_STEPS: ${TESTS_AGENT_STEPS:-}
+      TESTS_AGENT_SECONDS: ${TESTS_AGENT_SECONDS:-}
+      TESTS_AGENT_TOKENS: ${TESTS_AGENT_TOKENS:-}
+      TESTS_AGENT_COST: ${TESTS_AGENT_COST:-}
+      TESTS_AGENT_WAIT: ${TESTS_AGENT_WAIT:-}
       AVATARS: ${AVATARS:-1}
       SEALED_SELF_JOIN: ${SEALED_SELF_JOIN:-0}
       # docs/encrypted.md: the format apps write (1 or 3, belfry.json "encrypted") and the
@@ -831,6 +840,25 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+
+  # The tests' browser (docs/tests.md §8, belfry_onboarding/testbrowser.py): a headless Chromium
+  # the belfry's test agent drives over the DevTools protocol, as a visitor of the belfry's own
+  # sites (it reaches them the way anyone does: by name, through the proxy). Only with
+  # TESTS_BROWSER=1 (the belfry command adds the profile). No port is published and nothing
+  # outside the service talks to it; it keeps nothing (each run has a private window, closed at
+  # the end; its disk is the container's own, gone when it is made again). The image starts
+  # Chromium with --no-sandbox, which is why it runs with no capability at all, a memory and
+  # process limit, and is given no secret and no volume.
+  tests-browser:
+    image: ${TESTS_BROWSER_IMAGE:-chromedp/headless-shell:stable}
+    profiles: ["tests-browser"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 512
+    mem_limit: 768m
+    cpus: 1.0
+    shm_size: 256m
 
   # Incoming mail for <username>@ and <channel>@<domain> (belfry_onboarding/mailfront.py): a thin
   # SMTP server that hands every address and message to the onboarding service (mail.py) and

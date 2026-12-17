@@ -29,11 +29,14 @@ from . import (
     accounting,
     actions,
     admins,
+    agentprofile,
     agentprompt,
     agentrequests,
     agentrunner,
     agents,
     agentspages,
+    airtable,
+    airtablepage,
     apply,
     applyverified,
     apps,
@@ -348,6 +351,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             devices.running(app),  # device lists, kind 8570 (docs/encrypted.md §3)
             dbcheck.running(app),  # the SQLite files checked every hour (dbcheck.py)
             seedcheck.running(app),  # can the signer make new accounts (seedcheck.py)
+            airtable.running(app),  # members' Airtable bases kept in step (airtable.py)
         ):
             yield
 
@@ -379,6 +383,8 @@ def create_app(services: Services | None = None) -> FastAPI:
     guests.register(app)  # /api/channel-invites: a channel's guests for 30 days (guests.py)
     cards.register(app)  # /api/cards: printed cards that start a group (cards.py)
     cardsconsole.register(app)  # belfry.<domain>/cards: making and printing them
+    airtable.register(app)  # /api/airtable: a member's own Airtable base (airtable.py)
+    airtablepage.register(app)  # belfry.<domain>/airtable: the same, as a console page
     selftestspage.register(app)  # belfry.<domain>/tests: the belfry's own tests (SRV-97)
     mentions.register(app)  # /mentions/<token>: daily, weekly or no mention e-mails (mentions.py)
     places.register(app)  # /api/places: cities for profiles, and ones members add (places.py)
@@ -388,6 +394,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     belfryhome.register(app)  # /api/belfry-home, /api/privacy, /api/follow (UI-88)
     agents.register(app)  # /api/agents: a member's own agents (agents.py)
     agentspages.register(app)  # belfry.<domain>/agents: the agents the belfry runs, requests
+    agentprofile.register(app)  # /api/agents-run/<key>: an agent the belfry runs, its profile
     agentprompt.register(app)  # /api/agents/<key>/prompt: an agent's prompt, by its owner
     agentrequests.register(app)  # /api/agent-requests, belfry.<domain>/agents(.md): agents ask
     push.register(app)  # /api/push/devices, /api/notifications: the phone apps' push (push.py)

@@ -39,7 +39,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import console, flash, sales, salesconsole, salesodoo, stripesync, testers
+from . import console, flash, invoicepdf, sales, salesconsole, salesodoo, stripesync, testers
 from .clients.odoo import OdooError
 from .core import Services
 
@@ -82,6 +82,13 @@ MSG = {
     "sync_check": "Tick the box first: check in Odoo that card payments are not counted twice.",
     **{f"sync_{k}": v for k, v in stripesync.CAUSES.items()},
     "expired": "The form expired; try again.",
+    "invoicing": "Saved.",
+    "invoicing_seller": "To make PDF invoices, give the legal name, the address and the country "
+    "they are from.",
+    "invoicing_prefix": "The number's prefix is 1 to 10 capital letters and digits.",
+    "invoicing_cc": "That copy address is not one e-mail address.",
+    "invoicing_no_odoo": "No Odoo is connected in this environment: connect one first "
+    "(Plugins → Odoo), or make PDF invoices.",
 }
 
 # ── state ───────────────────────────────────────────────────────────────────────────────────
@@ -137,6 +144,22 @@ def odoo_status(svc: Services) -> tuple[str, str]:
     if sales.odoo_ready(svc, "live") or sales.odoo_ready(svc, "test"):
         return ("Test only", "warn") if test else ("Needs attention: picks missing", "warn")
     return "Not set up", ""
+
+
+INVOICING_WORDS = {
+    "pdf": "PDF invoices",
+    "odoo": "Odoo",
+    "": "Receipts only",
+}
+
+
+def invoicing_status(svc: Services) -> tuple[str, str]:
+    """What a new order gets, production then test when they differ."""
+    live, test = sales.invoicing(svc, "live"), sales.invoicing(svc, "test")
+    text = INVOICING_WORDS[live]
+    if test != live:
+        text += f" · test: {INVOICING_WORDS[test].lower()}"
+    return text, "ok" if live else ""
 
 
 def email_status(svc: Services) -> tuple[str, str]:
@@ -233,6 +256,7 @@ def list_html(svc: Services, current: str = "") -> str:
         for path, name, about, state in (
             ("stripe", "Stripe", "Card payments", stripe_status(svc)),
             ("odoo", "Odoo", "Invoices, VAT and payments", odoo_status(svc)),
+            ("invoicing", "Invoicing", "PDF invoices, or Odoo", invoicing_status(svc)),
             ("email", "E-mail", "The belfry's mail provider", email_status(svc)),
         )
     )
@@ -514,6 +538,102 @@ def odoo_html(env: str = "live"):
             foot=foot,
         )
         return _page(svc, who, "Odoo", "odoo", column)
+
+    return build
+
+
+def invoicing_html(env: str = "live"):
+    """How an environment invoices (docs/sales.md §19, EV-77): the belfry's own PDF invoices,
+    with their setup and a preview, or Odoo, with a link to its connection."""
+
+    def build(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
+        ui = console.consoleui
+        csrf = E(who["csrf"])
+        st = sales.settings(svc, env)
+        mode = sales.invoicing(svc, env)
+        odoo = sales.odoo_ready(svc, env)
+        saved = sales._param(svc, sales.SETTINGS_PARAM)
+        cc = sales.mail_cc_of(saved.get("mail_cc")) if isinstance(saved, dict) else ""
+
+        def card(value: str, title: str, sub: str, tag: str = "") -> str:
+            on = " checked" if mode == value else ""
+            t = f'<span class="tag">{E(tag)}</span>' if tag else ""
+            return (
+                f'<label class="opt-card"><input type="radio" name="invoicing" value="{value}"{on}>'
+                f'<span class="dot"></span><span><b>{E(title)}</b><small>{E(sub)}</small>{t}</span></label>'
+            )
+
+        choice = (
+            '<div class="choice" role="radiogroup" aria-label="Invoicing">'
+            + card(
+                "pdf",
+                "Generate a PDF invoice",
+                "The belfry makes the invoice itself, numbered and with your logo, for every "
+                "buyer, and mails it as a PDF.",
+            )
+            + card(
+                "odoo",
+                "Use Odoo",
+                "Invoices, VAT and payments are kept in your Odoo, which makes the PDF.",
+                "" if odoo else "No Odoo connected here yet",
+            )
+            + "</div>"
+        )
+        now = {
+            "pdf": "New orders get the belfry's own PDF invoice.",
+            "odoo": "New orders are invoiced in Odoo.",
+            "": "New orders get a receipt by mail and no invoice, until you choose below.",
+        }[mode]
+        shared = (
+            '<p class="hint">These details are the same for Production and Test. A test '
+            "invoice has its own numbers (TEST-…) and says TEST across the page.</p>"
+        )
+        fields = f"""{ui.cap("PDF invoices: who they are from")}
+{ui.label("Legal name", "pl-inv-name")}<input id="pl-inv-name" type="text" name="inv_name" maxlength="120" value="{E(st["inv_name"])}">
+{ui.label("Address", "pl-inv-address")}<textarea id="pl-inv-address" name="inv_address" rows="3" maxlength="330">{E(chr(10).join(st["inv_address"]))}</textarea>
+{ui.help_("Up to four lines: street, postcode and town.")}
+{ui.label("Country", "pl-inv-country")}<input id="pl-inv-country" type="text" name="inv_country" maxlength="60" value="{E(st["inv_country"])}">
+{ui.label("VAT or company number", "pl-inv-vat", optional=True)}<input id="pl-inv-vat" type="text" name="inv_vat" maxlength="40" value="{E(st["inv_vat"])}">
+{ui.label("Invoice number prefix", "pl-inv-prefix")}<input id="pl-inv-prefix" type="text" name="inv_prefix" maxlength="10" value="{E(invoicepdf.clean_prefix(st["inv_prefix"]) or invoicepdf.DEFAULT_PREFIX)}">
+{ui.help_("Numbers read PREFIX/year/00001 and follow each other without a gap, one sequence a year.")}
+{ui.label("Footer note", "pl-inv-footer", optional=True)}<input id="pl-inv-footer" type="text" name="inv_footer" maxlength="200" value="{E(st["inv_footer"])}">
+{ui.help_("One line at the foot of every invoice, for a legal mention of your own.")}
+{ui.label("Copy to (Cc)", "pl-inv-cc", optional=True)}<input id="pl-inv-cc" type="email" name="mail_cc" value="{E(cc)}">
+{ui.help_("Gets the invoices and credit notes only, exactly as the buyer gets them.")}
+{shared}"""
+        bank = (
+            f"Bank transfers are paid to {st['bank_holder']}, as set on the Sales page."
+            if sales.bank_ready(svc)
+            else "No bank account is set on the Sales page: invoices show no transfer details, "
+            "and buyers pay by card only."
+        )
+        form = f"""<form id="pl-inv" class="cform" method="post" action="{PATH}/invoicing/{env}" data-track>
+<input type="hidden" name="csrf" value="{csrf}">{ui.cap("How to invoice")}{choice}{fields}</form>
+<p class="hint">{E(bank)}</p>
+{ui.cap("Preview")}<p class="hint">A sample invoice with a made-up buyer, as saved: save first to see a change.</p>
+<div class="actions"><a class="btn ghost" href="{PATH}/invoicing/{env}/preview.pdf" target="_blank" rel="noopener">Preview the PDF invoice</a>
+<a class="btn ghost" href="{PATH}/odoo?env={env}">Odoo connection settings</a></div>"""
+        body = (
+            _segs(PATH + "/invoicing?env={env}", env)
+            + _note(msg, err)
+            + '<p class="intro">A paid order gets an invoice: one the belfry makes itself as a '
+            "PDF, or one from your Odoo. A ticket or a pass is given only once it is paid.</p>"
+            + f'<p class="hint" style="margin-top:-8px">{E(now)}</p>'
+            + form
+        )
+        foot = ui.save_foot(
+            "pl-inv",
+            left=f'<a class="btn ghost" href="{PATH}">Cancel</a>'
+            '<span class="count" data-count="pl-inv" aria-live="polite"></span>',
+        )
+        column = ui.column(
+            "Invoicing",
+            f"PDF invoices, or Odoo · {ENV_TITLE[env]}",
+            f'<div class="pl">{body}</div>',
+            close=PATH,
+            foot=foot,
+        )
+        return _page(svc, who, "Invoicing", "invoicing", column)
 
     return build
 
@@ -875,6 +995,29 @@ def register(app: FastAPI) -> None:
         # the environment is one of two fixed words; anything else is production
         return await page(request, "Odoo", odoo_html(env if env in sales.ENVS else "live"))
 
+    @app.get("/console/plugins/invoicing", response_class=HTMLResponse)
+    async def invoicing_page(request: Request, env: str = "live"):
+        return await page(request, "Invoicing", invoicing_html(env if env in sales.ENVS else "live"))
+
+    @app.get("/console/plugins/invoicing/{env}/preview.pdf")
+    async def invoicing_preview(request: Request, env: str):
+        """A sample PDF invoice with the settings as saved (admins): a made-up buyer, never
+        anybody's data, nothing kept."""
+        from fastapi.responses import Response
+
+        from . import salespay
+
+        me = await who(request)
+        if me is None:
+            return RedirectResponse(f"/login?to={PATH}", status_code=303)
+        if not me["admin"] or env not in sales.ENVS or not sales.own(svc(request)):
+            body = "<h1>Invoicing</h1><p>Not found.</p>"
+            return HTMLResponse(console.frame("Invoicing", PATH, me, body), status_code=404)
+        pdf = await run_in_threadpool(invoicepdf.preview, svc(request), env)
+        return Response(
+            pdf, media_type="application/pdf", headers=salespay.pdf_headers("Sample invoice.pdf")
+        )
+
     @app.get("/console/plugins/email", response_class=HTMLResponse)
     async def email_page(request: Request):
         return await page(request, "E-mail", email_html)
@@ -1060,6 +1203,48 @@ def register(app: FastAPI) -> None:
             env,
         )
         return back(request, to, msg=await ticket_product(s, env, "picks"))
+
+    @app.post("/console/plugins/invoicing/{env}")
+    async def invoicing_save(request: Request, env: str):
+        """The invoicing choice of ENV, and the seller on the PDF invoices (shared)."""
+        to = f"{PATH}/invoicing?env={env}" if env in sales.ENVS else f"{PATH}/invoicing"
+        me, form = await admin_form(request)
+        if me is None or env not in sales.ENVS:
+            return back(request, to, err="expired")
+        s = svc(request)
+
+        def one(k: str, n: int) -> str:
+            return " ".join(str(form.get(k) or "").split())[:n]
+
+        mode = str(form.get("invoicing") or "")
+        mode = mode if mode in sales.INVOICING else ""
+        seller = {
+            "inv_name": one("inv_name", 120),
+            "inv_address": invoicepdf.address_lines(str(form.get("inv_address") or "")),
+            "inv_country": one("inv_country", 60),
+            "inv_vat": one("inv_vat", 40),
+            "inv_footer": one("inv_footer", 200),
+        }
+        raw_prefix = str(form.get("inv_prefix") or "").strip()
+        prefix = invoicepdf.clean_prefix(raw_prefix or invoicepdf.DEFAULT_PREFIX)
+        if not prefix:
+            return back(request, to, err="invoicing_prefix")
+        raw_cc = str(form.get("mail_cc") or "").strip()
+        cc = sales.mail_cc_of(raw_cc)
+        if raw_cc and not cc:
+            return back(request, to, err="invoicing_cc")
+        if mode == "pdf" and not invoicepdf.ready(seller):
+            return back(request, to, err="invoicing_seller")
+        if mode == "odoo" and not sales.odoo_ready(s, env):
+            return back(request, to, err="invoicing_no_odoo")
+        await run_in_threadpool(
+            sales.save_settings, s, {**seller, "inv_prefix": prefix, "mail_cc": cc}
+        )
+        await run_in_threadpool(sales.save_settings, s, {"invoicing": mode}, env)
+        log.info(
+            "plugins: %s set invoicing to %s (%s)", me["name"] or "an admin", mode or "none", env
+        )
+        return back(request, to, msg="invoicing")
 
     @app.post("/console/plugins/clear")
     async def clear(request: Request):

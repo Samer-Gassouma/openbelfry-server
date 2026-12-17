@@ -391,7 +391,7 @@ acting as its account, unless said.
 | a device key (chat, phone, website session) | `GET /devices/proof?group=<g>` | – | 200 `{"proof": <label>}` · 403 `not_member` · 404 `not_listed` | **new** |
 | a host of the event | `POST /events/<d>/hosts-group` | `{"client_id"?}` | 200 `{"group": "pod-hosts-…"}` | **new** |
 | any session | `GET /me/devices` | – | 200 `{"list": <the account's current 8570>}` | **new** |
-| buyer | `POST /checkout` (docs/sales.md §10, §19) | `{"ticket", …}` | the order + `questions: {"event", "thread", "hosts"}` when asked something and the order is on an account · 422 `private_answers` | changed (EV-74) |
+| buyer | `POST /checkout` (docs/sales.md §10, §20) | `{"ticket", …}` | the order + `questions: {"event", "thread", "hosts"}` when asked something and the order is on an account · 422 `private_answers` | changed (EV-74) |
 | buyer | `GET /checkout/<order>` | – | the order + `questions` (at the latest once `active`) | changed (EV-74) |
 | anyone | `POST /events/<d>/join` | as before | as before + `thread`, `hosts` when asked something | changed (EV-74) |
 | participant (applicant, buyer or holder with a thread) | `POST /events/<link>/application/sent` | `{"client_id"?}` | 200 `{"answers_sent_at"}` · 404 `none` | new |
@@ -532,7 +532,8 @@ uses it. It is removed, not kept beside this one.
 - **What lives on main stays**: 9021s already in `ev-` groups are listed under `earlier` and
   answered by `/decide {"pubkey"}` (§13).
 - New columns on `applications` (added in place on boxes that had the table): `kind`,
-  `answers_sent_at`, `withdrawn_at`; new tables `event_groups`, `event_group_members` in
+  `answers_sent_at`, `withdrawn_at`, `decided_via` (the interface a host decided from when it
+  was not an app: `airtable`, as the `via` tag on the 9000 / 9001, docs/airtable.md); new tables `event_groups`, `event_group_members` in
   `events.sqlite`.
 - Website sessions count as devices, and an applicant whose only pass waits has a device list,
   **only while that account is in a hosts or thread group** (so no account's list changes before
