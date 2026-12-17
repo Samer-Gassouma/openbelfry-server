@@ -2,8 +2,8 @@
 
 A member reads and sends their mail with an ordinary mail app (Thunderbird, Apple Mail, K-9,
 Outlook…): their own address, and one folder for each closed group they belong to that takes
-Status: built, on main; off by default (`IMAP=1` per belfry). Not yet proven with real mail clients.
-Xavier (2026-12-16), privacy design "option 1".
+e-mail. Status: **built, on main**; off by default (`IMAP=1` per belfry); not yet proven with
+real mail clients. Decided by Xavier (2026-12-16), privacy design "option 1".
 
 Rules: SRV-90…SRV-96 in `requirements/server.md`, PRIV-48…PRIV-52 in `requirements/privacy.md`.
 
