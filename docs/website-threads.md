@@ -33,7 +33,7 @@ const threads = T.createThreads({ deviceSecret, account, belfry, relay, api, sto
 | `deviceSecret` | the site session's browser key, 64 hex | the site's own key (website-accounts.md §1). It is the device, and the same key that signs `api()` |
 | `account` | the account's key, 64 hex (never the browser's) | `GET /site/me` → `pubkey` |
 | `belfry` | the belfry's key, 64 hex | `https://<domain>/.well-known/belfry.json` → `nostr.pubkey` |
-| `relay` | the groups relay's own key, 64 hex: it signs the 39000–39002 | the groups relay's NIP-11 (`belfry.json` → `relays.groups`, with `Accept: application/nostr+json`) → **`self`**, not `pubkey` |
+| `relay` | the groups relay's own key, 64 hex: it signs the 39000–39002 | `belfry.json` → **`groups_relay_self`** (present where `event_applications` is `"thread"`; the server reads it from the relay's NIP-11 `self`). Never the relay's `pubkey` |
 | `api(method, path, body?)` | calls `https://belfry.<domain>/api/v1` + path, NIP-98 signed with `deviceSecret` (the URL signed includes the query string) | the site's own fetch. It resolves to `{status, json}` and never throws on an HTTP status |
 | `storage` | `{get(key), set(key, value)}`, sync or async, JSON values. **Required** | e.g. IndexedDB or localStorage on the site's origin, per session key |
 
@@ -85,8 +85,8 @@ failure, never `message` itself.
   shows them to their author. No analytics, error reporters or console logging on these values.
 - Put the answers in `/apply`, a URL, a cookie or a form post. They travel only inside
   `sendAnswers`.
-- Use the groups relay's `pubkey` for `relay`. Metadata signed by any key other than `self` is
-  ignored, and the thread then never opens.
+- Use anything but `belfry.json`'s `groups_relay_self` for `relay` (not the relay's `pubkey`).
+  Metadata signed by any other key is ignored, and the thread then never opens.
 
 ## 5. What it checks, and where its tests are
 
