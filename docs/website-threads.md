@@ -1,0 +1,99 @@
+# The websites' threads library
+
+For a community website (votc's /apply, OSV's checkout) that sends an applicant's answers into
+their encrypted application thread and reads that thread back, as the web chat does
+(event-applications.md §4, §6, §7, §11). The library is the web chat's own encryption code
+(`src/lib/threads.ts` in open-belfry/chat), built with every chat build. A site writes no
+cryptography of its own.
+
+## 1. Load it
+
+```js
+const base = `https://chat.${domain}/lib/`
+const { current } = await (await fetch(base + 'threads.json', { cache: 'no-cache' })).json()
+const T = await import(base + current)   // threads-<hash>.js, an ES module, immutable
+```
+
+- `threads.json` is `{"current": "threads-<hash>.js", "version": 1}`. A site may pin one file.
+  Earlier files stay served after later ships, so a pinned file keeps working.
+- `version` changes only when the surface below changes.
+- `chat.<domain>/lib/*` answers with `Access-Control-Allow-Origin: *`. A missing file is a 404,
+  never the chat page.
+- The site's CSP needs `script-src 'self' https://chat.<domain>` (and `connect-src` for
+  `chat.<domain>` because of the fetch of threads.json).
+
+## 2. Create it
+
+```js
+const threads = T.createThreads({ deviceSecret, account, belfry, relay, api, storage })
+```
+
+| option | what | where from |
+|---|---|---|
+| `deviceSecret` | the site session's browser key, 64 hex | the site's own key (website-accounts.md §1). It is the device, and the same key that signs `api()` |
+| `account` | the account's key, 64 hex (never the browser's) | `GET /site/me` → `pubkey` |
+| `belfry` | the belfry's key, 64 hex | `https://<domain>/.well-known/belfry.json` → `nostr.pubkey` |
+| `relay` | the groups relay's own key, 64 hex: it signs the 39000–39002 | the groups relay's NIP-11 (`belfry.json` → `relays.groups`, with `Accept: application/nostr+json`) → **`self`**, not `pubkey` |
+| `api(method, path, body?)` | calls `https://belfry.<domain>/api/v1` + path, NIP-98 signed with `deviceSecret` (the URL signed includes the query string) | the site's own fetch. It resolves to `{status, json}` and never throws on an HTTP status |
+| `storage` | `{get(key), set(key, value)}`, sync or async, JSON values. **Required** | e.g. IndexedDB or localStorage on the site's origin, per session key |
+
+`storage` holds this device's thread keys and any answers held until the hosts have a key. If it
+is lost, a held application has to be answered again, and the device can no longer read its
+thread. Clear it when the session's key is dropped (logout), not before.
+
+## 3. An application, in order
+
+1. **Apply.** The site posts `POST /events/<d>/apply {"ticket", "agreed"?, "client_id"}`
+   (§9). The library does not apply. The answer carries `application`, `thread` (`pod-apply-…`)
+   and `hosts` (`pod-hosts-…`). No answers go in that call.
+2. **The form.** `GET /events/<link>` → `questions` (the parsed form `{id, author, d, coord, at,
+   fields}`, or null) and the ticket's `prompt`. The ticket's prompt is answered under the field
+   id `"prompt"`. When there is a prompt but no form, use `{id: "", author: <event creator>, d,
+   coord: "30168:<creator>:<d>", at: 0, fields: [<the prompt field>]}`.
+3. **Send.**
+   ```js
+   const r = await threads.sendAnswers({ thread, hosts, link, eventCoord: event.coord, ticket, form, values })
+   ```
+   `values` maps field id → text, or a list of option ids for checkboxes.
+   - `'sent'`: the answers are the thread's first message (kind 1069, silent), and the library
+     called `POST /events/<link>/application/sent`.
+   - `'held'`: the hosts have no key yet. The answers wait in `storage` and the hosts have nothing
+     yet. Show "Ready, not sent yet: they go as soon as the hosts can read them".
+4. **Retry held answers** on every visit of the applicant (each page load while logged in), and
+   every 15 minutes while the page stays open:
+   ```js
+   const sent = await threads.retryHeld([{ thread, hosts }])   // the threads it sent now
+   threads.isHeld(thread)                                     // still waiting?
+   ```
+   Pass the applicant's applications (`GET /events/<link>/application` → `thread`, `hosts`).
+5. **Edit.** `sendAnswers` again with the new values. The newest version is the one that counts.
+6. **Read the thread.**
+   ```js
+   const msgs = await threads.readThread(thread)  // [{id, from, at, kind, content, tags, answers?}], oldest first
+   ```
+   `from` is an account key: show the hosts by name. `kind` 1069 carries `answers` (`{values,
+   ticket, formVersion}`), and the others are messages (`content`). Only what this device can open
+   is returned.
+
+Errors are `Error`s whose message names the call and its status (`GET /groups/…/key: 503`), or the
+rule that failed. They never contain a key, a thread key or an answer. Show fixed words by
+failure, never `message` itself.
+
+## 4. Never
+
+- Log, send or show `deviceSecret`, anything in `storage`, or the answers outside the page that
+  shows them to their author. No analytics, error reporters or console logging on these values.
+- Put the answers in `/apply`, a URL, a cookie or a form post. They travel only inside
+  `sendAnswers`.
+- Use the groups relay's `pubkey` for `relay`. Metadata signed by any key other than `self` is
+  ignored, and the thread then never opens.
+
+## 5. What it checks, and where its tests are
+
+- The library is the chat's ThreadEngine, unchanged. Labels are checked against the belfry's
+  key, members against the relay-signed 39002, and the outer events returned by
+  `POST /site/groups/<g>/events` against their ids and signatures.
+- `tools/tests/threadslib.mjs` (chat repo) runs the built file through held → the hosts' first
+  key → retryHeld → the hosts read → a reply → a second version → refusals.
+- `VECTORS_LIB=dist/lib/threads-<hash>.js node tools/vectors/check.mjs` runs `vectors/groupkeys.json`
+  and `vectors/forms.json` against the built file's own copies (`T.groupkeys`, `T.forms`).
