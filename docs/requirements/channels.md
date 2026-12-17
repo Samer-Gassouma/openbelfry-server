@@ -278,6 +278,12 @@ home.
   Link previews: such a note carries the sender-built preview tags exactly as a kind 9 does, and
   readers show them the same way, under the same limits (never in an encrypted conversation or a
   private group; `["preview","none"]` when dismissed).
+  A to-do itself (2100) carries its photos, files and audio the same way: `imeta` tags on the
+  2100, uploaded to Blossom first; never a separate 2103 made for the file. Where the to-do is
+  encrypted (a people conversation, a private group, Notes: the 2100 travels inside an 8572), the
+  file is encrypted before upload and its `imeta` has the extra fields of docs/encrypted.md §23
+  (`ox`, `encryption-algorithm`, `decryption-key`, `decryption-nonce`). An older app shows the
+  to-do's text only. (Lead, 2026-12-17, for the To-dos column composer.)
 
 
 - **CH-102** [all] A to-do may belong to no channel: a personal to-do, only for its maker,
