@@ -1558,7 +1558,7 @@ Refusals, the same in both calls, checked in this order:
 | 404 `unknown_code` | no such code, deleted, or a code of another event that is not this ticket's event's parent |
 | 409 `not_combinable` | the body also names `offer` or `invite`, or the buyer has an unused grant of their own for the ticket (`"grant": true`); one reduction per order |
 | 409 `paused` | paused |
-| 409 `expired` | `expires_at` passed |
+| 409 `expired` | `expires_at` passed; the answer carries `expires_at` (unix seconds) |
 | 409 `not_for_ticket` | no ticket of the order is in the code's scope, or the ticket's event is no longer a child of the code's event made by a host of it ("day" passes never are), or the code takes off nothing (a percent of a price so small it rounds to 0 cents) |
 | 409 `currency` | an amount code and a ticket in another currency |
 | 409 `used_up` | `max_tickets` or `max_value` reached (held uses count) |

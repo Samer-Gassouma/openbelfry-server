@@ -485,7 +485,8 @@ def test_what_a_code_refuses_in_order(fete, keycast, monkeypatch):
         row = st.code(code)
         row["expires_at"] = int(time.time()) - 10
         st.put_code(row)
-        assert err(order(c, PrivateKey(), ticket=FULL, code=code)) == (409, "expired")
+        r = order(c, PrivateKey(), ticket=FULL, code=code)
+        assert err(r) == (409, "expired") and r.json()["expires_at"] == row["expires_at"]
         amt = mk(c, ada, kind="amount", value=10).json()["code"]
         row = st.code(amt)
         row["currency"] = "USD"

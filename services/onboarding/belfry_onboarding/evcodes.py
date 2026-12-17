@@ -185,7 +185,7 @@ def check(
     if c.get("state") == "paused":
         refuse("paused")
     if expired(c):
-        refuse("expired")
+        refuse("expired", expires_at=int(c["expires_at"]))
     inside = [w for w in plain if rel.covers(w)]
     if not inside:
         refuse("not_for_ticket")
