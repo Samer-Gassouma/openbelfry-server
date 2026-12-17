@@ -220,5 +220,8 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   PDF invoice itself (setup: a Cc e-mail address, a preview), or (2) Odoo (setup: the Odoo
   connection, a preview). Owner, 2026-12-16: "Show instead different options for invoicing:
   Generate a PDF invoice (setup -> cc email address, preview) / Use Odoo (setup -> odoo
-  connection settings, preview)". Today only Odoo makes invoices; without it the buyer gets a
-  receipt (docs/sales.md §11). Boards first; not built.
+  connection settings, preview)". Built 2026-12-17, server and console (docs/sales.md §19,
+  SRV-115…119): Plugins → Invoicing, per environment, with the seller's details, the copy
+  address and a preview of the PDF invoice; the Odoo choice links to the Odoo connection (no
+  preview of an Odoo invoice). With neither chosen and no Odoo, the buyer gets a receipt as
+  before (docs/sales.md §11). The page follows the console's existing pages: no board yet.

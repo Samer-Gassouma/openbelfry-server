@@ -116,6 +116,8 @@ MSG = {
     "reissue_example": "An example is on its way to your own address. Nothing went to the buyer.",
     "reissue_buyer": "The corrected invoice, with the credit note, is on its way to the buyer.",
     "reissue_no_books": "This order has no invoice in Odoo.",
+    "reissue_own": "This order's invoice is the belfry's own PDF: it can't be reissued here. "
+    "It never changes once issued; marking the order refunded cancels it with a credit note.",
     "reissue_state": "Only an invoiced order that is still open, or an active one, can have "
     "its invoice reissued.",
     "reissue_no_invoice": "This order has no posted invoice.",
@@ -267,6 +269,20 @@ def gifts_html(svc: Services, o: dict[str, Any]) -> str:
     return out
 
 
+def documents_html(o: dict[str, Any]) -> str:
+    """The belfry's own PDF invoices and credit notes of an order (invoicepdf.py), each a link
+    to the document as it was issued."""
+    from urllib.parse import quote
+
+    from . import invoicepdf
+
+    return "".join(
+        f'<br><a href="{PATH}/document?number={quote(number, safe="")}" target="_blank" '
+        f'rel="noopener">{"Credit note" if kind == "credit" else "Invoice"} {E(number)} (PDF)</a>'
+        for kind, number in invoicepdf.numbers(o)
+    )
+
+
 def _when(iso: str | None) -> str:
     return E((iso or "")[:16].replace("T", " "))
 
@@ -339,6 +355,12 @@ def waiting_html(svc: Services, csrf: str) -> str:
             ref = f"Invoice {E(number) if number else '(no number yet)'}" + (
                 f" · communication <code>{E(comm)}</code>" if comm and comm != number else ""
             )
+        elif own_number := (o.get("pdf_invoice") or {}).get("number"):
+            # the belfry's own PDF invoice: the order's reference is the communication
+            ref = (
+                f"Invoice {E(own_number)} · communication "
+                f"<code>{E(o.get('reference') or '')}</code>"
+            )
         else:  # no Odoo: no invoice, the order's own reference is the communication
             ref = f"No invoice (no Odoo) · communication <code>{E(o.get('reference') or '')}</code>"
         what = o["product_name"] if o.get("ticket") else o["product"]
@@ -403,7 +425,11 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
         + '<p class="hint">The Odoo and Stripe connections, for production and for testing, are on '
         '<a href="/plugins">Plugins</a>.</p>'
         + (
-            ""
+            '<p class="hint">Invoices are the belfry\'s own PDFs (<a href="/plugins/invoicing">'
+            "Invoicing</a>): a bank transfer is marked paid here by hand, and a refund is made by "
+            "hand and marked here, which cancels the invoice with a credit note.</p>"
+            if sales.invoicing(svc) == "pdf"
+            else ""
             if s["odoo"]
             else '<p class="hint">No Odoo connected: nothing is invoiced. A paid order gets '
             "Belfry's own receipt by mail (not an invoice), a bank transfer is marked paid here "
@@ -426,7 +452,7 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
 <label>Closing line <input type="text" name="mail_closing" maxlength="200" value="{E(st["mail_closing"])}"></label>
 <p class="hint">One line of your own under a corrected invoice's mail. Empty: none.</p>
 <label>Copy to (Cc) <input type="email" name="mail_cc" value="{E(raw_cc)}" placeholder="{E(env_cc or "an address that gets a copy")}"></label>
-<p class="hint">Every mail to a buyer (receipts, invoices, corrected invoices, reminders, passes to give away, answers to their requests) is copied to this address. Empty: no copy{" (the server's own setting is used: " + E(env_cc) + ")" if env_cc else ""}.</p>
+<p class="hint">{"With the belfry's own PDF invoices, only the invoices and credit notes are copied to this address, exactly as the buyer gets them" if sales.invoicing(svc) == "pdf" else "Every mail to a buyer (receipts, invoices, corrected invoices, reminders, passes to give away, answers to their requests) is copied to this address"}. Empty: no copy{" (the server's own setting is used: " + E(env_cc) + ")" if env_cc else ""}.</p>
 <div class="actions"><button class="btn" type="submit">Save</button></div></form></div>"""
     # ── products
     prods = ""
@@ -634,6 +660,7 @@ def page_html(svc: Services, who: dict[str, Any], msg: str, err: str) -> str:
 <div class="actions"><button class="btn ghost" type="submit" name="do" value="keep_data">Clear</button></div></form></details>"""
         renote, react = reissue_html(csrf, o)
         act += react
+        renote += documents_html(o)
         what = E(o["product_name"] if o.get("ticket") else o["product"]) + gifts_html(svc, o)
         row = (
             f"<tr><td>{E(o['created'][:10])}{'<br><span class=test-mark>TEST</span>' if test else ''}</td><td>{E(o['name'])}<br><span class='hint'>{E(o['email'])}</span>"
@@ -699,6 +726,28 @@ def register(app: FastAPI) -> None:
         msg, err = flash.peek(request, s)
         html_ = await run_in_threadpool(page_html, s, me, msg, err)
         return flash.clear(HTMLResponse(html_, headers={"Cache-Control": "no-store"}), request)
+
+    @app.get("/console/sales/document")
+    async def document(request: Request, number: str = ""):
+        """One of the belfry's own invoices or credit notes, as it was issued (admins)."""
+        from fastapi.responses import Response
+
+        from . import invoicepdf
+
+        s = svc(request)
+        me = await who(request)
+        if me is None:
+            return RedirectResponse("/login?to=/sales", status_code=303)
+        row = None
+        if me["admin"] and sales.own(s) and len(number) <= 40:
+            row = await run_in_threadpool(sales.store(s).document, number)
+        if row is None:
+            body = "<h1>Sales</h1><p>Not found.</p>"
+            return HTMLResponse(console.frame("Sales", PATH, me, body), status_code=404)
+        name = invoicepdf.filename(row["number"], row["kind"])
+        return Response(
+            row["pdf"], media_type="application/pdf", headers=salespay.pdf_headers(name)
+        )
 
     def admin_only(fn):
         async def run(request: Request):
@@ -904,6 +953,9 @@ def register(app: FastAPI) -> None:
         if o is None or do not in ("run", "example", "buyer"):
             return back(request, err="expired")
         by = me["name"] or "an admin"
+        if o.get("invoicing") == "pdf":
+            # the belfry's own PDF invoices are not reissued (docs/sales.md §19)
+            return back(request, err="reissue_own")
         try:
             if do == "run":
                 await run_in_threadpool(

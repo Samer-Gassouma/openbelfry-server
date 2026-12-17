@@ -378,3 +378,30 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
 - **SRV-104** [server] The Airtable round: every 2 minutes, one connection at a time, under 4
   calls a second per base, 10 records a call, 30 s back-off on 429; a token Airtable refuses (401 /
   403) stops its connection until its owner saves a token again. Owner, 2026-12-17.
+- **SRV-115** [server] (EV-77) How a belfry invoices is chosen per environment (production,
+  test) on Plugins → Invoicing: its own PDF invoices, or Odoo. Nothing chosen: Odoo when one is
+  connected, else a receipt and no invoice, as before. The way is fixed on each order when it
+  is made: an order never changes its way afterwards. PDF invoices need the seller's legal
+  name, address and country; they never ask Odoo and never ask VIES. Owner, 2026-12-17;
+  docs/sales.md §19.
+- **SRV-116** [server] The belfry's own invoices are numbered `<PREFIX>/<year>/<00001>` without
+  a gap: one sequence per belfry, environment and year, the number taken in the same
+  transaction that keeps the document, never reused. Credit notes (`<PREFIX>-CN/…`) and the
+  test environment (`TEST-<PREFIX>/…`, the page says TEST) have their own sequences.
+  (Owner, 2026-12-17)
+- **SRV-117** [server] An issued invoice never changes: the PDF's bytes and what it says are
+  kept as issued, and every download (the buyer's, an admin's, the mail's attachment) is that
+  stored file. A mistake is corrected by a credit note, never by editing; nothing deletes a
+  document. The amounts and the tax treatment on it are the order's own, never computed again.
+  (Owner, 2026-12-17)
+- **SRV-118** [server] (EV-76) When the own invoice is issued: a card order's when it is paid,
+  mailed with its PDF ("Your invoice <number>"); a bank transfer's at the checkout, with how
+  to pay, and the ticket or pass only once it is marked paid, followed by a short confirmation
+  and no second invoice. A free order has none. An invoiced order that ends unpaid, or that is
+  marked refunded, gets a credit note that cancels its invoice in full; paid after all, it
+  gets a new invoice. (Owner, 2026-12-17)
+- **SRV-119** [server] (SRV-98) With the belfry's own invoices the copy address (Cc) receives
+  the invoice and credit-note mails only, exactly as the buyer gets them, never the receipts,
+  confirmations, reminders or passes to give away. The buyer downloads their invoice with the
+  order's own proof (signed, or the link in the order's signed answer); admins from the order's
+  row. (Owner, 2026-12-17)

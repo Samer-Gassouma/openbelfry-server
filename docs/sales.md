@@ -1657,3 +1657,147 @@ POST /api/v1/checkout
 ```
 
 `closed` in a host's row: null, `paused`, `expired`, `used_up` or `deleted`.
+
+## 19. PDF invoices made by the belfry (2026-12-17)
+
+Owner, 2026-12-16 and -17 (EV-76, EV-77, SRV-98, SRV-99, SRV-115…119): invoicing is a choice.
+A belfry makes its invoices itself, as PDFs, for every buyer (people and organisations), with
+its own logo; or it uses Odoo (§2–§10, §14), unchanged. Code: `invoicepdf.py`, the `documents`
+table in `sales.sqlite`, `plugins.py` (the page). Own register only.
+
+### 19.1 The choice
+
+Per environment (production, test), on **Plugins → Invoicing** (`belfry.<domain>/plugins/invoicing`):
+
+| stored `invoicing` | what a new order gets (`sales.invoicing(svc, env)`) |
+|---|---|
+| `pdf`, and the seller's details are set | the belfry's own PDF invoice |
+| `odoo`, or nothing chosen, and an Odoo is connected | Odoo's invoice, as before |
+| anything else | a receipt by mail and no invoice (§11), as before |
+
+So nothing changes on a belfry until an admin chooses PDF. The way is **fixed on the order**
+when it is made (`invoicing: "pdf"`, with `books: "none"`: §11's states, Mark paid, Mark
+refunded and the 7-day hold all apply); changing the choice later touches no existing order.
+An order of this kind never asks Odoo, even when one is connected, and an organisation's VAT
+number is kept as typed: VIES is not asked (it is only for Odoo's invoices).
+
+The setup, on the same page (shared by both environments, like the bank details):
+
+- **who the invoices are from**: legal name, address (up to four lines), country: required to
+  choose PDF; VAT or company number: optional (settings `inv_name`, `inv_address`,
+  `inv_country`, `inv_vat`);
+- **the number's prefix** (`inv_prefix`, default `INV`, 1–10 capital letters and digits);
+- **a footer note** (`inv_footer`, optional, one line): the place for a legal mention of the
+  seller's own (a VAT exemption, a registration);
+- **the copy address** (`mail_cc`, the one of §17's "Mails to buyers");
+- the bank holder, IBAN and BIC are the existing ones of the Sales page;
+- **Preview the PDF invoice**: a sample drawn with the settings as saved and a made-up buyer
+  ("Sample Buyer Ltd"), marked SAMPLE; nothing kept, no number taken. The Odoo choice links to
+  the Odoo connection; there is no preview of an Odoo invoice.
+
+Saving is refused with a fixed message when PDF is chosen without the seller's details, when
+Odoo is chosen with none connected in that environment, for a prefix that is none, or a copy
+address that is not one address.
+
+### 19.2 The document
+
+One A4 page (more when the lines need them), drawn with fpdf2 and the bundled Inter fonts, as
+the printed cards are: the belfry's logo (the branding logo, else the theme's, else the
+default mark) and name; the seller; the buyer (name, the billing address and VAT / tax id
+when given, the e-mail address); number, date, the order's reference; the lines; the totals;
+then either "Paid on <date> by card / by bank transfer" or how to pay by transfer (holder,
+IBAN, BIC, the communication = the order's reference `ORDER XXXX-XXXX`, and until when the
+place is held); the footer note.
+
+**Amounts are the order's own.** Each line is the order's line (`sales.lines_of`): a person's
+unit price includes VAT, an organisation's is before VAT, exactly as the checkout computed
+them (`tax_included` / `tax_excluded`, §9), and the totals are `order.total`. Nothing is
+computed again by country, no reverse charge is applied, no legal mention is added: a seller
+who needs one writes it in the footer note. What a code took off shows as a line of its own
+under the line it reduced ("Discount 50%", "Discount (code …)"), as on Odoo's invoices
+(§18.7); a pass to give away (§16) is a line marked "(to give away)". Without VAT on any
+line, the VAT columns are left out.
+
+The same content gives the same bytes (the PDF's dates are the issue date; nothing random).
+
+### 19.3 Numbers, and what is kept
+
+`<PREFIX>/<year>/<00001>`: one sequence per belfry, environment and year (UTC), **without a
+gap**. The number is the highest of its sequence plus one, read and written in the one
+transaction that also stores the document: a document that fails to draw takes no number, and
+two orders never share one. A number is never reused; nothing deletes or changes a row.
+Changing the prefix changes how later numbers read, not the sequence. Credit notes have their
+own sequence, `<PREFIX>-CN/<year>/…`. The test environment has its own two,
+`TEST-<PREFIX>/…` and `TEST-<PREFIX>-CN/…`, and its documents carry a red band "TEST · not a
+real invoice".
+
+**Kept: the PDF's bytes and the data it was drawn from** (`documents`: number, env, kind,
+year, seq, order, round, issued, data, pdf; one document per order, round and kind). The
+bytes rather than something to draw again from, because an issued invoice must never change:
+a later change of logo, seller details, fonts or of this code would otherwise change old
+invoices. Every download and every attachment is that stored file. `sales.sqlite` is in the
+register volume, so in the backups. The order carries `pdf_invoice` {number, issued, round,
+paid_when_issued, credited, credit_number, credit_issued}; Odoo's `invoice` stays empty.
+
+### 19.4 When
+
+| | invoice | mails |
+|---|---|---|
+| card | when the payment is confirmed (`mark_paid`), "Paid on … by card" | "Your invoice <number>" with the PDF; the usual pass / ticket mail says "Paid: … (invoice <number>)" and that the invoice comes on its own |
+| bank transfer | at the checkout, with how to pay | "Your invoice <number>" with the PDF, the communication and the cancel link (it replaces "How to pay for…"); when an admin marks it paid: the pass / ticket mail, "Paid: … (invoice <number>)", **no second invoice** |
+| free (a 100% code, a free product) | none | as before |
+
+The ticket or pass is given only once the order is paid (EV-76), as for every order. A paid
+card order whose invoice could not be made (a fault while drawing) still opens: its buyer
+gets the receipt form of the mail, and the tick (`invoicepdf.round_`) issues and mails the
+invoice afterwards. Paying by transfer needs the bank details, as before (409 `no_transfer`
+without them).
+
+**Ending and refunds.** An invoiced order that ends unpaid (the hold ends, the buyer or an
+admin cancels) gets a **credit note** that cancels its invoice in full, mailed with its PDF
+("Credit note <number>"); so does an order an admin marks refunded. A payment that arrives
+after the end reopens the order (§11) with a **new invoice** (the next round); the cancelled
+invoice and its credit note stay in the order's `history` and in the console.
+
+**Reissue (§14) stays Odoo's.** It is refused for these orders with a fixed message: an own
+invoice never changes; to correct one, mark the order refunded (credit note) and sell again.
+
+### 19.5 The copy (SRV-98)
+
+For an order invoiced this way, the copy address gets the invoice and credit-note mails only,
+as Cc of the buyer's own mail, so exactly what the buyer receives. Receipts, confirmations,
+reminders, passes to give away and answers to requests go to the buyer alone. Mails that are
+no order's (answers to requests) follow the production choice. Orders invoiced by Odoo or not
+at all keep §17's rule (a copy of every mail).
+
+### 19.6 API and pages
+
+- `GET /api/v1/checkout/<order>` → `invoice: {"number", "communication", "url", "pdf"}`:
+  `url` is the order's page as before, `pdf` the invoice as a file,
+  `belfry.<domain>/pay/<order>/invoice.pdf?t=<token>` (an HMAC of the order's id: the link is
+  only in the order's signed answer, never in a mail or on the page).
+- `GET /api/v1/checkout/<order>/invoice.pdf`, signed like the order's own GET (NIP-98 by the
+  buyer's key or a site session): 200 `application/pdf`; 404 `not_found`, 404 `no_invoice`.
+- The order's page (`/pay/<order>`) names the invoice next to the reference.
+- Console, Sales: an order's row and "Waiting for a transfer" show "Invoice <number>" and a
+  link per document, `belfry.<domain>/sales/document?number=…` (admins).
+- Files are served `Cache-Control: no-store`, `X-Robots-Tag: noindex`.
+
+```
+POST /api/v1/checkout {"product": "village-2027", "name": "Ada", "email": "ada@example.org",
+                       "pay": "invoice"}
+→ 201 {"order": "o_…", "state": "pending", "reference": "ORDER 7K2M-9QXA",
+       "invoice": {"number": "INV/2026/00012", "communication": "ORDER 7K2M-9QXA",
+                   "url": "https://belfry.example.org/pay/o_…",
+                   "pdf": "https://belfry.example.org/pay/o_…/invoice.pdf?t=…"}, …}
+```
+
+### 19.7 Not verified, and limits
+
+- Tests run against fakes only: no real mail client has opened the mail or the attachment, no
+  real Stripe payment has triggered an invoice, no PDF was checked by an accountant or against
+  any country's list of required mentions.
+- VAT numbers are not validated in this mode; the seller's own number is printed as typed.
+- One currency (EUR, the order's). The year of a number is the UTC year of issue.
+- Partial refunds and corrections of a paid invoice other than "refund in full" are not built.
+- Event tickets with a place count: places follow §10 as before; nothing here changes them.

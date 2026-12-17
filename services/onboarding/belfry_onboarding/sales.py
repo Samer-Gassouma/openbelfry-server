@@ -93,6 +93,8 @@ ODOO_KEYS = (
     "stripe_sync_since",
     "stripe_no_partners",
     "stripe_odoo",
+    # how this environment invoices: "pdf" (invoicepdf.py) | "odoo" | "" (docs/sales.md §19)
+    "invoicing",
 )
 HOLD_DAYS = 7
 REMIND_DAYS = 2  # one reminder this long before the hold ends
@@ -237,6 +239,12 @@ class Store:
                 hash TEXT PRIMARY KEY, order_id TEXT NOT NULL, n INTEGER NOT NULL,
                 data TEXT NOT NULL, UNIQUE (order_id, n));
             CREATE INDEX IF NOT EXISTS gift_invites_order ON gift_invites (order_id);
+            CREATE TABLE IF NOT EXISTS documents (
+                number TEXT PRIMARY KEY, env TEXT NOT NULL, kind TEXT NOT NULL,
+                year INTEGER NOT NULL, seq INTEGER NOT NULL, order_id TEXT NOT NULL,
+                round INTEGER NOT NULL, issued TEXT NOT NULL, data TEXT NOT NULL,
+                pdf BLOB NOT NULL,
+                UNIQUE (env, kind, year, seq), UNIQUE (order_id, round, kind));
             """
         )
         self._migrate()
@@ -375,6 +383,88 @@ class Store:
                 return False
             self._db.execute("INSERT INTO hits (key, at) VALUES (?, ?)", (key, t))
             return True
+
+    # the belfry's own invoices and credit notes (invoicepdf.py, docs/sales.md §19)
+    def issue_document(
+        self,
+        env: str,
+        kind: str,
+        prefix: str,
+        issued: dt.datetime,
+        oid: str,
+        rnd: int,
+        build: Any,
+    ) -> dict[str, Any]:
+        """Number, draw and keep one document, in one transaction: the next number of the
+        sequence of (ENV, KIND, the year of ISSUED) is used exactly when its document is kept,
+        so there is never a gap, and never two documents for one (order, round, kind): the one
+        there already is returned. BUILD(number) → (what it says, the PDF's bytes). Rows are
+        never changed and never deleted."""
+        year = issued.year
+        with self.tx() as db:
+            had = db.execute(
+                "SELECT number FROM documents WHERE order_id = ? AND round = ? AND kind = ?",
+                (oid, int(rnd), kind),
+            ).fetchone()
+            if had is None:
+                last = db.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM documents "
+                    "WHERE env = ? AND kind = ? AND year = ?",
+                    (env, kind, year),
+                ).fetchone()[0]
+                seq = int(last) + 1
+                number = f"{prefix}/{year}/{seq:05d}"
+                data, pdf = build(number)
+                db.execute(
+                    "INSERT INTO documents (number, env, kind, year, seq, order_id, round, "
+                    "issued, data, pdf) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        number,
+                        env,
+                        kind,
+                        year,
+                        seq,
+                        oid,
+                        int(rnd),
+                        iso(issued),
+                        json.dumps(data),
+                        sqlite3.Binary(pdf),
+                    ),
+                )
+        row = self.document_for(oid, rnd, kind)
+        assert row is not None
+        return row
+
+    _DOC = "number, env, kind, year, seq, order_id, round, issued"
+
+    def document_for(self, oid: str, rnd: int, kind: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute(
+                f"SELECT {self._DOC} FROM documents WHERE order_id = ? AND round = ? AND kind = ?",
+                (oid, int(rnd), kind),
+            ).fetchone()
+        return dict(zip(self._DOC.split(", "), row, strict=True)) if row else None
+
+    def document(self, number: str) -> dict[str, Any] | None:
+        """A document as it was issued: its row, what it says (``data``) and its PDF."""
+        with self._lock:
+            row = self._db.execute(
+                f"SELECT {self._DOC}, data, pdf FROM documents WHERE number = ?", (number,)
+            ).fetchone()
+        if not row:
+            return None
+        out = dict(zip(self._DOC.split(", "), row[:8], strict=True))
+        out.update(data=json.loads(row[8]), pdf=bytes(row[9]))
+        return out
+
+    def documents(self, env: str, kind: str, year: int) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {self._DOC} FROM documents WHERE env = ? AND kind = ? AND year = ? "
+                "ORDER BY seq",
+                (env, kind, int(year)),
+            ).fetchall()
+        return [dict(zip(self._DOC.split(", "), r, strict=True)) for r in rows]
 
     # codes
     def code(self, code: str, db: sqlite3.Connection | None = None) -> dict[str, Any] | None:
@@ -788,6 +878,16 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         "stripe_no_partners": bool(st.get("stripe_no_partners")),
         # which Odoo database the journal was picked in (stripesync.odoo_identity)
         "stripe_odoo": st.get("stripe_odoo") or None,
+        # invoicing (docs/sales.md §19): what an admin chose for this environment ("pdf" |
+        # "odoo" | "": never chosen), and the seller on the belfry's own PDF invoices (shared
+        # by both environments, like the bank details)
+        "invoicing": st.get("invoicing") if st.get("invoicing") in INVOICING else "",
+        "inv_name": " ".join(str(st.get("inv_name") or "").split())[:120],
+        "inv_address": _lines(st.get("inv_address")),
+        "inv_country": " ".join(str(st.get("inv_country") or "").split())[:60],
+        "inv_vat": " ".join(str(st.get("inv_vat") or "").split())[:40],
+        "inv_prefix": str(st.get("inv_prefix") or ""),
+        "inv_footer": " ".join(str(st.get("inv_footer") or "").split())[:200],
     }
     if _env(env) == "test":
         t = _param(svc, TEST_SETTINGS_PARAM)
@@ -802,9 +902,19 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         out["stripe_sync"] = bool(out["stripe_sync"])
         out["stripe_sync_since"] = out["stripe_sync_since"] or ""
         out["stripe_no_partners"] = bool(out["stripe_no_partners"])
+        out["invoicing"] = out["invoicing"] if out["invoicing"] in INVOICING else ""
         out["company_name"] = t.get("company_name") or out.get("company_name") or ""
         out["fallback_products"] = {}  # the server's ACCOUNTING_PRODUCTS are production's
     return out
+
+
+INVOICING = ("pdf", "odoo")
+
+
+def _lines(v: Any) -> list[str]:
+    from . import invoicepdf
+
+    return invoicepdf.address_lines(v)
 
 
 DAY_TICKET_RE = re.compile(r"^[^\s,\[\]\"']{3,100}$")
@@ -956,6 +1066,19 @@ def accounting_ready(svc: Services, env: str = "live") -> bool:
     )
 
 
+def invoicing(svc: Services, env: str = "live") -> str:
+    """How ENV invoices a new order (docs/sales.md §19): ``pdf`` when an admin chose the
+    belfry's own PDF invoices (and the seller's details are set), else ``odoo`` when an Odoo is
+    connected, else "" (Belfry's receipt, no invoice). Fixed on each order when it is made."""
+    st = settings(svc, env)
+    if st["invoicing"] == "pdf":
+        from . import invoicepdf
+
+        if invoicepdf.ready(st):
+            return "pdf"
+    return "odoo" if odoo_ready(svc, env) else ""
+
+
 def stripe_ready(svc: Services, env: str = "live") -> bool:
     return bool(secret(svc, "stripe_key", env))
 
@@ -971,7 +1094,7 @@ def can_sell(svc: Services, env: str = "live") -> bool:
     the order is paid and its buyer gets Belfry's own receipt (``booked``)."""
     if not (stripe_ready(svc, env) or bank_ready(svc)):
         return False
-    return accounting_ready(svc, env) if odoo_ready(svc, env) else True
+    return accounting_ready(svc, env) if invoicing(svc, env) == "odoo" else True
 
 
 def booked(o: dict[str, Any] | None) -> bool:
@@ -1825,6 +1948,17 @@ def answer(
             # mailed to the order's address
             "url": pay_url(svc, o["id"]),
         }
+    pinv = o.get("pdf_invoice") or {}
+    if pinv.get("number"):
+        # the belfry's own PDF invoice (invoicepdf.py, docs/sales.md §19)
+        from . import invoicepdf
+
+        out["invoice"] = {
+            "number": pinv["number"],
+            "communication": o.get("reference") or pinv["number"],
+            "url": pay_url(svc, o["id"]),
+            "pdf": invoicepdf.url(svc, o["id"]),
+        }
     if o["state"] in ("pending", "invoiced") and tot["gross"] > 0:
         if (o.get("stripe") or {}).get("url"):
             out["card_url"] = o["stripe"]["url"]
@@ -2211,7 +2345,7 @@ def _checkout(
         billing["kind"] == "organisation"
         and billing.get("vat")
         and vies_country(billing["kind"], billing["country"], billing["vat"])
-        and odoo_ready(svc, env)  # without Odoo nothing is invoiced: kept as typed (receipt)
+        and invoicing(svc, env) == "odoo"  # only Odoo's invoices need VIES: else kept as typed
         and sells(svc, env)
     ):
         # checked before the invoice is made (outside the lock: VIES can be slow)
@@ -2224,7 +2358,9 @@ def _checkout(
             flags.append("vies_down")  # taken; the admins check the number by hand
         vat_valid = valid is True and salesodoo.in_eu(billing["vat"])
     # whose books: the environment's Odoo when one is connected, else Belfry's own receipt
-    books = "odoo" if odoo_ready(svc, env) else "none"
+    # (or its own PDF invoice: ``invoicing``, docs/sales.md §19; its books are "none" too)
+    mode = invoicing(svc, env)
+    books = "odoo" if mode == "odoo" else "none"
     with _checkout_lock:
         if len(st.orders(OPEN, key=key)) >= OPEN_PER_KEY:
             raise ApiError(429, "too_many", "Too many open orders. Pay or wait for one to end.")
@@ -2408,6 +2544,7 @@ def _checkout(
                 )
             ),
             "books": books,
+            "invoicing": "pdf" if mode == "pdf" else None,
             "reference": reference_of(oid) if books == "none" and total["gross"] else None,
             "created": iso(created),
             "hold_until": hold,
@@ -2668,6 +2805,13 @@ def after_invoice(svc: Services, o: dict[str, Any]) -> None:
 def wait_for_transfer(svc: Services, o: dict[str, Any]) -> None:
     """An order without an invoice (no Odoo) that is paid by bank transfer: it waits for an
     admin to mark it paid; how to pay is mailed (when there is a bank account to pay into)."""
+    if o.get("invoicing") == "pdf" and bank_ready(svc):
+        # the belfry's own invoice, issued now with how to pay, mailed with its PDF (§19)
+        from . import invoicepdf
+
+        invoicepdf.for_transfer(svc, o)
+        store(svc).update(o["id"], step="wait")
+        return
     store(svc).update(o["id"], step="wait")
     if bank_ready(svc):
         from . import salesmail
@@ -2735,6 +2879,10 @@ def mark_paid(
             from . import gifts
 
             gifts.ensure(svc, o)  # the passes to give away: their codes, once
+        if o.get("invoicing") == "pdf":
+            from . import invoicepdf
+
+            invoicepdf.paid(svc, o)  # a card order's invoice, now that it is paid (§19)
     # any other open card session can't be paid any more (a second payment), best effort
     stripe = o.get("stripe") or {}
     if stripe.get("id") and stripe["id"] != session and not stripe.get("expired"):
@@ -2762,6 +2910,13 @@ def _reopen(svc: Services, o: dict[str, Any]) -> dict[str, Any]:
             flags.append("oversold")
     inv = o.get("invoice") or {}
     vals: dict[str, Any] = {"flags": _flag(o, *flags), "reopened": iso(now())}
+    pinv = o.get("pdf_invoice") or {}
+    if pinv.get("number") and pinv.get("credited"):
+        # its own PDF invoice was cancelled by a credit note: both stay in the history, and
+        # the payment gets a new invoice (invoicepdf.paid, the next round)
+        vals["history"] = [*(o.get("history") or []), dict(pinv)]
+        vals["pdf_invoice"] = {}
+        vals["invoice_round"] = int(o.get("invoice_round") or 1) + 1
     credited = bool(inv.get("credited"))
     if inv.get("move_id") and not credited:
         # never only the local record (a crash between Odoo's credit note and writing it down):
@@ -2813,6 +2968,13 @@ def mark_refunded(svc: Services, oid: str, reason: str, by: str) -> dict[str, An
         if booked(o) or o["state"] != "active" or o.get("closed") or not o["total"]["gross"]:
             return o
         o = st.update(oid, refunded={"reason": reason[:200], "by": by[:100], "at": iso(now())})
+        if o.get("invoicing") == "pdf":
+            from . import invoicepdf
+
+            try:
+                invoicepdf.credit(svc, o, "refunded")  # its invoice is cancelled (§19)
+            except Exception as exc:  # noqa: BLE001 — the tick makes it (invoicepdf.round_)
+                log.warning("sales: order %s: its credit note waits: %s", oid, type(exc).__name__)
         if o.get("ticket"):
             from . import ticketsales
 
@@ -2976,6 +3138,13 @@ def _sent_to_pay(o: dict[str, Any]) -> bool:
     )
 
 
+def _to_credit(o: dict[str, Any]) -> bool:
+    """An order that ends unpaid has an invoice to cancel: Odoo's, or the belfry's own PDF."""
+    from . import invoicepdf
+
+    return bool((o.get("invoice") or {}).get("move_id")) or invoicepdf.to_credit(o)
+
+
 def cancel(svc: Services, oid: str, reason: str, by: str = "") -> dict[str, Any]:
     """An order that ends unpaid (an admin, or Odoo refused it): the code's use comes back; an
     invoice gets a credit note (the tick retries it). Under the order's lock, state read again."""
@@ -2998,7 +3167,7 @@ def _end(svc: Services, oid: str, reason: str, by: str = "") -> tuple[dict[str, 
         o = st.update(
             oid,
             state="cancelled",
-            step="credit_note" if (o.get("invoice") or {}).get("move_id") else "done",
+            step="credit_note" if _to_credit(o) else "done",
             ended={"reason": reason[:200], "by": by[:100], "at": iso(now())},
         )
         _give_back(svc, o)
@@ -3019,7 +3188,16 @@ def end_unpaid(svc: Services, o: dict[str, Any]) -> None:
 
                 salesstripe.expire_session(svc, o)
                 st.update(o["id"], stripe={**o["stripe"], "expired": True})
-        if o.get("step") == "credit_note":
+        if o.get("step") == "credit_note" and not (o.get("invoice") or {}).get("move_id"):
+            try:
+                from . import invoicepdf
+
+                invoicepdf.credit(svc, o, "unpaid")  # the belfry's own credit note (§19)
+                st.update(o["id"], step="done")
+            except Exception as exc:  # noqa: BLE001 — the tick tries again
+                log.warning("sales: order %s, credit note waits: %s", o["id"], type(exc).__name__)
+                _tried(svc, o["id"], "credit_note", f"credit_note: {type(exc).__name__}")
+        elif o.get("step") == "credit_note":
             try:
                 from . import salesodoo
 
@@ -3051,7 +3229,7 @@ def expire_holds(svc: Services) -> int:
                 o = st.update(
                     oid,
                     state="expired",
-                    step="credit_note" if (o.get("invoice") or {}).get("move_id") else "done",
+                    step="credit_note" if _to_credit(o) else "done",
                     ended={"reason": "hold ended", "by": "", "at": iso(t)},
                 )
                 _give_back(svc, o)
@@ -3115,11 +3293,12 @@ def tick(svc: Services, force: bool = False) -> None:
     if not force and time.monotonic() - _last_tick["at"] < TICK_SECONDS - 5:
         return
     _last_tick["at"] = time.monotonic()
-    from . import salesmail, stays, stripesync
+    from . import invoicepdf, salesmail, stays, stripesync
 
     for job in (
         expire_holds,
         retry,
+        invoicepdf.round_,
         _read_invoices,
         stays.round,
         stripesync.round_,
@@ -4123,6 +4302,23 @@ def register(app: FastAPI) -> None:
         if o["state"] in OPEN:
             o = await run_in_threadpool(_refresh, s, o)
         return JSONResponse(answer(s, o, key, site is not None), headers=NO_STORE)
+
+    @app.get(API + "/checkout/{oid}/invoice.pdf")
+    async def api_checkout_invoice(oid: str, request: Request) -> Any:
+        """The order's own PDF invoice (invoicepdf.py, docs/sales.md §19), as it was issued:
+        for the order's buyer, signed as GET /checkout/<order> is."""
+        from fastapi.responses import Response
+
+        from . import invoicepdf, salespay
+
+        s, key, _, _site = await _buyer(request, "GET")
+        o = store(s).order(oid) if ORDER_RE.match(oid) else None
+        if o is None or o["key"] != key:
+            raise ApiError(404, "not_found", "No such order.")
+        got = await run_in_threadpool(invoicepdf.pdf_of, s, o)
+        if got is None:
+            raise ApiError(404, "no_invoice", "This order has no invoice here.")
+        return Response(got[1], media_type="application/pdf", headers=salespay.pdf_headers(got[0]))
 
     @app.post(API + "/checkout/{oid}/pay")
     async def api_checkout_pay(oid: str, request: Request) -> JSONResponse:

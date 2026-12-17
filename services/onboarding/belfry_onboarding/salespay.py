@@ -249,6 +249,8 @@ def _order_html(svc: Services, o: dict[str, Any]) -> str:
     from . import sales
 
     inv = o.get("invoice") or {}
+    if not inv.get("number"):
+        inv = o.get("pdf_invoice") or {}  # the belfry's own PDF invoice (docs/sales.md §19)
     money = f"€{o['total']['gross'] / 100:,.2f}"
     head = (
         f'<p class="lead"><b>Invoice {E(inv["number"])}</b> · {E(money)} · '
@@ -299,7 +301,9 @@ def _own_order_html(svc: Services, o: dict[str, Any]) -> str:
 
     money = f"€{o['total']['gross'] / 100:,.2f}"
     ref = o.get("reference") or ""
-    head = f'<p class="lead"><b>{E(ref)}</b> · {E(money)} · {E(o["product_name"])}</p>'
+    number = (o.get("pdf_invoice") or {}).get("number")
+    what = f"Invoice {number} · {ref}" if number else ref
+    head = f'<p class="lead"><b>{E(what)}</b> · {E(money)} · {E(o["product_name"])}</p>'
     held = f"Your place is held until {(o.get('hold_until') or '')[:10]}."
     card = (o.get("stripe") or {}).get("url")
     card_btn = f'<p><a class="btn" href="{E(card)}">Pay by card</a></p>' if card else ""
@@ -320,6 +324,16 @@ def _own_order_html(svc: Services, o: dict[str, Any]) -> str:
     return (
         f'{STYLE}<div class="pay"><h1>Your order</h1>{head}<p>{E(held)}</p>{card_btn}{switch}</div>'
     )
+
+
+def pdf_headers(name: str) -> dict[str, str]:
+    """A stored invoice served as a file: never cached by anything in between, never indexed."""
+    return {
+        "Content-Disposition": f'inline; filename="{name}"',
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex",
+    }
 
 
 def _frame(body: str, status: int = 200) -> HTMLResponse:
@@ -384,6 +398,26 @@ def register(app: FastAPI) -> None:
         if o is None or not o["total"]["gross"]:
             return _frame("<p>Not found.</p>", 404)
         return _frame(order_html(s, o))
+
+    @app.get("/console/pay/{oid}/invoice.pdf", include_in_schema=False)
+    async def pay_invoice_pdf(oid: str, request: Request):
+        """The belfry's own PDF invoice of an order (invoicepdf.py), as it was issued, for
+        whoever holds the token that only the order's own signed answer carries."""
+        import hmac
+
+        from fastapi.responses import Response
+
+        from . import invoicepdf
+
+        s = request.app.state.services
+        given = str(request.query_params.get("t") or "").encode("utf-8", "replace")
+        o = sales.store(s).order(oid) if sales.own(s) and sales.ORDER_RE.match(oid) else None
+        if o is None or not hmac.compare_digest(given, invoicepdf.token(s, oid).encode()):
+            return _frame("<p>Not found.</p>", 404)
+        got = await run_in_threadpool(invoicepdf.pdf_of, s, o)
+        if got is None:
+            return _frame("<p>Not found.</p>", 404)
+        return Response(got[1], media_type="application/pdf", headers=pdf_headers(got[0]))
 
     @app.post("/console/pay/{oid}/invoice", include_in_schema=False)
     async def pay_by_transfer(oid: str, request: Request):
