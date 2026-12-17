@@ -1477,13 +1477,14 @@ rules, > 0); `max_value` likewise (euros for both kinds: it counts the price's o
 
 ```json
 {"code": "SUMMER25", …, "uses": [
-  {"name": "Lina Moreau", "tickets": 2, "state": "paid", "at": 1765901000},
-  {"name": "Somebody", "tickets": 1, "state": "held", "at": 1765902000}]}
+  {"name": "Lina Moreau", "tickets": 2, "off": 16.0, "state": "paid", "at": 1765901000},
+  {"name": "Somebody", "tickets": 1, "off": 8.0, "state": "held", "at": 1765902000}]}
 ```
 
 A use = one order. `name` = the buyer's profile name when they have an account, else the name
-given at checkout; one that looks like an address or a key reads "Somebody". Never an address,
-an order id, a key, or an amount per person (value is only in the code's totals).
+given at checkout; one that looks like an address or a key reads "Somebody". `off` = what the
+code took off that order, counted like the code's `used.value` (the ticket price's own terms) (the approved board events/codes-detail shows
+it). Never an address, an order id, a key, or what the person paid.
 
 `POST /events/<link>/codes/<CODE>` `{"state": "paused" | "active"}` — pause / resume; the
 same state again is the same 200. A deleted code: 409 `deleted`.

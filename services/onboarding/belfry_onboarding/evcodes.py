@@ -567,6 +567,7 @@ def uses(svc: Services, c: dict[str, Any]) -> list[dict[str, Any]]:
             {
                 "name": _who(svc, st.order(oid)),
                 "tickets": int(u.get("tickets") or 0),
+                "off": sales.euros(int(u.get("value") or 0)),
                 "state": u.get("state"),
                 "at": u.get("at"),
             }

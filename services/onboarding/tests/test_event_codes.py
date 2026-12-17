@@ -246,12 +246,18 @@ def test_a_percent_code_by_card_with_odoo(fair, keycast):
         ]
         assert lines[1]["tax_ids"] == lines[0]["tax_ids"]
         assert move["amount_total"] == 272.25 and "odoo_total" not in o["flags"]
-        # the hosts see the use: a name, never an address, an order or an amount per person
+        # the hosts see the use: a name and what the code took off, never an address or an order
         got = call(c, ada, f"/events/{D}/codes/SUMMER25", method="GET").json()
         assert got["used"] == {"tickets": 1, "value": 75.0, "orders": 1, "held": 0}
         assert got["left"] == {"tickets": 39, "value": None}
         assert got["uses"] == [
-            {"name": "Gus Guest", "tickets": 1, "state": "paid", "at": got["uses"][0]["at"]}
+            {
+                "name": "Gus Guest",
+                "tickets": 1,
+                "off": 75.0,
+                "state": "paid",
+                "at": got["uses"][0]["at"],
+            }
         ]
         assert "gus@" not in str(got) and oid not in str(got)
 
