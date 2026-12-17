@@ -71,6 +71,7 @@ All under `/api/v1/…` on `belfry.<domain>`, signed with NIP-98 unless said oth
 | `POST /agents`, add | 409 `taken` | the first answer |
 | `POST /agents`, remove | 404 `not_agent` | the first answer |
 | `POST /agents`, name, reads, limit | the same 200 | same |
+| `POST /agents-run/<pubkey>` (model, prompt) | the same 200 | the first answer, also when someone changed it since |
 | `POST /admins` | the same 200 | same |
 | `POST /username` | the same 200 | same |
 | `POST /welcome` | the same 200 for 24 hours, then 409 `already_set` | same |

@@ -305,6 +305,21 @@ def run_keys(svc: Services) -> list[str]:
     return sorted(a["pubkey"] for a in all_agents(svc))
 
 
+PROVIDER = "OpenRouter"  # who the belfry sends an agent's conversations to (openrouter.py)
+
+
+def model_of(agent: dict[str, Any]) -> dict[str, str]:
+    """What an agent's readers are told about its model: the id, a name people read, and the
+    provider the belfry reaches it through. Nothing of the key (PRIV-47)."""
+    model = str(agent.get("model") or "")
+    return {"model": model, "model_name": model_name(model), "provider": PROVIDER}
+
+
+def run_models(svc: Services) -> dict[str, dict[str, str]]:
+    """``agents_run_models`` (belfry.json, whois): agent key → ``model_of``."""
+    return {a["pubkey"]: model_of(a) for a in all_agents(svc)}
+
+
 def _put(svc: Services, agent: dict[str, Any]) -> None:
     data = {k: v for k, v in agent.items() if k != "pubkey"}
     svc.odoo.set_param(PARAM + agent["pubkey"], json.dumps(data, separators=(",", ":")))
@@ -345,6 +360,14 @@ def _text(value: Any, n: int, field: str, required: bool = False) -> str:
     return value
 
 
+def _model(svc: Services, value: Any) -> str:
+    """One of the belfry's models (``AGENTS_MODELS``); none given = the default."""
+    model = value or getattr(svc.settings, "agents_model", "")
+    if not isinstance(model, str) or model not in models(svc.settings):
+        raise fail("invalid", field="model")
+    return model
+
+
 def clean(svc: Services, data: dict[str, Any], kind: str) -> dict[str, Any]:
     """The form's fields, checked; fixed codes with the field's name."""
     name = _text(data.get("name"), NAME_MAX, "name", required=True)
@@ -352,9 +375,7 @@ def clean(svc: Services, data: dict[str, Any], kind: str) -> dict[str, Any]:
         raise fail("invalid", field="name")
     description = _text(data.get("description"), DESCRIPTION_MAX, "description")
     prompt = _text(data.get("prompt"), PROMPT_MAX, "prompt")
-    model = data.get("model") or getattr(svc.settings, "agents_model", "")
-    if model not in models(svc.settings):
-        raise fail("invalid", field="model")
+    model = _model(svc, data.get("model"))
     channels = data.get("channels")
     if kind == "personal":
         channels = [EVERYWHERE]
@@ -636,6 +657,27 @@ def update(svc: Services, agent: dict[str, Any], data: dict[str, Any], by: str) 
     return agent
 
 
+def change(svc: Services, agent: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """Its model and / or its prompt alone (the chat's agent profile, agentprofile.py): each
+    checked as ``clean`` checks it, whatever is not in DATA left as it is. A new model is
+    published in its profile (kind 0 ``model``); a new prompt counts from its next answer."""
+    model, prompt = agent.get("model") or "", agent.get("prompt") or ""
+    if "model" in data:
+        if not data["model"]:
+            raise fail("invalid", field="model")
+        model = _model(svc, data["model"])
+    if "prompt" in data:
+        prompt = _text(data["prompt"], PROMPT_MAX, "prompt")
+    if (model, prompt) == (agent.get("model") or "", agent.get("prompt") or ""):
+        return agent
+    republish = model != (agent.get("model") or "")
+    agent.update(model=model, prompt=prompt)
+    _put(svc, agent)
+    if republish:
+        publish_profile(svc, agent)
+    return agent
+
+
 def set_state(svc: Services, agent: dict[str, Any], running: bool, why: str = "") -> None:
     agent["state"] = "running" if running else "paused"
     agent["why"] = "" if running else why
@@ -704,6 +746,9 @@ __all__ = [
     "by_pass",
     "models",
     "model_name",
+    "model_of",
+    "run_models",
+    "change",
     "key_hint",
     "AgentError",
 ]

@@ -9,9 +9,10 @@ and interact with for testing purposes". The OpenRouter key, on agent/settings-p
 be able to save the key once and reuse for other agents (while still allowing a different key on
 a per agent basis)".
 
-Requirements: ONB-92 … ONB-101 (`docs/requirements/onboarding.md`, Agents), PRIV-47.
+Requirements: ONB-92 … ONB-101 (`docs/requirements/onboarding.md`, Agents), PRIV-47, MSG-110.
 Code: `belfryagents.py` (the agents and their settings), `agentrunner.py` (the runner),
-`agentdms.py` (its private conversations, §13), `openrouter.py` (the only place that talks to
+`agentdms.py` (its private conversations, §13), `agentprofile.py` (its profile in the apps,
+§14), `openrouter.py` (the only place that talks to
 OpenRouter), `personas.py` (who is a persona, and
 the hiding), `agentspages.py` (the console pages), `welcomepage.py`, `svgclean.py`.
 
@@ -342,9 +343,46 @@ app writes them. What is specific is only where its device is:
   carry `"agents_run": [hex, …]` for those among the keys asked (always present, maybe empty).
   An agent in it takes private messages once its 8570 list has a device: the web shows
   "Message" on its profile like on any member's agent.
-- **The lock** (MSG-104, the approved-draft boards). The belfry holds this agent's device key
-  and sends the conversation to the model provider, so a conversation with a key in
+  Next to it, in both, `"agents_run_models": {hex: {"model", "model_name", "provider"}}` for
+  the same keys (whois: always present, maybe empty; belfry.json: only with `agents_run`):
+  the model's id, the name people read (`belfryagents.model_name`) and the provider the belfry
+  reaches it through ("OpenRouter"). `agents_run` itself is unchanged for released apps. The
+  agent's whole profile: §14.
+- **The lock** (MSG-104, MSG-110, the approved-draft boards). The belfry holds this agent's
+  device key and sends the conversation to the model provider, so a conversation with a key in
   `agents_run` is not end to end although its events are format 3: apps show the **single
-  lock** and the "Through your belfry" sheet, naming the belfry and the model provider
-  (OpenRouter), never the double lock. Every other conversation keeps its lock as before.
+  lock** and the "Through your belfry" sheet, never the double lock. The sheet lists as
+  readers: **you**, **the agent by its own name** with its model and provider under the name
+  ("<Agent name>" / "<model name> through OpenRouter", from `agents_run_models`), and **the
+  belfry**. The provider and the model are never listed as readers of their own: an agent is
+  like any other user (the owner, 2026-12-17: "An agent is like any other user. So yes. But
+  use the agent name."). Every other conversation keeps its lock as before.
 - Never logged: a message's text, a key.
+
+## 14. The agent's profile in the apps (2026-12-17)
+
+The owner, 2026-12-17: "when opening the agent profile show its model and prompt with ability
+to edit if steward". MSG-110. `agentprofile.py`, tests `tests/test_agent_profile.py`.
+
+- `GET /api/v1/agents-run/<pubkey hex>`, NIP-98 by anyone holding an active pass here (as
+  whois: members, guests, agents) →
+  `{"pubkey", "name", "model": <id>, "model_name": <the name people read>, "provider":
+  "OpenRouter", "prompt": <its instructions, as the steward wrote them>, "may_edit": bool,
+  "running": bool}`. `may_edit` is true for a belfry steward; `running` is false while the
+  agent is paused, whatever the reason (the reason is not given here).
+- `POST` the same path with `{"model"?, "prompt"?, "client_id"?}` by a belfry steward → the
+  same shape, `may_edit: true`. Only what is sent changes. `model`: one of the belfry's models
+  (`AGENTS_MODELS`); `prompt`: text of 0–4000 characters, trimmed. A new model is published in
+  the agent's kind 0 (`model`) at once; a new prompt counts from its next answer. Nothing else
+  of the agent moves (its name, channels and key stay the console's). `client_id` as
+  docs/retries.md: the first 2xx answer is given again for 24 hours.
+- Errors: `401`; `403 not_here` (a key with no active pass); `404 unknown` (a key not in
+  `agents_run`, and a persona for anyone who is not a belfry steward); `403 not_allowed` (POST
+  by someone who is not a steward); `422 invalid` + `field` (`model` | `prompt`; also a bad
+  `client_id`, without `field`); `400 invalid_json`.
+- The prompt returned is the steward's text only, not the fixed preface and the type's
+  instructions the runner puts before it (§4).
+- Never returned: the OpenRouter key, which key the agent spends (saved or its own), its last
+  characters, or why it is paused (PRIV-47).
+- Everyone who can open the profile sees the model and the prompt; stewards see them editable.
+  The owner's own route for the prompt alone (§12) stays for released apps.
