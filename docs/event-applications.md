@@ -206,7 +206,8 @@ content: ""
   reader learns that this one device writes for this member, never how many devices anyone has
   or which (ENC-26). Members' own devices still read their own lists.
 - A device gets its own label from `GET /api/v1/devices/proof?group=<g>` (NIP-98 by the device's
-  own key, §9). `GET /groups/<g>/key` returns a fresh label for the current key's maker.
+  own key, §9). `GET /groups/<g>/key` returns no label of its
+  own: the announcement carries its maker's (below).
 - **Readers check**: the belfry's signature; `device` == the signer it vouches for (the
   `declare` of an announcement, the `maker` of a thread envelope, the seal of a message); `p` is
   the account that signed the outer event and a member of the group per the relay's 39002 /
@@ -257,7 +258,7 @@ chaining candidates with different `prev`s) is reported, as list forks (ENC-34).
 participant does not start a thread with it: it holds (§6 `held`) and the belfry asks the hosts;
 a member's device rotates it. `GET /groups/<g>/key` serves it with `"stale": true` and asks the
 hosts. The belfry serves only announcements whose maker it still lists (it never vouches for a
-device it no longer lists), each with a fresh label.
+device it no longer lists), each as stored, with the label it carries.
 
 **Who signs, and why**: the making **device** (the `declare`), vouched for by the **belfry's
 label**. The belfry never holds `Gs` and cannot make an announcement valid without a device: to
@@ -386,7 +387,7 @@ acting as its account, unless said.
 |---|---|---|---|---|
 | anyone | `POST /events/<d>/apply` | `{"ticket", "agreed"?, "name"?, "email"?, "client_id"?}` | 200 `{"applied", "application", "thread", "hosts", "waitlist", "ticket"}` · 202 `code_sent` · 422 `private_answers` | changed |
 | the code's key | `POST /events/<d>/apply/verify` | `{"email", "code", "client"?, "device"?, "site"?}` | as EV-70 + `application`, `thread`, `hosts` | changed |
-| a participant of the event, or a member of the group | `GET /groups/<group>/key` | – | 200 `{"announcement": <8571>, "proof": <fresh label for its maker>, "stale": bool}` · 200 `{"no_key": true}` · 403 `not_allowed` · 404 `not_found` | **new** |
+| a participant of the event, or a member of the group | `GET /groups/<group>/key` | – | 200 `{"announcement": <8571>, "stale": bool}` · 200 `{"no_key": true}` · 403 `not_allowed` · 404 `not_found` | **new** |
 | a device key (chat, phone, website session) | `GET /devices/proof?group=<g>` | – | 200 `{"proof": <label>}` · 403 `not_member` · 404 `not_listed` | **new** |
 | a host of the event | `POST /events/<d>/hosts-group` | `{"client_id"?}` | 200 `{"group": "pod-hosts-…"}` | **new** |
 | any session | `GET /me/devices` | – | 200 `{"list": <the account's current 8570>}` | **new** |
@@ -403,10 +404,10 @@ acting as its account, unless said.
 | site session, member of the group | `POST /site/groups/<group>/events` | `{"kind": 8571 \| 8572 \| 28572, "tags", "content", "client_id"?}` | 201 `{"id"}` | new |
 
 - `GET /groups/<group>/key` serves only `pod-hosts-` groups in this version, to: a member of the
-  group, or an account with a record (application or ticket) for the group's event. It returns
+  group, or an account with a record (application, thread or ticket) for the group's event. It returns
   the current announcement as the relay holds it (the belfry reads it as the groups key; it can't
-  open an entry; it checks `declare` and the maker's label as any reader would) and a fresh label
-  for its maker. Never a device list. No valid announcement: `{"no_key": true}`, and the hosts
+  open an entry; it checks `declare` and the maker's label as any reader would), with
+  the label it carries. Never a device list. No valid announcement: `{"no_key": true}`, and the hosts
   are asked (push + mail, once a day per event).
 - `GET /devices/proof`: the caller's key is a device (a chat session's client key, a phone's, or a
   website session's key); its account is found from the belfry's own records; the label is made
