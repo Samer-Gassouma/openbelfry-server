@@ -19,8 +19,11 @@ const T = await import(base + current)   // threads-<hash>.js, an ES module, imm
 - `version` changes only when the surface below changes.
 - `chat.<domain>/lib/*` answers with `Access-Control-Allow-Origin: *`. A missing file is a 404,
   never the chat page.
-- The site's CSP needs `script-src 'self' https://chat.<domain>` (and `connect-src` for
-  `chat.<domain>` because of the fetch of threads.json).
+- A community's website served by the belfry (an nsite on the apex) gets the fixed CSP
+  `script-src 'self' 'unsafe-inline'`: a dynamic import from `chat.<domain>` is refused there.
+  Such a site keeps a **pinned copy** of `threads-<hash>.js` among its own files and re-pins
+  when `lib/threads.json` names a newer one. A site with its own CSP may import from
+  `chat.<domain>` directly (`script-src 'self' https://chat.<domain>`).
 
 ## 2. Create it
 
@@ -59,7 +62,8 @@ thread. Clear it when the session's key is dropped (logout), not before.
    - `'sent'`: the answers are the thread's first message (kind 1069, silent), and the library
      called `POST /events/<link>/application/sent`.
    - `'held'`: the hosts have no key yet. The answers wait in `storage` and the hosts have nothing
-     yet. Show "Ready, not sent yet: they go as soon as the hosts can read them".
+     yet. **Show it as sent** (the owner's rule, 2026-12-17: waiting for the hosts' key is never the
+     applicant's problem and is never told to them) and let `retryHeld` finish quietly.
      Also `'held'` when the thread's own group isn't on the relay yet (right after `/apply`: a
      404, 403 or `not_member`): the library tries three times over about 6 s first, and
      `retryHeld` starts the thread once the group is there. Never an error (votc, 17 Dec).

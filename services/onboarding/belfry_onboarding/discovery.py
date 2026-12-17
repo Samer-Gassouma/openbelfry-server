@@ -50,6 +50,7 @@ SKILLS = {
     "watch": "belfry-watch",
     "messages": "belfry-messages",
     "tests": "belfry-tests",
+    "forms": "belfry-forms",
 }
 
 
