@@ -317,3 +317,5 @@ home.
   The general rule: who can do a thing can change it, the log is the safeguard. Owner, 2026-12-17:
   "everyone should be able to edit a todo since there is an activity log of all changes anyway.
   We should trust by default as a general rule." Web first.
+- **CH-107** [all] A new to-do starts on nobody. Deleting a to-do stays with its author and the
+  place's stewards (editing is everyone's, CH-106). Owner, 2026-12-17.
