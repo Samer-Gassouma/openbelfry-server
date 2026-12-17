@@ -106,6 +106,7 @@ from . import (
     salespay,
     salesstripe,
     seedcheck,
+    selftestspage,
     sessionnames,
     sessions,
     setup,
@@ -376,6 +377,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     guests.register(app)  # /api/channel-invites: a channel's guests for 30 days (guests.py)
     cards.register(app)  # /api/cards: printed cards that start a group (cards.py)
     cardsconsole.register(app)  # belfry.<domain>/cards: making and printing them
+    selftestspage.register(app)  # belfry.<domain>/tests: the belfry's own tests (SRV-97)
     mentions.register(app)  # /mentions/<token>: daily, weekly or no mention e-mails (mentions.py)
     places.register(app)  # /api/places: cities for profiles, and ones members add (places.py)
     admins.register(app)  # /api/admins: admins give the admin role from the chat (admins.py)

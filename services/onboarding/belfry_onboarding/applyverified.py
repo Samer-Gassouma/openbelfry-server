@@ -242,9 +242,11 @@ def store(svc: Services, email: str, key: str, form: dict[str, Any]) -> dict[str
 
 def notify(svc: Services, row: dict[str, Any]) -> None:
     """The admins' mail of a request to join (the words of the web form's) and their phones."""
-    from . import agentrequests, console, guestapply
+    from . import agentrequests, console, guestapply, selftests
     from .agentrequests import text
 
+    if selftests.quiet(row.get("email")):
+        return  # the belfry's own test of applying (docs/tests.md): the admins are not told
     emails = sorted({e for e in console.admin_emails(svc) if e and "@" in e})
     community = svc.settings.community_name or "your belfry"
     chat = f"https://chat.{svc.settings.nip05_domain}/#/requests"

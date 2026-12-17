@@ -280,6 +280,11 @@ def post_applicant(svc: Services, aid: int, email: str, form: dict[str, Any]) ->
     ``signer`` when it could not be posted: the caller stores nothing then."""
     if not on(svc):
         return {}
+    from . import selftests
+
+    if selftests.quiet(email):
+        # the belfry's own test of applying (docs/tests.md): no account, no message to members
+        return {}
     name = str(form.get("name") or "").strip() or "Somebody"
     try:
         ensure_group(svc)

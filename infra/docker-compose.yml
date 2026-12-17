@@ -737,6 +737,8 @@ services:
       # the 5-minute check of port 25 from outside (mailcheck.py): empty = when the MX points
       # here, 1 = always, 0 = never
       MAILCHECK: ${MAILCHECK:-}
+      # the belfry's own tests run before these (docs/tests.md); "off": only by hand
+      TESTS_BEFORE: ${TESTS_BEFORE:-website update}
       AVATARS: ${AVATARS:-1}
       SEALED_SELF_JOIN: ${SEALED_SELF_JOIN:-0}
       # docs/encrypted.md: the format apps write (1 or 3, belfry.json "encrypted") and the

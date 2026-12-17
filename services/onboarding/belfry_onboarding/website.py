@@ -775,6 +775,13 @@ async def publish_from(
     shots = parse_screenshots(svc, screenshots, allow_paths=True)
     if shots is None:
         shots = screenshots_of(svc, source)
+    from . import selftests
+
+    # the belfry's own tests first (SRV-97): a failed blocking one stops the new version, with
+    # words that say which and how a steward goes ahead anyway
+    gate = await selftests.before(svc, "website")
+    if gate and gate["blocked"]:
+        raise homepage.HomepageError(gate["message"])
     if homepage.parse_config(svc.settings).mode != "nsite":
         raise homepage.HomepageError(
             "The website isn't served from the belfry's nsite (HOMEPAGE): "

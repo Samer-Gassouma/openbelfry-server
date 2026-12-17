@@ -10,6 +10,10 @@
 #   belfry update [REF]              fetch REF (default: the checked-out branch), rebuild, apply
 #   belfry inbox CHANNEL [on|off]    a channel's shared inbox ("E-mails from anyone"): its state,
 #                                    or turn it on/off (signed by the groups key, no client needed)
+#   belfry tests [run [NAME…]]       the belfry's own end-to-end tests (docs/tests.md): follow,
+#                                    apply, tickets; exit 1 when one failed. They also run before
+#                                    `update` and `homepage publish`: a failed blocking one stops it
+#   belfry tests allow update|website  the next one goes ahead whatever the tests say (once, 1 h)
 #   belfry mailcheck                 port 25 of the MX over IPv4 and IPv6, from this server (also at
 #                                    the end of apply; every 5 min: belfry-mailcheck.timer)
 #   belfry version                   the code this belfry runs, and whether a newer one is out
@@ -773,8 +777,20 @@ print(next((a["username"] for a in r.json().get("accounts", []) if a.get("userna
   fi
 }
 
+# The belfry's own tests before an update or a new website version (SRV-97, docs/tests.md):
+# a failed blocking test stops it here. `belfry tests allow update|website` (or
+# BELFRY_SKIP_TESTS=1) goes ahead anyway. A service that does not answer never stops an update.
+tests_gate() {
+  [[ "${BELFRY_SKIP_TESTS:-}" == 1 ]] && return 0
+  local rc=0
+  compose --profile app exec -T onboarding python -m belfry_onboarding tests run --before "$1" || rc=$?
+  [[ $rc -ne 3 ]] || die "stopped by the belfry's tests (see above). To go ahead anyway: belfry tests allow $1, then run this again"
+  return 0
+}
+
 cmd_update() {
   local ref=${1:-$(git rev-parse --abbrev-ref HEAD)}
+  tests_gate update
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the checkout has local changes; commit or stash them first"
   git fetch -q origin "$ref"
   git checkout -q "$ref" 2>/dev/null || git checkout -q -b "$ref" "origin/$ref"
@@ -873,6 +889,7 @@ cmd_homepage() {
     publish)
       local dir=${2:?usage: belfry homepage publish DIR [--title TITLE]}; shift 2
       [[ -f "$dir/index.html" ]] || die "$dir has no index.html"
+      tests_gate website
       tar -C "$dir" -c . | compose --profile app exec -T onboarding python -m belfry_onboarding homepage-publish "$@"
       record "Homepage published from $(basename "$(readlink -f "$dir")")"
       [[ "$(env_get HOMEPAGE)" == nsite* ]] || say "To show it on the apex: BELFRY_ENV_HOMEPAGE=nsite in a file, then belfry config FILE"
@@ -1663,6 +1680,7 @@ case "${1:-help}" in
   mailcheck) cmd_mailcheck ;;
   mailcheck-timer) cmd_mailcheck_timer ;;
   inbox) shift; compose --profile app exec -T onboarding python -m belfry_onboarding inbox "$@" ;;
+  tests) shift; compose --profile app exec -T onboarding python -m belfry_onboarding tests "$@" ;;
   pay-link) shift; compose --profile app exec -T onboarding python -m belfry_onboarding pay-link "$@" ;;
   setup-code) shift; cmd_setup_code "$@" ;;
   setup-reset) shift; cmd_setup_reset "$@" ;;

@@ -2833,6 +2833,45 @@ class Register(OdooApi):
         )
         return states[action]
 
+    # ── the belfry's own tests (selftests.py) ───────────────────────────────────────────────
+    def selftest_forget(self, domain: str) -> dict[str, int]:
+        """Forget what the belfry's tests left: codes, waiting requests without a message,
+        follows and contacts whose address is at DOMAIN (a name under ``.invalid``, nobody's).
+        A contact that holds a pass is never touched. Returns how many of each went."""
+        end = "@" + domain.strip().lower()
+        if not end.endswith(".invalid"):
+            raise ValueError("only addresses under .invalid are forgotten")
+
+        def at(v: Any) -> bool:
+            return isinstance(v, str) and v.strip().lower().endswith(end)
+
+        gone = {"codes": 0, "requests": 0, "follows": 0, "contacts": 0}
+        with self._lock:
+            people = {p["id"] for p in self._all("res.partner") if at(p.get("email"))}
+            holders = {p.get("partner_id") for p in self._all("belfry.pass")}
+            drop: list[tuple[str, int, str]] = [
+                ("belfry.key.code", c["id"], "codes")
+                for c in self._all("belfry.key.code")
+                if at(c.get("email"))
+            ]
+            drop += [
+                ("belfry.application", a["id"], "requests")
+                for a in self._all("belfry.application")
+                if at(a.get("email")) and a.get("state") == "new" and not a.get("request_event")
+            ]
+            drop += [
+                ("belfry.follower", f["id"], "follows")
+                for f in self._all("belfry.follower")
+                if f.get("partner_id") in people
+            ]
+            drop += [("res.partner", p, "contacts") for p in people if p not in holders]
+            for model, rec_id, what in drop:
+                self._db.execute(
+                    "DELETE FROM records WHERE model = ? AND id = ?", (model, int(rec_id))
+                )
+                gone[what] += 1
+        return gone
+
     # ── followers ────────────────────────────────────────────────────────────────────────────
     def _channel(self, channel: str) -> str:
         channel = (channel or "").strip()

@@ -88,6 +88,20 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--title", default="")
     pub.add_argument("--by", default="", help="who publishes, for the changelog")
     sub.add_parser("homepage-status", help="what the apex serves and the published nsite")
+    tst = sub.add_parser(
+        "tests",
+        help="the belfry's own tests (docs/tests.md): `tests` lists them with their last "
+        "result, `tests run [NAME…]` runs them in the running service (exit 1 when one failed), "
+        "`tests allow website|update` lets the next one through although a test failed",
+    )
+    tst.add_argument("action", nargs="?", default="list", choices=["list", "run", "allow"])
+    tst.add_argument("names", nargs="*", help="follow, apply, tickets (none: all)")
+    tst.add_argument(
+        "--before",
+        default="",
+        choices=["", "update", "website"],
+        help="the run before an update or a website version: exit 3 when a blocking test failed",
+    )
     rst = sub.add_parser(
         "setup-reset",
         help="remove the first admin so /setup is open again (JSON out; belfry setup-reset)",
@@ -205,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()
     configure_logging(settings.log_level)
+    if args.command == "tests":
+        from . import selftests
+
+        return selftests.cli(settings, args.action, args.names, args.before)
     if args.command == "register-import":
         from .clients.odoo import OdooClient
         from .register import Register

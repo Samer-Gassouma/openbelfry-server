@@ -265,6 +265,10 @@ class Settings(BaseSettings):
     smtp_user: str = Field(default="", alias="SMTP_USER")
     smtp_encryption: str = Field(default="starttls", alias="SMTP_ENCRYPTION")
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
+    # The belfry's own tests (selftests.py, docs/tests.md) run by themselves before a new
+    # version of the website goes live ("website") and before an update ("update"); a failed
+    # blocking test stops it. Space or comma separated; "off": only by hand.
+    tests_before: str = Field(default="website update", alias="TESTS_BEFORE")
     # A notice on every page during a test run ("Test run: no real money …"); empty: none.
     test_run_notice: str = Field(default="", alias="TEST_RUN_NOTICE")
     # Tokens (decision 2026-10-24): Belfry's Cashu mint (cdk-mintd, no monetary value). MINT_URL is

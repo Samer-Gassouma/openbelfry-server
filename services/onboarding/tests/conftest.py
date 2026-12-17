@@ -129,6 +129,9 @@ def settings(tmp_path) -> Settings:
         SIGNER_URL=SIGNER_URL,
         SIGNER_TOKEN="signer-token-for-tests",
         COMMUNITY_NAME="Open Source Village",
+        # the belfry's own tests (selftests.py) don't run before every website version a test
+        # publishes; test_selftests turns them on
+        TESTS_BEFORE="off",
         _env_file=None,
     )
 

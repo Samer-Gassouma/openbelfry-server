@@ -13,6 +13,7 @@ import email.utils
 import logging
 import smtplib
 import ssl
+import threading
 from email.message import EmailMessage
 from html import escape
 from typing import Any
@@ -82,6 +83,51 @@ SENT_MAX = 200  # …and only the last ones: a belfry without a mail provider mu
 def _keep(msg: EmailMessage) -> None:
     SENT.append(msg)
     del SENT[:-SENT_MAX]
+
+
+# The belfry's own tests (selftests.py, docs/tests.md): a run *watches* the addresses it uses.
+# A mail with a watched address in To is kept here and handed to nobody (its copies neither),
+# and counts as sent. An address under ``.invalid`` (RFC 2606: it can never be delivered) is
+# never given to a mail provider, watched or not: a bounce is all it could bring.
+NEVER = ".invalid"
+_watch_lock = threading.Lock()
+_watched: dict[str, list[EmailMessage]] = {}
+
+
+def watch(address: str) -> None:
+    with _watch_lock:
+        _watched.setdefault(address.strip().lower(), [])
+
+
+def unwatch(address: str) -> list[EmailMessage]:
+    with _watch_lock:
+        return _watched.pop(address.strip().lower(), [])
+
+
+def watched(address: str) -> bool:
+    with _watch_lock:
+        return (address or "").strip().lower() in _watched
+
+
+def caught(address: str) -> list[EmailMessage]:
+    """The mails kept so far for a watched ADDRESS."""
+    with _watch_lock:
+        return list(_watched.get(address.strip().lower(), []))
+
+
+def _held(msg: EmailMessage, to: list[str], rcpts: list[str]) -> tuple[list[str], bool]:
+    """(who the provider still gets this mail for, whether a test run kept it). TO: the
+    addresses of the To header; RCPTS: everyone, copies included."""
+    low = [r.strip().lower() for r in to]
+    with _watch_lock:
+        hit = [r for r in low if r in _watched]
+        for r in hit:
+            _watched[r].append(msg)
+            del _watched[r][:-20]
+    if hit:
+        log.info("mailer: a mail for the belfry's tests was kept, not sent")
+        return [], True
+    return [r for r in rcpts if not r.strip().lower().endswith(NEVER)], False
 
 
 def one_line(text: str) -> str:
@@ -159,7 +205,9 @@ class Mailer:
         for fname, data, mime in attachments or []:
             main, _, sub = mime.partition("/")
             msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=fname)
-        rcpts = rcpts + copies
+        rcpts, kept = _held(msg, rcpts, rcpts + copies)
+        if kept or not rcpts:
+            return kept
         if not self.s.smtp_host:
             _keep(msg)
             log.warning(
@@ -194,6 +242,9 @@ class Mailer:
             )
         msg.set_content(re.sub(r"\n{3,}", "\n\n", text).strip() + "\n")
         msg.add_alternative(body_html, subtype="html")
+        rcpts, kept = _held(msg, [to], [to])
+        if kept or not rcpts:
+            return kept
         if not self.s.smtp_host:
             _keep(msg)
             return False
