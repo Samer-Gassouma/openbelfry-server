@@ -272,7 +272,7 @@ def list_html(svc: Services, current: str = "", who: dict[str, Any] | None = Non
     """The plugins and the testers, as the list column. A member who is not an admin sees the
     plugins a member connects for themself (Airtable) and nothing of the belfry's own."""
     ui = console.consoleui
-    admin = who is None or bool(who.get("admin"))
+    admin = bool(who and who.get("admin"))  # not knowing who looks is not an admin
     mine = airtable_row(svc, who)
     listed = [
         ("stripe", "Stripe", "Card payments", stripe_status(svc)),
