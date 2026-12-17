@@ -336,3 +336,12 @@ screen and every review starts from these rules; UI-71 is their first statement.
   visitor can follow updates by e-mail (Owner, 2026-12-16, boards approved).
   Contract for UI-87 and UI-88: `docs/branding.md` (wire, limits, the live page's rules, the
   homepage's data per audience, the most-active switch).
+
+- **UI-89** — One sentence says who can read a conversation, everywhere: next to the lock, as the
+  lock sheet's title and as the lead of "Who can read this": **"Only <who> can read this"**
+  ("Only Lina and you", "Only the 3 people here", "Only members"), or **"Your belfry can read
+  this"** when the conversation is not end to end. No other wording for the same thing.
+  (Owner, 2026-12-17: "sounds good", board consolidate/g-lock-wording on the canvas "Components
+  to consolidate", approved.)
+- **UI-90** — A header that can be opened always shows a caret: ⌄ folded, ⌃ open (Owner,
+  2026-12-17: "always have a caret to suggest it can be expanded").
