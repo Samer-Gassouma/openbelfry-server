@@ -960,12 +960,24 @@ _keys: dict[tuple[str, str], tuple[str, str]] = {}  # (me, alias) → (k, key pe
 _keys_lock = threading.Lock()
 
 
-def open_for(svc: Any, secret: bytes, msg: dict[str, Any], relay: Any = None) -> dict[str, Any]:
+def open_for(
+    svc: Any,
+    secret: bytes,
+    msg: dict[str, Any],
+    relay: Any = None,
+    *,
+    account: str | None = None,
+    reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The accepted rumor of a people 8572 addressed to the service key SECRET (["p", me]): its
     key found by its alias on RELAY (the community relay), the key rumor and the message judged
     as an app judges them (§5, §6, §21). ValueError: not for us, or refused (drop). Later: the
-    envelope or a list isn't there yet, or the relay didn't answer (retry)."""
-    me = pubkey_of(secret)
+    envelope or a list isn't there yet, or the relay didn't answer (retry).
+
+    ACCOUNT: SECRET is a device key of that account (an agent the belfry runs, §31) rather than
+    the account itself; READER signs the relay's AUTH for the envelope read (the belfry key, a
+    reader of the private kinds) instead of SECRET."""
+    me = account or pubkey_of(secret)
     relay = relay or svc.relay
     if not valid_event(msg) or msg["kind"] != MSG or _one(msg, "p") != me:
         raise ValueError("not a message for this key")
@@ -976,7 +988,9 @@ def open_for(svc: Any, secret: bytes, msg: dict[str, Any], relay: Any = None) ->
         held = _keys.get((me, d))  # type: ignore[arg-type]
     if held is None:
         try:
-            envs = relay.query([{"kinds": [KEY], "#p": [me], "#d": [d]}], _as(secret)) or []
+            envs = (
+                relay.query([{"kinds": [KEY], "#p": [me], "#d": [d]}], reader or _as(secret)) or []
+            )
         except Exception as exc:  # noqa: BLE001
             raise Later(f"envelopes not read: {exc!r}") from exc
         waiting = refused = False

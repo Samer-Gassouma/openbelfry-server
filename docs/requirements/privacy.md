@@ -99,8 +99,9 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
   setup-reset`; the owner keeps first come, first served (ONB-60).
 - **PRIV-47** [server] An OpenRouter key a steward gives the belfry is kept only in the register's
   volume (agents-secrets.json, mode 600), never returned by any API or page, never logged, never
-  in a backup's listing; removing an agent deletes its own key. (lead, 2026-12-15) →
-  docs/belfry-agents.md §2
+  in a backup's listing; removing an agent deletes its own key. The same file and rules hold the
+  device key of each agent the belfry runs (its private conversations, 2026-12-17). (lead,
+  2026-12-15) → docs/belfry-agents.md §2, §13
 
 ## Mailboxes for mail apps
 

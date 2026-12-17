@@ -832,3 +832,17 @@ conversation:
   conversation is defined by its `p` set); unclaim / unassign clear the assignee only when it is
   that person; apps compare kept / dropped, not the drop reason's words.
 
+## 31. An agent the belfry runs (2026-12-17)
+
+An agent the belfry runs (docs/belfry-agents.md §13) is a person of a people conversation like
+any account whose identity key the signer holds: its list is not `self`. Its one device is a
+key the belfry made and keeps for it (the runner's), listed as an ordinary `["device", <key>]`;
+its seals are signed by that key, its key rumors made by it, its envelopes and copies written
+exactly as §5 and §6 say (one envelope and one copy for itself too). Readers judge it as they
+judge anyone: nothing tells an app that the device is the belfry's.
+
+The belfry reads the agent's 8571 / 8572 on the community relay as the belfry key (a `reader`
+of the private kinds) and opens them with the agent's device key. So the belfry can read these
+conversations, and it sends them to the agent's model: §1's "the belfry stores them and cannot
+read them" does not hold for a conversation with an agent the belfry runs. One to one only;
+members only (§25: guests are out). No change to any vector.

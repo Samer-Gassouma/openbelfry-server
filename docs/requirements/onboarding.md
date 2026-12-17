@@ -180,7 +180,13 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   and greyed "Not yet". (lead, 2026-12-15) → §1c
 - **ONB-97** [server] An agent the belfry runs answers when it is mentioned, in threads it wrote
   in, and (Support) every new message in #support; it reacts 👀, answers in the message's thread,
-  then deletes its 👀 (ONB-78a); it never sends direct messages in v1. → §3
+  then deletes its 👀 (ONB-78a); it never writes a private message nobody wrote to it first (ONB-97a). → §3
+- **ONB-97a** [server] A member (never a guest, never another agent) can write privately to an
+  agent the belfry runs and is answered there: an ordinary format-3 conversation, one to one, the
+  agent's device key held by the belfry, the same model, limits and cost guards as its channel
+  answers, typing while it works and receipts (owner's go, 2026-12-17; docs/belfry-agents.md
+  §13). The belfry can read such a conversation and sends it to the model: apps must not present
+  it as end to end (how: to decide).
 - **ONB-98** [all] A persona is "a ghost agent that only stewards can opt in to see and interact
   with for testing purposes" (owner, 2026-12-15). It may RSVP, apply to events, accept a co-host
   invitation and be put in channels like a member; it never counts in any number, is left out of

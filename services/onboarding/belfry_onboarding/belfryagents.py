@@ -13,6 +13,7 @@ Stored:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -31,6 +32,8 @@ PARAM = "belfry.runagent."
 SEEN = "belfry.runagent.seen."
 THREADS = "belfry.runagent.threads."
 CALLS = "belfry.runagent.calls."  # <pubkey>.<yyyy-mm-dd>
+DMSEEN = "belfry.runagent.dmseen."  # {"at", "ids"}: the private messages already looked at
+DMKEYS = "belfry.runagent.dmkeys."  # {conversation: [K, lists, at]}: public halves only
 SECRETS_FILE = "agents-secrets.json"
 EVERYWHERE = "*"  # Personal: every channel its steward is in
 
@@ -178,7 +181,7 @@ def _secrets_path(svc: Services) -> Path | None:
 
 def _read_secrets(svc: Services) -> dict[str, dict[str, str]]:
     path = _secrets_path(svc)
-    out: dict[str, dict[str, str]] = {"saved": {}, "agents": {}}
+    out: dict[str, dict[str, str]] = {"saved": {}, "agents": {}, "devices": {}}
     if path is None or not path.is_file():
         return out
     try:
@@ -186,7 +189,7 @@ def _read_secrets(svc: Services) -> dict[str, dict[str, str]]:
     except (OSError, ValueError):
         log.warning("agents: %s could not be read", SECRETS_FILE)
         return out
-    for part in ("saved", "agents"):
+    for part in ("saved", "agents", "devices"):
         got = data.get(part) if isinstance(data, dict) else None
         if isinstance(got, dict):
             out[part] = {str(k): str(v) for k, v in got.items() if isinstance(v, str)}
@@ -229,6 +232,30 @@ def _store_key(svc: Services, *, partner: int = 0, pubkey: str = "", key: str = 
             else:
                 data["agents"].pop(pubkey, None)
         _write_secrets(svc, data)
+
+
+def device(svc: Services, pubkey: str, make: bool = False) -> bytes | None:
+    """The device key of an agent the belfry runs (docs/belfry-agents.md §13): the key its
+    private conversations are encrypted for, made here once and kept with the agents' secrets
+    (never returned by any API, never logged). None when there is none (and MAKE is off)."""
+    with _secrets_lock:
+        data = _read_secrets(svc)
+        held = data["devices"].get(pubkey, "")
+        if re.fullmatch(r"[0-9a-f]{64}", held):
+            return bytes.fromhex(held)
+        if not make or _secrets_path(svc) is None:
+            return None
+        made = secrets.token_bytes(32)
+        data["devices"][pubkey] = made.hex()
+        _write_secrets(svc, data)
+        return made
+
+
+def _forget_device(svc: Services, pubkey: str) -> None:
+    with _secrets_lock:
+        data = _read_secrets(svc)
+        if data["devices"].pop(pubkey, None) is not None:
+            _write_secrets(svc, data)
 
 
 def key_hint(key: str) -> str:
@@ -456,6 +483,11 @@ def create(
     svc.odoo.set_param(SEEN + pubkey, str(agent["created"]))
     _join(svc, agent, listening(svc, agent), owner_pubkey)
     publish_profile(svc, agent)
+    with contextlib.suppress(Exception):  # its device, for private conversations (§13)
+        from . import devices
+
+        if device(svc, pubkey, make=True) is not None:
+            devices.schedule(svc, pubkey)
     from . import personas
 
     personas.forget()
@@ -615,7 +647,9 @@ def remove(svc: Services, agent: dict[str, Any]) -> None:
     except Exception as exc:  # noqa: BLE001
         log.warning("agents: the pass was not closed: %s", exc)
     _store_key(svc, pubkey=agent["pubkey"], key="")
-    for prefix in (PARAM, SEEN, THREADS):
+    with contextlib.suppress(Exception):
+        _forget_device(svc, agent["pubkey"])
+    for prefix in (PARAM, SEEN, THREADS, DMSEEN, DMKEYS):
         svc.odoo.set_param(prefix + agent["pubkey"], "")
     core.sync_relay_whitelist(svc)
     personas.forget()

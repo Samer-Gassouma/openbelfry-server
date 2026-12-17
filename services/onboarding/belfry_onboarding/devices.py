@@ -31,6 +31,9 @@ chained by a counter and the id of the list before:
 - **Switch.** ``DEVICE_LISTS`` (off by default): off, nothing is published and the check does
   nothing. What a revoke records for ``GET /api/sessions/removed`` (§16.6) is kept either way.
 
+- **An agent the belfry runs** (§31) has one more device: the key its runner holds
+  (``belfryagents.device``), listed like any device.
+
 - **Readers** (§11): a member's own agent they let read (``POST /api/agents {pubkey, reads}``,
   agents.py) is listed as ``["device", <agent>, "reader"]`` after the devices, not counted in
   the 20.
@@ -326,8 +329,29 @@ def entries_for(svc: Any, account: str) -> list[tuple[str, ...]]:
         k = str(r["client_pubkey"]).lower()
         if k not in keys:
             keys.append(k)
+    runner = _runner_device(svc, account)
+    if runner and runner not in keys:
+        keys.insert(0, runner)  # never the one left out by the 20
     store(svc).seen(keys, account)
     return [*[(k,) for k in sorted(keys[:MAX_DEVICES])], *readers]
+
+
+def _runner_device(svc: Any, account: str) -> str | None:
+    """An agent the belfry runs (docs/belfry-agents.md §13, docs/encrypted.md §31): the device
+    key its runner holds, an ordinary device of its list. None for everyone else."""
+    from . import belfryagents
+
+    try:
+        if belfryagents.get(svc, account) is None:
+            return None
+        secret = belfryagents.device(svc, account)
+    except Exception:  # noqa: BLE001 — a register without params, an unreadable file
+        return None
+    if secret is None:
+        return None
+    from .sealed import pubkey_of
+
+    return pubkey_of(secret)
 
 
 READS_PARAM = "belfry.agent_reads."  # + the agent's key: "1" while its member lets it read (§11)

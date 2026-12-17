@@ -11,7 +11,8 @@ a per agent basis)".
 
 Requirements: ONB-92 … ONB-101 (`docs/requirements/onboarding.md`, Agents), PRIV-47.
 Code: `belfryagents.py` (the agents and their settings), `agentrunner.py` (the runner),
-`openrouter.py` (the only place that talks to OpenRouter), `personas.py` (who is a persona, and
+`agentdms.py` (its private conversations, §13), `openrouter.py` (the only place that talks to
+OpenRouter), `personas.py` (who is a persona, and
 the hiding), `agentspages.py` (the console pages), `welcomepage.py`, `svgclean.py`.
 
 Needs the belfry's own register (REGISTER=belfry) and its own signer or Keycast (the agent's key
@@ -33,9 +34,10 @@ a. **Where it runs, the limits.** The belfry runs its agents inside the onboardi
 b. **Whose.** Support and Webmaster are "The belfry's agent" in every list; in the register they
    are owned (`agent_owner`) by the steward who created them. Personal, Persona and Custom are
    that steward's own ("<Name>'s agent"). Stewards have no agent limit (as before).
-c. **Personal reads** the channels its steward is in (computed again every round). Private
-   messages and private groups stay OFF in v1: format 3 needs device keys the runner doesn't
-   hold. The switch on agent/settings-personal is drawn disabled with "Not yet".
+c. **Personal reads** the channels its steward is in (computed again every round). Its steward's
+   own private messages and private groups stay OFF in v1 (that would make the agent a reader
+   of the steward's device list, docs/encrypted.md §11). The switch on agent/settings-personal
+   is drawn disabled with "Not yet". A conversation WITH the agent is another thing: §13.
 d. **Members creating agents from the chat**: not in v1. Only stewards, in the console.
 
 ## 2. What an agent the belfry runs is
@@ -60,7 +62,8 @@ d. **Members creating agents from the chat**: not in v1. Only stewards, in the c
   `persona` | `custom`. `channels` is a list of group ids, or `["*"]` for Personal ("All channels
   you are in"). Where it listens is shown with each channel's name, never its id.
 - **Its OpenRouter key**: `agents-secrets.json` next to the register (mode 600, written
-  atomically), `{"saved": {"<steward contact id>": key}, "agents": {"<agent pubkey>": key}}`. An
+  atomically), `{"saved": {"<steward contact id>": key}, "agents": {"<agent pubkey>": key},
+  "devices": {"<agent pubkey>": device key}}` (the last: §13). An
   agent with `"key": "saved"` uses its owner's saved key; `"own"` its own entry. Never returned by
   any API or page, never logged; a page shows "Your saved key" or "A key for this agent only"
   and at most `…` + the last 4 characters. Removing an agent deletes its own key; a steward's
@@ -88,7 +91,7 @@ Every `AGENTS_POLL_SECONDS` (default 15; "0" turns the runner off), for each run
    tried again (the seen mark moves on); a key refusal pauses the agent.
 
 Every event is signed as the agent through the signer and published on the groups relay (NIP-42
-AUTH as the agent). **No direct messages in v1.**
+AUTH as the agent). The same round looks at the agent's private conversations (§13).
 
 ## 4. What the model gets, and its tools
 
@@ -109,7 +112,7 @@ AUTH as the agent). **No direct messages in v1.**
     accept)` (`cohost.answer`). `event` is the event's link or slug as people write it; each acts
     as the persona's key through the existing server functions.
   A plain text answer with no tool call is posted as `reply`. At most 4 tool calls per answer.
-- **Never**: DMs, files, changing settings, inviting.
+- **Never**: a private message nobody wrote to it first, files, changing settings, inviting.
 
 ## 5. Personas
 
@@ -281,5 +284,65 @@ chat). `agentprompt.py`:
   `400 invalid_json`.
 - The runner builds its instructions at each answer, so a new prompt counts from the agent's
   next answer.
-- Agents the belfry runs answer only in channels (v1, §3): a direct conversation with one is not
-  built.
+
+## 13. A private conversation with an agent the belfry runs (2026-12-17)
+
+The owner's go, 2026-12-17: a member can have a direct conversation with an agent the belfry
+runs. `agentdms.py`, called from the runner's round; tests `tests/test_agent_dms.py`.
+
+**No new kind, tag or format.** The agent is an ordinary person of a format-3 conversation
+(docs/encrypted.md): 8570 list, 8571 envelopes, 8572 copies, 28572 typing, 8576 receipts, as an
+app writes them. What is specific is only where its device is:
+
+- **Its device** is a key the belfry makes for it (`belfryagents.device`), kept in
+  `agents-secrets.json` under `"devices": {"<agent pubkey>": "<secret hex>"}` (mode 600, never
+  returned, never logged, deleted with the agent). The belfry lists it on the agent's 8570 as an
+  ordinary `["device", <key>]` (`devices.entries_for`), made at creation; an agent made before
+  this gets it at the runner's next round. The agent's identity key stays in the signer and has
+  no part in encryption, as for every member (docs/encrypted.md §2); a private conversation
+  needs no signer call at all.
+- **Reading.** The community relay serves kinds 8571–8573 only to the AUTHed `p` account or to
+  its configured `readers` (infra/relay, patch 0003). The belfry key is a reader (it sends the
+  push for these kinds): the runner reads `{"kinds": [8572], "#p": [<agent>], "since": <mark>}`
+  and the envelopes `{"kinds": [8571], "#p": [<agent>], "#d": [<alias>]}` **AUTHed as the belfry
+  key**, and opens them with the agent's device key (`enc.open_for(account=, reader=)`), judging
+  the key rumor and the message as an app does (§5, §6, §21). It publishes with the same AUTH
+  (the events themselves are signed by one-time keys, as the mail server's are).
+- **Who is answered.** A kind 14 rumor whose people are exactly the agent and its author, from
+  a **member** (whois: never a guest, never an agent). A persona answers belfry stewards only.
+  A conversation of three or more, a file (kind 15), a reaction, a to-do: read, not answered.
+  One answer per person per round, to their newest message (the earlier ones are in the context).
+- **The answer.** The same guards as a channel answer (`agentrunner.spend_key`: the daily cap,
+  the steward's OpenRouter key, pauses on 401 / 402 / 429), the same model and token limit, the
+  same instructions plus one line saying it is a private conversation with one member. Context:
+  the last 30 messages of that conversation (both sides: the agent keeps a silent copy of what
+  it sends, and an envelope for its own device), as `<Name>: <text>`, never a key. Tools:
+  `reply(text)` = a kind 14 rumor with `["p", member]` (+ `["e", root, "", "root"]` when the
+  message sits in a thread), `react(emoji)` = a kind 7 rumor on the message. No persona tools.
+- **Keys.** The agent's device makes one conversation key per conversation and set of lists
+  (docs/encrypted.md §5, §17.8), envelopes for the member's devices and its own; only the public
+  half `K` is kept (register param `belfry.runagent.dmkeys.<agent>`), so a restart reuses it; `k`
+  is found again in the agent's own envelope when a copy has to be opened.
+- **Receipts** (docs/receipts.md §3): one 8576 with `delivered` and `read` = the message's date,
+  just before the model is called, at most one per conversation per 10 s, never making a key.
+- **Typing** (docs/typing.md §7): a 28572 at once and every 4 s while the model works, with a
+  key already held, none to itself; `["status","stop"]` when no answer follows.
+- **The first exchange**: the agent has no key yet, and neither a receipt nor typing may make
+  one. So the first answer of a conversation (or after the member's device list changed) comes
+  without the bubble; the receipt follows the reply.
+- **The mark**: register param `belfry.runagent.dmseen.<agent>` = `{"at", "ids"}` (the outer
+  date looked at up to, and the ids of that second). A first look starts now: never the past. A
+  copy whose key or lists aren't there yet is looked at again for 15 minutes. A failed answer is
+  not tried again (as in a channel).
+- **Needs** `ENCRYPTED_FORMAT=3`, `DEVICE_LISTS=1`, the belfry key, the relay image with
+  `readers`. Otherwise nothing is listed and nothing is read. A paused agent keeps its device on
+  its list: messages to it wait with one tick.
+- **What apps need**: nothing new. An agent that takes private messages is one whose 8570 list
+  has a device; belfry.json `agents` already names it and its owner. The web shows "Message"
+  on its profile like on any member's agent.
+- **Honest limit, to show.** The belfry holds this agent's device key and sends the
+  conversation to the model provider: a conversation with an agent the belfry runs is not end
+  to end in the sense of MSG-104, although its events are format 3. Which lock the apps show
+  for it (and how they tell: nothing in belfry.json says "the belfry runs this agent" today) is
+  the owner's decision, not made here.
+- Never logged: a message's text, a key.

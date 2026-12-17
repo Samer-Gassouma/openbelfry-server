@@ -5,7 +5,7 @@ channels (kinds 9 and 1111 on the groups relay, since its seen mark); the ones m
 (a mention, a reply in a thread it wrote in, Support: any new message in #support), never its
 own nor another agent's. For each, one at a time: the daily cap, 👀, typing, one OpenRouter call,
 the tools it asked for, then its 👀 deleted. Everything is signed as the agent through the signer.
-No direct messages in v1.
+Its private conversations (format 3) are agentdms.py's, called from the same round.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
+from . import agentdms
 from . import belfryagents as ba
 from .core import Services
 
@@ -212,11 +213,28 @@ def run_once(svc: Services) -> int:
     relay, gsign = got
     done = 0
     others: set[str] | None = None
+    dms = agentdms.on(svc)
+    people: dict[str, str] | None = None  # key → member / agent / guest, read once a round
     for agent in ba.all_agents(svc):
         if agent.get("state") != "running":
             if agent.get("why") == "cap" and ba.calls_today(svc, agent["pubkey"]) == 0:
                 ba.set_state(svc, agent, True)  # a new day (UTC): back by itself
             else:
+                continue
+        if dms:  # its private conversations (agentdms.py, docs/belfry-agents.md §13)
+            try:
+                if people is None:
+                    from . import whois
+
+                    people = whois.kinds(svc)
+                done += agentdms.run_agent(svc, agent, people)
+            except Exception as exc:  # noqa: BLE001 — its channels still
+                log.warning(
+                    "agents: pass %s: private messages failed: %s",
+                    agent.get("pass_id"),
+                    type(exc).__name__,
+                )
+            if agent.get("state") != "running":
                 continue
         chans = ba.listening(svc, agent)
         if not chans:
@@ -319,17 +337,26 @@ def instructions(svc: Services, agent: dict[str, Any]) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
+def spend_key(svc: Services, agent: dict[str, Any]) -> str:
+    """The OpenRouter key for one more answer, "" when the agent may not answer now: the daily
+    cap reached or no key (it pauses itself and its row says why). One guard for channel answers
+    and private conversations."""
+    cap = int(getattr(svc.settings, "agents_daily_calls", 200) or 0)
+    if cap and ba.calls_today(svc, agent["pubkey"]) >= cap:
+        ba.set_state(svc, agent, False, "cap")
+        return ""
+    key = ba.key_of(svc, agent)
+    if not key:
+        ba.set_state(svc, agent, False, "key_refused")
+    return key
+
+
 def answer(svc: Services, relay: Any, agent: dict[str, Any], e: dict[str, Any]) -> bool:
     """👀, typing, one call, its tools, then the 👀 deleted. False when nothing was posted."""
     from . import community, followers, openrouter
 
-    cap = int(getattr(svc.settings, "agents_daily_calls", 200) or 0)
-    if cap and ba.calls_today(svc, agent["pubkey"]) >= cap:
-        ba.set_state(svc, agent, False, "cap")
-        return False
-    key = ba.key_of(svc, agent)
+    key = spend_key(svc, agent)
     if not key:
-        ba.set_state(svc, agent, False, "key_refused")
         return False
     got = community.member_signer(svc, int(agent["partner_id"]))
     if got is None:
