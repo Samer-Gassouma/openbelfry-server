@@ -575,7 +575,7 @@ uses it. It is removed, not kept beside this one.
 
 **Build order**
 
-1. Shared vectors (N-0), **final** on open-belfry/chat main 6e45711: `vectors/groupkeys.json`
+1. Shared vectors (N-0), **final** on open-belfry/chat branch `event-applications` (not on chat main yet, which still has the older 2beaa459…): `vectors/groupkeys.json`
    (sha256 858875d2…a8c9: labels, announcement checks, chains, ties, staleness, held and
    held-wrapped thread envelopes, re-wrap, thread-key change) and `vectors/forms.json` (sha256
    156ff43e…ce32c20: 30168 → fields, scope, 1069 replacement, "hasn't answered"). Written by the
