@@ -22,6 +22,7 @@ from .test_events import (  # noqa: F401 — fixtures
     GROUP,
     D,
     World,
+    call,
     make_event,
     member,
     pk,
@@ -334,6 +335,62 @@ def test_approved_in_airtable_is_the_host_deciding_via_airtable(rsvc, aw, fake):
         and ["by", pk(ada)] in out[0]["tags"]
     )
     assert fake.row(airtable.APPS, bid)["fields"]["Status"] == "Declined"
+
+
+def test_applications_recorded_at_the_belfry_are_rows_and_are_decided(rsvc, aw, fake, keycast):
+    """Own register and format 3 (docs/event-applications.md): no 9021 in the group, the record
+    is the row; a status changed in Airtable answers the record, via Airtable."""
+    from belfry_onboarding import eventapps
+
+    rsvc.settings.encrypted_format = 3
+    ada = member(rsvc, "ada@belfry.test", "Ada")
+    bea = member(rsvc, "bea@belfry.test", "Bea")
+    eve = member(rsvc, "eve@belfry.test", "Eve")
+    aw.names.update({pk(ada): "Ada", pk(bea): "Bea", pk(eve): "Eve"})
+    make_event(aw, ada)
+    ticket(aw, ada, "sp", "Speaker", closed=True, prompt="What will you talk about?")
+    with TestClient(create_app(rsvc)) as c:
+        for who in (bea, eve):
+            assert call(c, who, "POST", f"/{D}/apply", {"ticket": "sp"}).status_code == 200
+    assert not [e for e in aw.grp.events if e["kind"] == 9021]
+    connected(rsvc, ada)
+    airtable.round_all(rsvc)
+    bid, eid = f"{D}:{pk(bea)}", f"{D}:{pk(eve)}"
+    b = fake.row(airtable.APPS, bid)["fields"]
+    assert b["Status"] == "Pending" and b["Ticket"] == "Speaker" and b["Applied at"].endswith("Z")
+    assert "Answer" not in b and fake.rows(airtable.ANSWERS) == []  # encrypted: not the belfry's
+    # approved in Airtable: the record's decision, the 9000 by Ada via Airtable
+    b["Status"] = "Approved"
+    airtable.round_all(rsvc)
+    [e] = [e for e in aw.grp.events if e["kind"] == 9000 and ["p", pk(bea), "member"] in e["tags"]]
+    rec = eventapps.find(rsvc, D, pk(bea))
+    assert ["by", pk(ada)] in e["tags"] and ["via", "airtable"] in e["tags"]
+    assert ["application", rec["id"]] in e["tags"]
+    assert rec["state"] == "approved" and rec["decided_via"] == "airtable"
+    b = fake.row(airtable.APPS, bid)["fields"]
+    assert b["Status"] == "Approved" and b["Decided by"] == "Ada via Airtable"
+    # Eve declined in Airtable: no 9001 (she holds nothing), the record says who and how
+    fake.row(airtable.APPS, eid)["fields"]["Status"] = "Declined"
+    airtable.round_all(rsvc)
+    rec = eventapps.find(rsvc, D, pk(eve))
+    assert rec["state"] == "declined" and rec["decided_by"] == pk(ada)
+    assert not [e for e in aw.grp.events if e["kind"] == 9001]
+    v = fake.row(airtable.APPS, eid)["fields"]
+    assert v["Status"] == "Declined" and v["Decided by"] == "Ada via Airtable"
+    assert v["Sync note"] == airtable.NOTE["declined"]
+    # someone who withdrew reads Declined, and is not a host's to approve
+    eventapps.events.store(rsvc).run(
+        "UPDATE applications SET state = 'withdrawn', decided_by = NULL, decided_via = NULL "
+        "WHERE id = ?",
+        (rec["id"],),
+    )
+    airtable.round_all(rsvc)
+    assert fake.row(airtable.APPS, eid)["fields"].get("Decided by", "") == ""
+    fake.row(airtable.APPS, eid)["fields"]["Status"] = "Approved"
+    airtable.round_all(rsvc)
+    v = fake.row(airtable.APPS, eid)["fields"]
+    assert v["Status"] == "Declined" and v["Sync note"] == airtable.NOTE["not_allowed"]
+    assert eventapps.find(rsvc, D, pk(eve))["state"] == "withdrawn"
 
 
 def test_a_change_a_host_cannot_make_is_put_back(rsvc, aw, fake):
