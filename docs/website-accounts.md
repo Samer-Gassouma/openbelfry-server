@@ -772,8 +772,8 @@ The whole list each time (docs/event-applications.md §11). Per question:
 
 - `type`: `shortText`, `paragraph`, `radioButton` or `checkboxes` (`render`, the name `GET`
   uses, is taken too);
-- `label`: 1–200 characters after trimming;
-- `options`: for the two choice types only, 1–20 of `[id, label]` or `{"id"?, "label"}` (what
+- `label`: 1–500 characters after trimming;
+- `options`: for the two choice types only, 1–50 of `[id, label]` or `{"id"?, "label"}` (what
   `GET` gives): an id is at most 64 characters without `;`, unique in its question; without
   one it gets `a1`, `a2`… as in the chat;
 - `required`: true or false (default false);
@@ -782,7 +782,7 @@ The whole list each time (docs/event-applications.md §11). Per question:
   given is kept**, so earlier answers stay with their question; without one a new id is made (6
   of `a-z0-9`).
 
-At most 30 questions. `"fields": []` publishes a form with no question. The event's form (kind
+At most 50 questions (the same limits as the chat). `"fields": []` publishes a form with no question. The event's form (kind
 30168, `d` = the event's id) is published on the community relay signed as the caller, tag for
 tag as the chat writes it (`["d", …]`, `["name", <the event's title>]`, one `field` tag per
 question, empty content). The same questions as the current form publish nothing. For people
