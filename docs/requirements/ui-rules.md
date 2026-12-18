@@ -345,3 +345,14 @@ screen and every review starts from these rules; UI-71 is their first statement.
   to consolidate", approved.)
 - **UI-90** — A header that can be opened always shows a caret: ⌄ folded, ⌃ open (Owner,
   2026-12-17: "always have a caret to suggest it can be expanded").
+
+- **UI-91** [all] Where a screen says a 6-digit code was sent, it also says from which address
+  (owner, 2026-12-18: "say from which email address it has been sent to help people find it if it
+  arrived in their spam. If you detect @gmail.com, offer to open gmail (same for other popular
+  email providers)"). Words: "Type the 6-digit code we sent to <their address>. It comes from
+  <sender address>; if you don't see it, look in your spam folder." For a known provider a button
+  "Open Gmail" (Outlook, Yahoo Mail, iCloud Mail, Proton Mail, Fastmail) opens the inbox in a new
+  tab (web) or the provider's app, else its web inbox (phones). The provider is read from the
+  address the person typed, on the device; nothing is looked up. The sender address comes from
+  `belfry.json` `mail.from` (the address only, no name). Server pages, web chat, websites'
+  sign-in, iPhone (IOS-33), Android (AND-34).

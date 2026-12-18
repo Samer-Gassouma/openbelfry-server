@@ -58,3 +58,4 @@ holds the engineering rules (demo mode, outbox, screenshot tests).
   (CH-86) (owner, 2026-11-29: web and iPhone first is the lead's reading; to confirm).
 - **AND-33** [android] Backlog (owner, 2026-12-18): EV-93, a meeting's video link is editable (any
   https link in place of the default Jitsi one), when creating and when editing.
+- **AND-34** [android] Backlog (owner, 2026-12-18): UI-91, code screens name the sender address and offer to open the mail app.

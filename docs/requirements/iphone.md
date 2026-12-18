@@ -59,3 +59,4 @@ engineering rules (layout rules that prevent hangs, offline-first, demo mode).
   a way to pick someone else ("like on collective.email").
 - **IOS-32** [iphone] Backlog (owner, 2026-12-18): EV-93, a meeting's video link is editable (any
   https link in place of the default Jitsi one), when creating and when editing.
+- **IOS-33** [iphone] Backlog (owner, 2026-12-18): UI-91, code screens name the sender address and offer to open the mail app.
