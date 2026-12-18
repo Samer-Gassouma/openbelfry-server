@@ -14,9 +14,11 @@ const { current } = await (await fetch(base + 'threads.json', { cache: 'no-cache
 const T = await import(base + current)   // threads-<hash>.js, an ES module, immutable
 ```
 
-- `threads.json` is `{"current": "threads-<hash>.js", "version": 1}`. A site may pin one file.
+- `threads.json` is `{"current": "threads-<hash>.js", "version": 2}`. A site may pin one file.
   Earlier files stay served after later ships, so a pinned file keeps working.
-- `version` changes only when the surface below changes.
+- `version` changes only when the surface below changes. **2** (2026-12-18, chat b9758e6,
+  `threads-5fba33bdeeaa.js`): `sendMessage` and `MessageError`; nothing of version 1 changed, so a
+  site pinned on a version-1 file keeps working and re-pins only to send messages.
 - `chat.<domain>/lib/*` answers with `Access-Control-Allow-Origin: *`. A missing file is a 404,
   never the chat page.
 - A community's website served by the belfry (an nsite on the apex) gets the fixed CSP
@@ -87,6 +89,26 @@ thread. Clear it when the session's key is dropped (logout), not before.
    ticket, formVersion}`), and the others are messages (`content`). Only what this device can open
    is returned.
 
+7. **Send a message** (version 2), text only, into a thread this device can already open:
+   ```js
+   const r = await threads.sendMessage({ thread, text })   // 'sent' | 'held'
+   ```
+   - `'sent'`: one message (kind 9) from the account, encrypted for the thread like the chat's
+     own; the hosts are told as for any message. `readThread` returns it.
+   - `'held'`: the thread's answers still wait for the hosts' key (step 3). The message waits
+     after them in `storage`, and `retryHeld` sends the answers, then the messages, in the order
+     typed. **Show it as sent**, as for held answers.
+   - It throws a `MessageError` (exported; `e.code`), and nothing is sent or kept:
+     `'no_key'` when this device has no key for the thread (a second browser of the applicant that
+     the thread was never wrapped for, or a thread never started here: call `sendAnswers` first).
+     Say "Open this conversation in the chat" (or the site's own words); never drop the text
+     silently, keep it in the field. `'empty'` when `text` is blank (it is trimmed).
+   - Other failures (the belfry or the relay refusing) are `Error`s as below; nothing was sent, so
+     the site may let the person try again.
+   - No files, no replies-to, no edits, no reactions: those stay in the chat.
+   - Handing the thread's key to a second browser is not part of the library (it will be covered
+     by encrypted.md §33 once that is built).
+
 Errors are `Error`s whose message names the call and its status (`GET /groups/…/key: 503`), or the
 rule that failed. They never contain a key, a thread key or an answer. Show fixed words by
 failure, never `message` itself.
@@ -105,8 +127,9 @@ failure, never `message` itself.
 - The library is the chat's ThreadEngine, unchanged. Labels are checked against the belfry's
   key, members against the relay-signed 39002, and the outer events returned by
   `POST /site/groups/<g>/events` against their ids and signatures.
-- `tools/tests/threadslib.mjs` (chat repo) runs the built file through held → the hosts' first
-  key → retryHeld → the hosts read → a reply → a second version → refusals.
+- `tools/tests/threadslib.mjs` (chat repo) runs the built file through held (answers, then a
+  message typed meanwhile) → the hosts' first key → retryHeld → the hosts read both in order → a
+  reply → `sendMessage` in the open thread → a second version → refusals (`no_key`, `empty`).
 - `VECTORS_LIB=dist/lib/threads-<hash>.js node tools/vectors/check.mjs` runs `vectors/groupkeys.json`
   and `vectors/forms.json` against the built file's own copies (`T.groupkeys`, `T.forms`).
 
