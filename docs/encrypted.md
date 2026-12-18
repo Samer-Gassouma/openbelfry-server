@@ -872,3 +872,58 @@ Owner, 2026-12-15, ENC-61, ENC-63, ENC-64, EV-89. Detail and wire: docs/event-ap
   then people conversations (each person a group of their own devices).
 - **People conversations** with a guest stay as §25 says until the public relay exists. No device
   list goes on any public relay.
+
+## 33. The belfry identity stands in for browsers (2026-12-18, contract, not built)
+
+Owner, 2026-12-18 (ENC-94…98): "the belfry identity is used for sessions on the website since they
+can't be trusted to keep a private key for long." A browser loses its key (cleared storage, a new
+browser, Safari's eviction) and with it everything encrypted for it. So an account that has **no
+phone app** reads through its identity key, which the belfry's signer holds; an account with a
+phone app is unchanged. Per account, never per conversation, for now. No notice to members.
+
+This uses what every released app already sends to: the `self` list (§17.1, §18.5).
+
+1. **Which accounts.** An account whose identity key is in the signer and that has no live
+   session of a phone app (`belfry-ios`, `belfry-android`) is a **bunker account**: its 8570 is
+   `["device", <account key>, "self"]` alone (readers allowed, §11). Its browser sessions (chat
+   and website) are **not listed**. An account with a phone app session keeps today's list
+   (phone and browser sessions as devices, no `self`). §18.5's "a member whose key is in the
+   signer never has a `self` entry" is replaced by this rule.
+2. **Reading.** Senders hand the conversation key to the account key as for any `self` account
+   (people envelope entry, group envelope entry, thread key). A browser session of a bunker
+   account opens its entry by asking the signer (`nip44_decrypt` over its NIP-46 session, or the
+   belfry's HTTP form of it, one call for many entries) and keeps the opened key in memory and
+   in its local store; it never holds the identity key. A new browser reads every conversation,
+   old ones included.
+3. **Writing.** A bunker account writes as a `self` account does: the seal is signed by the
+   account key and conversation keys are wrapped from it, both through the signer. One signer
+   call per new key and per seal; the app batches and shows the message at once (UI-72).
+4. **What the belfry can read.** Everything a bunker account can. Its conversations show the
+   single lock ("Your belfry can read this", MSG-104, UI-89); a conversation shows the double
+   lock only when no participant is a bunker account. The lock sheet says which.
+5. **Order of the move, per belfry** (`belfry.json` `encrypted.bunker`: `false` | `true`):
+   a. web chat and the websites' library can read and write as a bunker account, and still as a
+      device; released everywhere;
+   b. the belfry turns `bunker` on: at its next list write a non-phone account's list becomes
+      `self`; before that write each live browser device of the account hands every key it holds
+      to the account key (new entries / envelopes), so history follows; what no device holds
+      stays unreadable;
+   c. website sessions stop being devices for such accounts (§32 "website sessions are devices"
+      then holds only for phone accounts).
+6. **Getting a phone app.** At the first phone session the list becomes the phone device (and
+   the account's browser sessions as devices again, as today), without `self`. The phone, as a
+   session of the account, opens the bunker-held keys through the signer once and keeps them;
+   from then the belfry can no longer read new conversation keys. Removing the last phone
+   session returns the account to a bunker account only when the member says so (else it is an
+   account with no device, §17.5); a browser then says "Open your phone app, or let your belfry
+   keep your messages readable" (wording with the canvas).
+7. **A member's choice** (ENC-97): "Only my devices" is having a phone app; a later setting may
+   let a phone account add the identity for its browsers. Not built now.
+8. **Signer limits.** The signer opens private-kind entries only for the account's own chat and
+   website sessions, never for outside apps (PRIV-42…45 unchanged: the format-3 kinds stay
+   refused to remote apps), rate-limited per session.
+9. **Open for the review:** a dishonest belfry can flip a phone account's list to `self` (apps of
+   a phone account already warn on a `self` entry, §18.5: keep that warning, now "when this
+   account has a phone app"); whether `nip44_decrypt` of an envelope entry by the signer needs a
+   narrower method than the general one; the hand-over in 5b when no browser is open; guests
+   (§25, §32); agents' reader entries next to `self`.
