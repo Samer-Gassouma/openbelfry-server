@@ -237,3 +237,9 @@ Teaching page: the "How encryption works" explainer (private preview).
   bunker) are to be revisited later; not part of this change.
 - **ENC-102** [team] Order: contract reviewed by the encryption agent, then server and web (votc
   first), phones after the web is proven.
+- **ENC-103** [server] The belfry acts on its own only with its own key (owner, 2026-12-18:
+  "Belfry can only act on its own when using its own private nsec"). Anything signed or opened
+  with a member's key comes from that member through one of their open sessions. Existing server
+  parts that use a member's key with no session open are to be listed and brought to the owner
+  (outside messages opened on arrival, a member's e-mail posted in a channel as the member, an
+  accepted applicant's agreement ticks); nothing changed yet.
