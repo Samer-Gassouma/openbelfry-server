@@ -323,3 +323,36 @@ def test_belfry_s_own_native_apps_are_approved_by_their_fixed_address(web):
     page = authorize(web, redirect_uri="sh.belfry.app://connect", client_id="belfry-android").text
     assert "Sign in to Belfry for Android" in page.split("</h1>")[0]
     assert authorize(web, redirect_uri="evil.app://connect").status_code >= 400
+
+
+def test_the_code_step_says_where_the_code_comes_from(web):
+    """UI-91: the sender, the spam folder and the table the page's script opens a mailbox from."""
+    import html as _html
+    import json
+    import re
+
+    s = web.app.state.services.settings
+    s.smtp_host, s.mail_from = "smtp.resend.com", "Belfry <belfry@belfry.test>"
+    page = authorize(web).text
+    assert (
+        'we sent to <strong class="to"></strong>. <span data-mail-from>It comes from '
+        '<span class="from">belfry@belfry.test</span>. </span>'
+        "If you don't see it, look in your spam folder.</p>" in page
+    )
+    link = re.search(r"<a [^>]*data-open-mail[^>]*>", page).group(0)
+    assert " hidden" in link and "href=" not in link  # no address typed yet: the script decides
+    assert 'target="_blank" rel="noopener"' in link
+    table = json.loads(_html.unescape(re.search(r'data-providers="([^"]+)"', link).group(1)))
+    gmail = table["open"][table["domains"]["gmail.com"]]
+    assert gmail == [
+        "Open Gmail",
+        "https://mail.google.com/mail/u/0/#search/from%3Abelfry%40belfry.test",
+    ]
+    assert "example.org" not in table["domains"]
+    assert "function openMail" in page and "/*MAIL*/" not in page
+    # no mail provider: no sender named, Gmail just opens
+    s.smtp_host = "mailpit"
+    page = authorize(web).text
+    assert "data-mail-from hidden" in page and "look in your spam folder" in page
+    table = json.loads(_html.unescape(re.search(r'data-providers="([^"]+)"', page).group(1)))
+    assert table["from"] == "" and table["open"][0] == ["Open Gmail", "https://mail.google.com/"]

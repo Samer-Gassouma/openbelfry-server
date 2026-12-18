@@ -49,7 +49,19 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import claim, console, consoleui, flash, mypass, nostr, pages, stewards, theme
+from . import (
+    claim,
+    console,
+    consoleui,
+    flash,
+    mailer,
+    mailproviders,
+    mypass,
+    nostr,
+    pages,
+    stewards,
+    theme,
+)
 from .blossom import verify_signature
 from .core import Services
 
@@ -816,7 +828,8 @@ def progress(svc: Services) -> dict[str, Any]:
                 "state": "mail_error",
                 "message": "Mail is set but the code could not be sent. Check the key and try again.",
             }
-    return {**out, "state": "code"}
+    # UI-91: the page was made before mail was switched on, so the sender comes with this answer
+    return {**out, "state": "code", "mail": mailproviders.data(mailer.shown_sender(svc.settings))}
 
 
 # ── pages ───────────────────────────────────────────────────────────────────────────────────
@@ -888,13 +901,16 @@ WIZARD_JS = """<script src="/static/nostr-tools-2.25.2.js"></script>
   const sec = (s) => $('section[data-step="' + s + '"]');
   const err = (s, t) => { sec(s).querySelector('.err').textContent = t || ''; };
   let polling = false;
-
+/*MAIL*/
   function show(step) {
     W.querySelectorAll('section').forEach((x) => { x.hidden = x.dataset.step !== step; });
     const at = ORDER.indexOf(step === 'wait' ? 'resend' : step);
     $('.bar i').style.width = step === 'done' ? '100%' : (Math.max(at, 0) / ORDER.length * 100) + '%';
     $('.count').textContent = step === 'done' ? 'Done' : 'Step ' + (at + 1) + ' of ' + ORDER.length;
-    if (step === 'code') sec('code').querySelector('.to').textContent = data.email;
+    if (step === 'code') {
+      sec('code').querySelector('.to').textContent = data.email;
+      openMail(sec('code'), data.email);
+    }
     if (step === 'done') sec('done').querySelector('.who').textContent = data.nip05;
     if (step === 'wait') poll();
     const first = sec(step).querySelector('input:not([type=radio]), button.btn');
@@ -1004,7 +1020,7 @@ WIZARD_JS = """<script src="/static/nostr-tools-2.25.2.js"></script>
       catch (_) { continue; }
       if (d.state === 'wait' && Date.now() - started < 6 * 60 * 1000) continue;
       polling = false;
-      if (d.state === 'code') { data.email = d.email || data.email; show('code'); }
+      if (d.state === 'code') { data.email = d.email || data.email; mailFrom(sec('code'), d.mail); show('code'); }
       else if (d.state === 'done') { show('done'); }
       else { show('resend'); err('resend', d.message || 'That took too long. Try again.'); }
       return;
@@ -1059,7 +1075,7 @@ WIZARD_JS = """<script src="/static/nostr-tools-2.25.2.js"></script>
 
   show(W.dataset.start);
 })();
-</script>"""
+</script>""".replace("/*MAIL*/", mailproviders.JS.lstrip("\n"))
 
 
 def wizard(start: str, csrf: str, settings: Any, info: dict[str, Any]) -> str:
@@ -1067,6 +1083,7 @@ def wizard(start: str, csrf: str, settings: Any, info: dict[str, Any]) -> str:
     the code. START is where to resume (name, sender, wait, code)."""
     domain = settings.nip05_domain
     name = info.get("name") or settings.community_name or ""
+    sender = mailer.shown_sender(settings)
     if name == "Open Source Village":
         name = ""
     boxes = "".join(
@@ -1133,11 +1150,11 @@ Your belfry sends from belfry@{E(domain)}; you can change that later.</p>
 
 <section data-step="code" hidden>
 <h1>Check your inbox</h1>
-<p class="muted">Type the 6-digit code we sent to <strong class="to"></strong>.</p>
+<p class="muted">Type the 6-digit code we sent to <strong class="to"></strong>.{mailproviders.sentence(sender)}</p>
 <form novalidate><div class="otp">{boxes}</div>
 <p class="err" role="alert"></p>
 <div class="actions"><button class="btn" type="submit">Verify</button>
-<button type="button" class="quiet" data-resend>Send a new code</button></div></form>
+<button type="button" class="quiet" data-resend>Send a new code</button>{mailproviders.button(sender)}</div></form>
 </section>
 
 <section data-step="done" hidden>
@@ -1658,9 +1675,10 @@ def register(app: FastAPI) -> None:
         if await allowed(request) is None:
             return refused()
         info = await run_in_threadpool(progress, svc(request))
-        return JSONResponse(
-            {k: info.get(k, "") for k in ("state", "message", "email")}, headers=NO_STORE
-        )
+        out = {k: info.get(k, "") for k in ("state", "message", "email")}
+        if info.get("mail"):
+            out["mail"] = info["mail"]
+        return JSONResponse(out, headers=NO_STORE)
 
     @app.post("/console/setup/first-admin")
     async def setup_first_admin(request: Request):

@@ -1069,12 +1069,13 @@ aria-label="Open the menu" aria-controls="side" aria-expanded="false">{icon("men
 
 
 def mail_state(s: Any) -> tuple[str, str]:
-    host = (getattr(s, "smtp_host", "") or "").lower()
+    from . import mailer
+
+    host = (getattr(s, "smtp_host", "") or "").strip().lower()
     name = {"smtp.lettermint.co": "Lettermint", "smtp.resend.com": "Resend"}.get(host)
-    if not host or host == "mailpit":
+    if not mailer.ready(s):
         return "", "Not set up: nobody can sign in"
-    sender = getattr(s, "mail_from", "") or f"belfry@{s.nip05_domain}"
-    return (name or host), sender
+    return (name or host), mailer.from_address(s)
 
 
 def app_tiles(svc: Services) -> str:

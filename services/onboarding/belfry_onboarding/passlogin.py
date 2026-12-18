@@ -37,7 +37,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import claim, connect, mypass, passkeys, setup, theme
+from . import claim, connect, mailer, mailproviders, mypass, passkeys, setup, theme
 from .connect import ConnectError
 from .core import Services
 
@@ -165,6 +165,7 @@ def page(svc: Services, f: dict[str, Any]) -> str:
         for i in range(6)
     )
     to = E(pending["email"]) if pending else ""
+    sender = mailer.shown_sender(svc.settings)
     return f"""<div class="card wiz" id="wiz" data-base="/me/login" data-flow="{E(f["id"])}" data-csrf="{E(f["csrf"])}" data-start="{"code" if pending else "email"}">
 <section data-step="email" hidden>
 <h1>Sign in to {E(name)}</h1>
@@ -177,10 +178,10 @@ def page(svc: Services, f: dict[str, Any]) -> str:
 
 <section data-step="code" hidden>
 <h1>Check your inbox</h1>
-<p class="muted">Type the 6-digit code we sent to <strong class="to">{to}</strong>.</p>
+<p class="muted">Type the 6-digit code we sent to <strong class="to">{to}</strong>.{mailproviders.sentence(sender)}</p>
 <form novalidate><div class="otp">{boxes}</div><p class="err" role="alert"></p>
 <div class="actions"><button class="btn" type="submit">Verify</button>
-<button type="button" class="quiet" data-again>Send a new code</button></div></form>
+<button type="button" class="quiet" data-again>Send a new code</button>{mailproviders.button(sender, pending["email"] if pending else "")}</div></form>
 <a href="#" class="quiet center" data-go="email">Use another e-mail</a></section>
 
 <section data-step="other" hidden>

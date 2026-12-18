@@ -165,3 +165,37 @@ def test_the_community_s_own_domain_may_call_the_api(settings):
     assert allowed_origin(settings, "https://belfry.test") == "https://belfry.test"
     assert allowed_origin(settings, "https://evil.test") is None
     assert allowed_origin(settings, "http://belfry.test") is None
+
+
+def test_the_sender_of_the_belfrys_mails(monkeypatch, tmp_path):
+    """UI-91: `mail.from` is the bare address codes come from; absent without a mail provider.
+    Values as the environment gives them: text."""
+    from belfry_onboarding import discovery
+    from belfry_onboarding.settings import Settings
+
+    def doc(**env):
+        for k in ("SMTP_HOST", "MAIL_FROM"):
+            monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv("REGISTER_PATH", str(tmp_path / "register.sqlite"))
+        monkeypatch.setenv("NIP05_DOMAIN", "belfry.test")
+        monkeypatch.setenv("HOOK_TOKEN", "hook")
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        return discovery.document(Settings(_env_file=None))
+
+    assert "mail" not in doc()
+    assert "mail" not in doc(SMTP_HOST="mailpit", MAIL_FROM="belfry@belfry.test")
+    assert doc(SMTP_HOST="smtp.resend.com")["mail"] == {"from": "belfry@belfry.test"}
+    assert doc(SMTP_HOST="smtp.resend.com", MAIL_FROM="hello@village.example")["mail"] == {
+        "from": "hello@village.example"
+    }
+    named = doc(SMTP_HOST="smtp.lettermint.co", MAIL_FROM="Village Hall <hello@village.example>")
+    assert named["mail"] == {"from": "hello@village.example"}
+
+
+def test_the_sender_is_in_the_served_document(services, client):
+    s = services.settings
+    s.nip05_domain, s.smtp_host, s.mail_from = "belfry.test", "smtp.resend.com", ""
+    assert client.get("/.well-known/belfry.json").json()["mail"] == {"from": "belfry@belfry.test"}
+    s.smtp_host = "mailpit"
+    assert "mail" not in client.get("/.well-known/belfry.json").json()

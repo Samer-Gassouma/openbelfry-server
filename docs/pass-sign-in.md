@@ -16,6 +16,9 @@ session never leaves the host it was made on (every cookie is host-only):
 | `dropbox.<domain>` (drop boxes, docs/dropbox.md) | the drop box's "Sign in" | `belfry_pass` marked `"host": "dropbox"`, taken there only | the drop box |
 | `pass.<domain>` | only what still lives there: the steward's page, and a drop box on a belfry without `dropbox.<domain>` | `belfry_pass` | that page |
 
+The code step names the address the code comes from and offers to open a known mailbox (UI-91,
+`docs/setup.md`).
+
 - belfry.json `sign_in.login` is `https://belfry.<domain>/me/login`.
 - The steps (`/me/login/send`, `/verify`, `/passkey/options`, `/passkey/verify`) take requests
   from their own host's origin only, and the proxy limits them to 30 a minute per address on

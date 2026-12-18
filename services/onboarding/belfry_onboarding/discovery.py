@@ -129,6 +129,12 @@ def moved(settings: Any, headers: Any) -> dict[str, str] | None:
     return {"from": old, "to": to} if old and to else None
 
 
+def _mail_from(settings: Any) -> str:
+    from . import mailer
+
+    return mailer.shown_sender(settings)
+
+
 def _imap(settings: Any) -> dict[str, Any] | None:
     from . import imap
 
@@ -244,6 +250,9 @@ def document(settings: Any) -> dict[str, Any]:
         # docs/outside-messages.md: members are reachable from any Nostr client (NIP-17,
         # NIP-04) on these relays; left out when the belfry has it off
         "outside": _outside(settings),
+        # UI-91: the address the belfry's own mails (sign-in codes) come from, so a screen
+        # that asks for a code can say where it comes from; left out while mail is not set up
+        **({"mail": {"from": _mail_from(settings)}} if _mail_from(settings) else {}),
         # docs/imap.md: where mail apps connect; only when the belfry has mail apps on
         **({"imap": _imap(settings)} if _imap(settings) else {}),
         # docs/remote-apps.md: members use other Nostr apps with the belfry as their remote

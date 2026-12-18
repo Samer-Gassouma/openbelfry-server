@@ -38,7 +38,20 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import apps, claim, community, console, device, mypass, nostr, passkeys, setup, theme
+from . import (
+    apps,
+    claim,
+    community,
+    console,
+    device,
+    mailer,
+    mailproviders,
+    mypass,
+    nostr,
+    passkeys,
+    setup,
+    theme,
+)
 from .clients.keycast import ClientKeyTaken
 from .clients.odoo import OdooError
 from .core import Services
@@ -331,8 +344,9 @@ JS = """<script>
   const fid = W.dataset.flow, csrf = W.dataset.csrf, base = W.dataset.base || '/connect';
   const sec = (s) => W.querySelector('section[data-step="' + s + '"]');
   const err = (s, t) => { const e = sec(s).querySelector('.err'); if (e) e.textContent = t || ''; };
-  function show(step) {
+/*MAIL*/  function show(step) {
     W.querySelectorAll('section').forEach((x) => { x.hidden = x.dataset.step !== step; });
+    if (step === 'code') openMail(sec('code'), sec('code').querySelector('.to').textContent);
     const f = sec(step).querySelector('input, button.btn'); if (f) setTimeout(() => f.focus(), 40);
   }
   const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -411,7 +425,7 @@ JS = """<script>
   }
   show(W.dataset.start);
 })();
-</script>"""
+</script>""".replace("/*MAIL*/", mailproviders.JS.lstrip("\n"))
 
 
 def page(svc: Services, f: dict[str, Any], known: dict[str, Any] | None) -> str:
@@ -470,6 +484,7 @@ def page(svc: Services, f: dict[str, Any], known: dict[str, Any] | None) -> str:
 <form><p class="err" role="alert"></p><div class="actions"><button class="btn full" type="submit">Continue as {E(known["name"].split(" ")[0] or known["name"])}</button></div></form>
 <a href="#" class="quiet center" data-go="email">Use another account</a></section>"""
     back = E(back_to(f["redirect"], error="access_denied", state=f["state"]))
+    sender = mailer.shown_sender(svc.settings)
     return f"""<div class="card wiz" id="wiz" data-flow="{E(f["id"])}" data-csrf="{E(f["csrf"])}" data-start="{"known" if known else "email"}">
 {known_html}
 <section data-step="email" hidden>{chip}{intro}
@@ -481,10 +496,10 @@ def page(svc: Services, f: dict[str, Any], known: dict[str, Any] | None) -> str:
 
 <section data-step="code" hidden>
 <h1>Check your inbox</h1>
-<p class="muted">Type the 6-digit code we sent to <strong class="to"></strong>.</p>
+<p class="muted">Type the 6-digit code we sent to <strong class="to"></strong>.{mailproviders.sentence(sender)}</p>
 <form novalidate><div class="otp">{boxes}</div><p class="err" role="alert"></p>
 <div class="actions"><button class="btn" type="submit">Verify</button>
-<button type="button" class="quiet" data-again>Send a new code</button></div></form>
+<button type="button" class="quiet" data-again>Send a new code</button>{mailproviders.button(sender)}</div></form>
 <a href="#" class="quiet center" data-go="email">Use another e-mail</a></section>
 
 <section data-step="pending" hidden>

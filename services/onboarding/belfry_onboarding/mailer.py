@@ -163,6 +163,27 @@ def masked(rcpts: list[str]) -> str:
     return ", ".join(out)
 
 
+def ready(settings: Any) -> bool:
+    """Whether the belfry has a mail provider (not none, not the local mailpit catch-all)."""
+    host = (getattr(settings, "smtp_host", "") or "").strip().lower()
+    return bool(host) and host != "mailpit"
+
+
+def from_address(settings: Any) -> str:
+    """The bare address the belfry's own mails come from: MAIL_FROM (an address, or
+    "Name <address>"), else belfry@<domain>."""
+    raw = (getattr(settings, "mail_from", "") or "").strip()
+    addr = email.utils.parseaddr(raw)[1] if raw else ""
+    if "@" not in addr:
+        addr = f"belfry@{getattr(settings, 'nip05_domain', '') or 'localhost'}"
+    return addr
+
+
+def shown_sender(settings: Any) -> str:
+    """UI-91: the sender address a page or belfry.json names; '' while mail is not set up."""
+    return from_address(settings) if ready(settings) else ""
+
+
 class Mailer:
     def __init__(self, settings: Any):
         self.s = settings
@@ -172,8 +193,7 @@ class Mailer:
         return self.s.community_name or "Belfry"
 
     def sender(self) -> str:
-        frm = getattr(self.s, "mail_from", "") or f"belfry@{self.s.nip05_domain or 'localhost'}"
-        return email.utils.formataddr((self.name, frm))
+        return email.utils.formataddr((self.name, from_address(self.s)))
 
     def send(
         self,

@@ -46,6 +46,18 @@ stewards group), `https://belfry.<domain>/setup` opens the first-run wizard with
 → e-mail → username → mail provider → the 6-digit code sent to the admin. The page sets a setup
 cookie marked `open`, which only counts while there is still no admin.
 
+**Where the code comes from (UI-91).** Every server page with a code step (this wizard,
+`belfry.<domain>/connect`, the sign-in page `/me/login` and with it the drop box's sign-in) says
+"Type the 6-digit code we sent to <address>. It comes from <sender>. If you don't see it, look in
+your spam folder." and, for an address at Gmail, Outlook, Yahoo Mail, iCloud Mail, Proton Mail or
+Fastmail, shows "Open Gmail" (…) next to "Send a new code". The sender is the bare address of
+`MAIL_FROM`, else `belfry@<domain>` (`mailer.from_address`); it is left out, here and in
+`/.well-known/belfry.json` (`"mail": {"from": "<address>"}`), while the belfry has no mail
+provider (`SMTP_HOST` empty or `mailpit`). The buttons come from one fixed table
+(`mailproviders.py`), matched on the exact domain of the address the person typed; nothing is
+looked up. The wizard learns the sender from `/setup/progress` (`mail`), because its page is made
+before mail is switched on.
+
 - **Two people at once**: creating the first admin takes a lock (a thread lock and an `flock` on
   `infra/data/setup/.first-admin.lock`) and checks again inside it. One becomes the admin; the
   other gets "Someone else has just become this belfry's admin. Ask them to invite you." (409).

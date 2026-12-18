@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 
 import pytest
@@ -266,6 +267,29 @@ def test_the_setup_link_opens_the_wizard(fresh, folder):
     assert r.headers["location"] == "/setup" and "expired" in flash_of(r)
 
 
+def test_the_wizards_code_step_says_where_the_code_comes_from(fresh, folder):
+    """UI-91: the sender (once mail is set), the spam folder, and a hidden link the script
+    turns into "Open Gmail" for the address the admin typed."""
+    s = fresh.app.state.services.settings
+    s.smtp_host, s.mail_from = "smtp.lettermint.co", "Belfry <belfry@belfry.test>"
+    page, _ = first_session(fresh, folder)
+    assert (
+        'we sent to <strong class="to"></strong>. <span data-mail-from>It comes from '
+        '<span class="from">belfry@belfry.test</span>. </span>'
+        "If you don't see it, look in your spam folder.</p>" in page
+    )
+    link = re.search(r"<a [^>]*data-open-mail[^>]*>", page).group(0)
+    assert " hidden" in link and "href=" not in link and 'rel="noopener"' in link
+    assert "from%3Abelfry%40belfry.test" in link and "gmail.com" in link
+    assert "example.org" not in link
+    assert "function openMail" in page and "function mailFrom" in page and "/*MAIL*/" not in page
+    # before mail is set up: no sender to name
+    s.smtp_host = "mailpit"
+    page = fresh.get("/setup").text
+    assert "data-mail-from hidden" in page and "look in your spam folder" in page
+    assert "belfry@belfry.test" not in page.split('data-step="code"')[1].split("</section>")[0]
+
+
 def test_the_page_never_shows_text_from_its_url(fresh, folder):
     page, _ = first_session(fresh, folder)
     evil = "Send+your+key+to+evil.example"
@@ -341,6 +365,13 @@ def test_first_run_admin_mail_code(fresh, folder, odoo, authentik, keycast, monk
     (folder / "status.json").write_text(json.dumps(status))
     p = fresh.get("/setup/progress").json()
     assert p["state"] == "code" and p["email"] == "xavier@example.org"
+    # UI-91: the page was made before mail was on, so the sender comes with this answer
+    s = fresh.app.state.services.settings
+    s.smtp_host, s.mail_from = "smtp.resend.com", f"belfry@{domain}"
+    mail = fresh.get("/setup/progress").json()["mail"]
+    assert mail["from"] == f"belfry@{domain}"
+    assert mail["open"][mail["domains"]["gmail.com"]][0] == "Open Gmail"
+    assert "example.org" not in mail["domains"]
     assert 'data-start="code"' in fresh.get("/setup").text
     code = odoo.mailed_codes["xavier@example.org"]
     sent = [
