@@ -301,3 +301,10 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   host has: a belfry admin who is no host is refused, as is anyone who holds their own key
   (they edit in the chat), and a website preview never reaches it. Owner, 2026-12-18: "Go for
   hosts editing on the website". → docs/website-accounts.md §6d
+
+- **EV-93** [apps] A meeting's video link can be replaced (owner, 2026-12-18): "When creating a
+  meeting, when adding a video link, it should allow me to customize the url so that I can replace
+  the default jitsi with a zoom or Google meet link." Adding a video link proposes the belfry's
+  default (Jitsi) in an editable field; any https link is accepted and stored in the same place as
+  today (no new tag); editable later by whoever may edit the meeting. Web first; iPhone IOS-32,
+  Android AND-33.

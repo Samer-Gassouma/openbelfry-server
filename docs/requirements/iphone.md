@@ -57,3 +57,5 @@ engineering rules (layout rules that prevent hangs, offline-first, demo mode).
   clearly who is on it, and has an obvious way to assign it to me or to someone, or to
   reassign it. In a list of to-dos, swiping a row right reveals "Me" first (assign to me), then
   a way to pick someone else ("like on collective.email").
+- **IOS-32** [iphone] Backlog (owner, 2026-12-18): EV-93, a meeting's video link is editable (any
+  https link in place of the default Jitsi one), when creating and when editing.

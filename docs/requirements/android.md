@@ -56,3 +56,5 @@ holds the engineering rules (demo mode, outbox, screenshot tests).
   iPhone first, Android later).
 - **AND-32** [android] Folded runs of activity lines (CH-85) and reactions on activity lines
   (CH-86) (owner, 2026-11-29: web and iPhone first is the lead's reading; to confirm).
+- **AND-33** [android] Backlog (owner, 2026-12-18): EV-93, a meeting's video link is editable (any
+  https link in place of the default Jitsi one), when creating and when editing.
