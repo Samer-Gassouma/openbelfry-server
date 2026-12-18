@@ -32,7 +32,8 @@ installer's default), adds `docker-compose.noodoo.yml` and starts no Odoo (`../d
 
 Host requirements: Docker with Compose v2, `curl`, `jq`, `python3`, `openssl`; about 6 GB of RAM
 while running (Odoo 2 GB, Authentik about 1 GB, the walt.id services 1 GB each, the rest small),
-more while images build.
+more while images build. That is the whole first set-up; a belfry as `install.sh` makes it (its
+own register and signer, no wallet services) uses about 1 GB and runs on a 2 GB machine with swap.
 
 ## Services
 
@@ -72,6 +73,7 @@ the proxy with the browser-facing services; `default` is everything else.
 | `docker-compose.yml` | the stack; settings come from `.env`, secrets from `secrets/` |
 | `docker-compose.prod.yml` | the public overlay: proxy, no published ports, restart policies (`DEPLOY.md`) |
 | `docker-compose.noodoo.yml` | the overlay of a belfry without Odoo (`REGISTER=belfry`): Odoo only with `--profile odoo`, nothing waits for it |
+| `docker-compose.nowallet.yml` | the overlay of a belfry without the wallet app (`SIGNER=belfry`, `OSV_APPS=0`, no `wallet` in `EXTRA_APPS`): the pass issuer, its verifier and the token mint only with `--profile wallet-services`, nothing waits for them |
 | `docker-compose.images.yml` | prebuilt images instead of local builds (`belfry apply` adds it when they exist for the code) |
 | `docker-compose.nginx.yml`, `nginx/` | nginx on 80/443 in front of Belfry's proxy (`install.sh --nginx`) |
 | `.env.example` | every setting with a comment (no secrets); `gen-secrets.sh` turns it into `.env` |

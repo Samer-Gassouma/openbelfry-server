@@ -11,8 +11,8 @@ the installer, and the contracts and rules every app follows.
 
 ## Install
 
-On a fresh server (Ubuntu 24.04 / 26.04 or Debian 12 / 13, amd64, 4 GB of RAM at least, 8 GB for
-real use) with DNS for `<domain>` and `*.<domain>` pointing at it:
+On a fresh server (Ubuntu 24.04 / 26.04 or Debian 12 / 13, amd64; 2 GB of RAM runs a small
+community with swap, 4 GB is comfortable) with DNS for `<domain>` and `*.<domain>` pointing at it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-belfry/server/main/install.sh | sudo bash

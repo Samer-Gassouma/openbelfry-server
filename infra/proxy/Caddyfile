@@ -455,6 +455,16 @@ relay.{$BELFRY_DOMAIN}, relay.members.{$BELFRY_DOMAIN} {
 	redir @osv_off {args[0]} 302
 }
 
+# The wallet's services (the pass issuer, its verifier, the token mint): not started on a belfry
+# without the wallet app (docker-compose.nowallet.yml sets WALLET_SERVICES=0; SRV-127). Their
+# hosts then answer 404 instead of a 502 for a service that is not there.
+(wallet-service) {
+	@wallet_off expression `{$WALLET_SERVICES:1} != 1`
+	handle @wallet_off {
+		error 404
+	}
+}
+
 # The push gateway (services/push-gateway, docs/push.md §2): only on the phone apps' publisher's
 # belfry, with PUSH_GATEWAY=1 (compose profile push-gateway); elsewhere the host answers 404.
 # Belfries POST /v1/send signed with their own key (NIP-98); the gateway limits per token and
@@ -588,6 +598,7 @@ chat.{$BELFRY_DOMAIN} {
 # the onboarding service mints (internal network), and nothing is ever melted (paid out).
 mint.{$BELFRY_DOMAIN} {
 	import security
+	import wallet-service
 	@closed path /v1/mint/* /v1/melt/*
 	error @closed "Minting and melting are closed: tokens come with the pass." 403
 	reverse_proxy mint:8085
@@ -612,6 +623,7 @@ bunker.{$BELFRY_DOMAIN} {
 # Credential issuer: wallet-facing OpenID4VCI only; the management API stays internal.
 issuer.{$BELFRY_DOMAIN} {
 	import security
+	import wallet-service
 	@management path /issuer2/*
 	error @management 404
 	import limit issuer 300 1m /openid4vci/* /.well-known/*
@@ -655,6 +667,7 @@ issuer.{$BELFRY_DOMAIN} {
 # internal (door page and bridge create and read sessions over the Compose network).
 verifier.{$BELFRY_DOMAIN} {
 	import security
+	import wallet-service
 	@wallet path_regexp ^/verification-session/[^/]+/(request|response)$
 	handle @wallet {
 		reverse_proxy verifier:7004

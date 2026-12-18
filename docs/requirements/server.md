@@ -53,6 +53,27 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   forces a long signer / proxy rebuild) and the rollback images until cleanup.
 - **SRV-21** [server] Heavy builds (Rust signer, relay) are made once on one box and copied to
   the others (`docker save | load`), never rebuilt on each.
+- **SRV-125** [server] A belfry installs on a 2 GB machine. The installer refuses under 1400 MB
+  of memory, warns from 1400 to 3499 MB (it runs for a small community, with swap) and makes
+  sure such a machine has at least 2 GB of swap; 4 GB is comfortable. With Odoo (`--odoo`) or
+  the old signer (`--keycast`) the floor stays 3500 MB.
+- **SRV-126** [server] A server with less than 3500 MB of memory never compiles a Rust image
+  (the signer, Keycast, the git server; the community relay is never built by an install):
+  neither the installer nor `belfry apply`. It downloads each image of its code; when one of
+  those cannot be downloaded it stops and names the image, and the services keep running as
+  they are. The small images (onboarding, proxy, groups relay) may still be built there, one at
+  a time, when no published image matches the code.
+- **SRV-127** [server] The wallet pass's issuer, its verifier and the token mint run only where
+  something uses them: with Open Source Village's apps (`OSV_APPS=1`), with the wallet added
+  (`EXTRA_APPS`), or on the old signer (its pass pages and wallet sign-in). Elsewhere `belfry
+  apply` stops and removes their containers and keeps their volumes and keys; the status page
+  has no row for them, and `issuer.`, `verifier.` and `mint.<domain>` answer 404. Postgres
+  stays on every belfry: the groups relay's database is there.
+- **SRV-128** [server] A new install runs Belfry's build of the community relay (`RELAY_IMAGE` =
+  the published image of its code) with device lists on and encryption format 3 (`DEVICE_LISTS=1`,
+  `ENCRYPTED_FORMAT=3`). The installer writes the three into `infra/.env` once; the compose
+  files' defaults stay the old ones and an existing belfry's values are never touched (its
+  relay's data must be exported and imported before its image changes).
 - **SRV-22** [server] The team machine is low on memory: lean builds, one test file per process
   when memory is short; never Gradle or Xcode-sized builds there.
 

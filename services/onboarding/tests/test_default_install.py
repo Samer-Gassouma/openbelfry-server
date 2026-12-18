@@ -56,3 +56,39 @@ def test_the_old_text_pages_are_gone_until_the_community_writes_its_own(
 def test_they_stay_where_the_first_set_up_runs(services, client):
     services.settings.signer = "keycast"
     assert client.get("/help").status_code == 200
+
+
+def test_a_new_install_starts_with_what_its_env_file_says_as_text(monkeypatch):
+    """What install.sh writes for a new belfry (SRV-128) and what docker-compose.nowallet.yml
+    passes (SRV-127) reach the service as text, the way Docker hands every value over."""
+    from belfry_onboarding import console
+    from belfry_onboarding.settings import Settings
+
+    for name, value in {
+        "HOOK_TOKEN": "x",
+        "SIGNER": "belfry",
+        "REGISTER": "belfry",
+        "PASS_SIGNIN": "belfry",
+        "OSV_APPS": "0",
+        "ENCRYPTED_FORMAT": "3",
+        "DEVICE_LISTS": "1",
+        "ISSUER_URL": "",
+        "VERIFIER_URL": "",
+        "MINT_URL": "",
+    }.items():
+        monkeypatch.setenv(name, value)
+    s = Settings(_env_file=None)
+    assert s.encrypted_format == 3 and s.device_lists is True
+    assert (s.issuer_url, s.verifier_url, s.mint_url) == ("", "", "")
+    assert discovery.document(s)["encrypted"] == {"format": 3}
+    # no issuer, verifier or mint: no status row asks for one that is not running
+    names = " ".join(name for name, _, _ in console.checks(s))
+    assert "mint" not in names and "issuer" not in names and "verifier" not in names
+
+
+def test_without_the_wallets_services_nothing_is_built_for_them(settings):
+    from belfry_onboarding import app
+
+    settings.issuer_url = settings.verifier_url = settings.mint_url = ""
+    made = app._build_services(settings)
+    assert made.issuer is None and made.verifier is None and made.mint is None

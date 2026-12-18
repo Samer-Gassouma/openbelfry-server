@@ -183,6 +183,11 @@ before), the private-kinds rules, and the older images with the new template.
 
 ### Moving a belfry from `rnostr/rnostr:latest` (v0.4.9) to this image
 
+A new install needs none of this: `install.sh` writes `RELAY_IMAGE` (the published image of the
+checkout's `infra/relay/build`, `ghcr.io/open-belfry/belfry-relay:tree-<hash>`) into `infra/.env`
+before the relay's first start, and `belfry apply` downloads it. The value stays what it is until
+someone changes it: a later version of this folder does not move a running relay by itself.
+
 Checked on a copy of belfry.brussels' relay data on 2026-11-23:
 
 - **The database must be exported and imported once.** rnostr main bumped its LMDB schema

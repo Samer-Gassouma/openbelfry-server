@@ -89,8 +89,12 @@ if [[ $OWN_SIGNER -eq 0 ]]; then
 fi
 # Issuer2's own metadata: behind the proxy the credential issuer metadata comes through the
 # onboarding service, which starts only after bootstrap.
-wait_for issuer "${ISSUER_PUBLIC_URL:-http://localhost:7005}/.well-known/oauth-authorization-server/openid4vci"
-wait_for_any verifier "${VERIFIER_PUBLIC_URL:-http://localhost:7004}/transaction-data-profiles"
+# WALLET_SERVICES=0 (set by `belfry apply`): a belfry without the wallet app runs no issuer and
+# no verifier (docker-compose.nowallet.yml).
+if [[ "${WALLET_SERVICES:-1}" != 0 ]]; then
+  wait_for issuer "${ISSUER_PUBLIC_URL:-http://localhost:7005}/.well-known/oauth-authorization-server/openid4vci"
+  wait_for_any verifier "${VERIFIER_PUBLIC_URL:-http://localhost:7004}/transaction-data-profiles"
+fi
 
 # The groups relay's role and database (postgres/init.sh makes them only on a fresh volume). The
 # password follows secrets/zooid_db_password on every run; restart groups-relay after a change.

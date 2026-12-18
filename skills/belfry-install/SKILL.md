@@ -12,9 +12,12 @@ apps on one VM. One script sets it up: `https://raw.githubusercontent.com/open-b
 ## Before you start, ask the person for
 
 1. **The server**: SSH access as root (or a sudoer). Ubuntu 24.04/26.04 or Debian 12/13, amd64,
-   **4 GB RAM at least, 8 GB for real use**, and 15 GB of free disk with the prebuilt images
-   (about 12 GB; 30 GB to build them on the server). Under 3.5 GB of RAM or 15 GB of disk the
-   check fails; don't use `--force` to get past RAM, the stack won't run.
+   **2 GB RAM runs a small community (the installer adds swap); 4 GB is comfortable**, and
+   15 GB of free disk for the images, which are downloaded. Under 1.4 GB of RAM or 15 GB of
+   disk the check fails; don't use `--force` to get past RAM, the stack won't run. A server
+   under 3.5 GB never compiles the signer, the relay or the git server: when one of those
+   images cannot be downloaded the install stops and says which. With `--odoo` or `--keycast`
+   the floor is 4 GB.
 2. **The domain** and access to its DNS: A (and AAAA) records for `<domain>` and `*.<domain>`
    pointing at the server. The apex serves the community's start page, so don't use a domain
    that already hosts a website; a subdomain like `belfry.example.org` is fine.
@@ -80,7 +83,7 @@ rest. The domain cannot be changed this way. The look of the pages: the `belfry-
 ## What the installer does to the server
 
 Docker and ufw (SSH, 80, 443 and 25 for mail in; the rest denied), nginx only with `--nginx`, a 4 GB swap file on machines under
-12 GB, a user `belfry` that also takes root's SSH keys, the code in `/opt/belfry`. Belfry's own
+12 GB that have no swap (2 GB more on a machine under 3.5 GB whose swap is smaller than that), a user `belfry` that also takes root's SSH keys, the code in `/opt/belfry`. Belfry's own
 proxy (Caddy) does the certificates; with `--nginx`, nginx passes HTTPS through to it so other
 sites can share the server (`/etc/nginx/stream.d/belfry.conf` explains how). The systemd unit
 `belfry-setup.path` applies what the setup page saves.

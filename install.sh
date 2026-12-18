@@ -202,11 +202,24 @@ EOF
   mem_mb=$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)
   swap_mb=$(awk '/SwapTotal/ {printf "%d", $2/1024}' /proc/meminfo)
   disk_gb=$(df -Pk / | awk 'NR==2 {printf "%d", $4/1048576}')
-  # Measured on belfry.sh (2026-11): the whole stack runs in 3.8 GB with 1 GB of swap; 8 GB is
-  # comfortable under real use.
-  if [[ $mem_mb -ge 7400 ]]; then ok "$cpus vCPU, $((mem_mb/1024)) GB RAM"
-  elif [[ $mem_mb -ge 3500 ]]; then warn "$cpus vCPU, $((mem_mb/1024)) GB RAM: it runs, tight; 8 GB is comfortable for real use"
-  else bad "$cpus vCPU, ${mem_mb} MB RAM: the stack needs at least 4 GB (8 GB recommended)"; problems=$((problems+1)); fi
+  # Measured on five belfries (2026-12): a running belfry uses 0.6 to 1.1 GB, so a 2 GB machine
+  # (about 1900 MB) runs a small community, with swap; 4 GB is comfortable. Its images are
+  # downloaded: under 3.5 GB nothing is compiled here (SRV-125, SRV-126). With Odoo (--odoo) or
+  # the old signer (--keycast, with Authentik) the floor is the old one: they need the room.
+  local mem_floor=1400
+  [[ "${BELFRY_REGISTER:-}" == odoo || "${BELFRY_SIGNER:-}" == keycast ]] && mem_floor=3500
+  # swap: 4 GB on a machine that has none; a small machine has at least 2 GB of it
+  local swap_add=''
+  if [[ $swap_mb -eq 0 && $mem_mb -lt 12000 && ! -e /swapfile && $disk_gb -ge 12 ]]; then swap_add="4G /swapfile"
+  elif [[ $mem_mb -lt 3500 && $swap_mb -lt 2000 && $disk_gb -ge 4 ]]; then
+    if [[ ! -e /swapfile ]]; then swap_add="2G /swapfile"; elif [[ ! -e /swapfile2 ]]; then swap_add="2G /swapfile2"; fi
+  fi
+  if [[ $mem_mb -ge 3500 ]]; then ok "$cpus vCPU, $((mem_mb/1024)) GB RAM"
+  elif [[ $mem_mb -ge $mem_floor ]]; then
+    warn "$cpus vCPU, ${mem_mb} MB RAM: it runs for a small community, with swap$( [[ -n "$swap_add" ]] && echo " (a ${swap_add%%G *} GB swap file is added)" ); 4 GB is comfortable"
+    [[ -n "$swap_add" || $swap_mb -ge 2000 ]] || warn "only ${swap_mb} MB of swap and no room for more: add 2 GB of swap before real use"
+  elif [[ $mem_floor -gt 1400 ]]; then bad "$cpus vCPU, ${mem_mb} MB RAM: with Odoo or the old signer the stack needs at least 4 GB (8 GB recommended)"; problems=$((problems+1))
+  else bad "$cpus vCPU, ${mem_mb} MB RAM: a belfry needs at least 2 GB (4 GB is comfortable)"; problems=$((problems+1)); fi
   # Images already on this server (a reinstall, or a second try) need no room again.
   local have_images=0
   if command -v docker >/dev/null 2>&1; then
@@ -312,7 +325,7 @@ EOF
   accounting     ${BELFRY_ACCOUNTING_ODOO_URL:-$( [[ "${BELFRY_REGISTER:-}" == odoo ]] && echo "the bundled Odoo only" || echo "none" )}
   custody seed   $custody_desc
   code           $REPO_URL @ $REF → $DIR
-  server         Docker, ufw (SSH, 80, 443, 25 for mail), user belfry$( [[ $NGINX -eq 1 ]] && echo ", nginx on 80/443 → Belfry's proxy" )$( [[ $mem_mb -lt 12000 && $swap_mb -eq 0 && $disk_gb -ge 12 ]] && echo ", 4 GB swap" )
+  server         Docker, ufw (SSH, 80, 443, 25 for mail), user belfry$( [[ $NGINX -eq 1 ]] && echo ", nginx on 80/443 → Belfry's proxy" )$( [[ -n "$swap_add" ]] && echo ", ${swap_add%%G *} GB swap" )
 EOF
   [[ $HOST_ONLY -eq 1 ]] && printf '  %s--host-only: the stack is not started%s\n' "$yellow" "$reset"
 
@@ -361,10 +374,11 @@ EOF
   fi
   ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null), Compose $cv"
 
-  if [[ $swap_mb -eq 0 && $((mem_mb)) -lt 12000 && ! -e /swapfile && $disk_gb -ge 12 ]]; then
-    fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
-    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
-    ok "4 GB swap file (the signer's build needs the room)"
+  if [[ -n "$swap_add" && ! -e "${swap_add#* }" ]]; then
+    local swap_size=${swap_add%% *} swap_file=${swap_add#* }
+    fallocate -l "$swap_size" "$swap_file" && chmod 600 "$swap_file" && mkswap "$swap_file" >/dev/null && swapon "$swap_file"
+    grep -q "^$swap_file " /etc/fstab || echo "$swap_file none swap sw 0 0" >> /etc/fstab
+    ok "${swap_size%G} GB swap file $swap_file (room for the busy moments: updates, backups, image builds)"
   fi
 
   # ── 6. Firewall ─────────────────────────────────────────────────────────────────────────────
@@ -440,6 +454,19 @@ EOF
   # New belfries run Belfry's own signer: no Keycast, no Authentik, no Redis (Xavier, 2026-11-23);
   # --keycast keeps the old one. An existing belfry is never switched here (its migration does).
   if [[ $fresh -eq 1 ]]; then export BELFRY_SIGNER=${BELFRY_SIGNER:-belfry}; fi
+  # New belfries run Belfry's own build of the community relay (infra/relay/README.md: the
+  # published image of this checkout's infra/relay/build) and the current encryption: device
+  # lists and a key per conversation (docs/encrypted.md §3, §12). Written once, here: an
+  # existing belfry keeps what its infra/.env says (changing its relay image needs its data
+  # exported and imported first), and the compose files' defaults stay the old ones (SRV-128).
+  if [[ $fresh -eq 1 ]]; then
+    local relay_tree
+    relay_tree=$(git -c safe.directory="$DIR" -C "$DIR" rev-parse --short=12 HEAD:infra/relay/build 2>/dev/null) \
+      || die "cannot tell the version of the community relay's image (infra/relay/build in $DIR)"
+    export BELFRY_ENV_RELAY_IMAGE=${BELFRY_ENV_RELAY_IMAGE:-${BELFRY_IMAGES:-ghcr.io/open-belfry/belfry}-relay:tree-$relay_tree}
+    export BELFRY_ENV_DEVICE_LISTS=${BELFRY_ENV_DEVICE_LISTS:-1}
+    export BELFRY_ENV_ENCRYPTED_FORMAT=${BELFRY_ENV_ENCRYPTED_FORMAT:-3}
+  fi
   # The admin pages answer this server's own addresses (bootstrap and smoke run here) and Docker's;
   # add the ZeroTier subnet later (DEPLOY.md, "Admin network").
   local admin_nets="127.0.0.1/8 172.16.0.0/12 $ip4/32${ip6:+ $ip6/128}"
@@ -504,12 +531,12 @@ EOF
 
   if [[ $HOST_ONLY -eq 1 ]]; then
     step "Server ready"
-    printf '  The stack is not started (--host-only). When the server has 8 GB: %sbelfry apply%s\n\n' "$bold" "$reset"
+    printf '  The stack is not started (--host-only). To start it: %sbelfry apply%s\n\n' "$bold" "$reset"
     return 0
   fi
 
   # ── 10. The stack ───────────────────────────────────────────────────────────────────────────
-  step "The stack (the first start builds the signer: 15 to 30 minutes)"
+  step "The stack (the first start downloads the images: a few minutes)"
   runuser -u belfry -- "$DIR/infra/scripts/belfry" apply
   "$DIR/infra/scripts/belfry" setup-units >/dev/null || warn "the setup page's watcher is not installed; run: belfry setup-units"
   SETUP_LINK="https://belfry.$BELFRY_DOMAIN/setup"

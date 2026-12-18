@@ -1,0 +1,34 @@
+# A belfry without the wallet's services: the wallet pass's issuer and verifier (walt.id) and the
+# token mint (Cashu). They serve the wallet app (Open Source Village's suite, OSV_APPS=1, or the
+# wallet added from the apps page, EXTRA_APPS) and, on the old signer, the pass pages and the
+# wallet sign-in bridge. The belfry command adds this file when none of those is on (SIGNER=belfry,
+# OSV_APPS=0, no wallet in EXTRA_APPS; docs/requirements/server.md SRV-127); the three then only
+# start with `--profile wallet-services`, nothing waits for them, and the onboarding service is
+# told there is no issuer, verifier or mint (empty URLs: no claim offers, no tokens, no status
+# rows). Their volumes and keys stay. Postgres is not part of this: the groups relay's database
+# is there.
+#
+# After docker-compose.prod.yml and docker-compose.noodoo.yml (it takes the three out of the
+# lists those write), before docker-compose.signer.yml.
+services:
+  issuer:
+    profiles: ["wallet-services"]
+  verifier:
+    profiles: ["wallet-services"]
+  mint:
+    profiles: ["wallet-services"]
+  onboarding:
+    depends_on:
+      issuer: !reset null
+      verifier: !reset null
+    environment:
+      ISSUER_URL: ""
+      VERIFIER_URL: ""
+      MINT_URL: ""
+  proxy:
+    depends_on:
+      issuer: !reset null
+      verifier: !reset null
+    environment:
+      # Caddyfile: issuer., verifier. and mint.<domain> answer 404
+      WALLET_SERVICES: "0"

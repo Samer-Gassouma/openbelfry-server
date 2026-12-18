@@ -6,7 +6,7 @@ in front of everything and publishes no other port.
 
 ## One command (install.sh)
 
-On a fresh Ubuntu 24.04/26.04 or Debian 12/13 VM (amd64, 8 GB RAM, a 40 GB disk with 30 GB free), with A records
+On a fresh Ubuntu 24.04/26.04 or Debian 12/13 VM (amd64; 2 GB of RAM runs a small community with swap, 4 GB is comfortable; 15 GB of disk free), with A records
 for `<domain>` and `*.<domain>` pointing at it:
 
 ```bash
@@ -63,7 +63,12 @@ and publishes them as `ghcr.io/open-belfry/belfry-<name>:tree-<hash>`, where the
 tree hash of the image's build context. `belfry apply` computes the same hashes from the checkout
 and pulls those images (`docker-compose.images.yml`); when there are none for that code (a
 branch, a local change) it builds them on the server as before, and `BELFRY_BUILD_LOCAL=1` always
-does. This skips the signer's Rust build (15 to 30 minutes, several GB of disk). The community
+does. This skips the signer's Rust build (15 to 30 minutes, several GB of disk and of memory). A
+server under 3.5 GB of memory never compiles: it takes each image one by one, builds only the
+small ones that have none (never the signer, Keycast or the git server), and stops with the
+image's name when one of those cannot be downloaded. A new install also runs Belfry's build of the
+community relay from there (`RELAY_IMAGE=ghcr.io/open-belfry/belfry-relay:tree-<hash>` in
+`infra/.env`, `relay/README.md`). The community
 apps (chat, calendar, wallet, vote, village, groups) carry the domain in their build and are
 still built on the server.
 

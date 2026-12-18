@@ -179,6 +179,16 @@ osv_apps() { [[ "$(env_get OSV_APPS)" == 1 ]]; }
 # …or only the ones an admin added on apps.<domain> (EXTRA_APPS; compose profiles app-<name>)
 EXTRA_KEYS=(calendar vote wallet groups village)
 extra_apps() { local a; for a in $(env_get EXTRA_APPS); do [[ " ${EXTRA_KEYS[*]} " == *" $a "* ]] && echo "$a"; done; }
+# The wallet's services: the wallet pass's issuer and verifier and the token mint. They serve the
+# wallet app (OSV_APPS=1, or wallet in EXTRA_APPS) and, on the old signer, the pass pages and the
+# wallet sign-in bridge. A belfry with none of those does not run them (docker-compose.nowallet.yml;
+# SRV-127). OSV_APPS not written yet counts as on, as in the compose files.
+wallet_services() {
+  [[ -f "$ENV_FILE" ]] || return 0
+  own_signer || return 0
+  [[ "$(env_get OSV_APPS)" == 0 ]] || return 0
+  [[ " $(extra_apps | tr '\n' ' ') " == *" wallet "* ]]
+}
 # the push gateway (services/push-gateway): compose profile push-gateway, only with PUSH_GATEWAY=1
 push_gateway() { [[ -f "$ENV_FILE" ]] && [[ "$(env_get PUSH_GATEWAY)" == 1 ]]; }
 # the tests' browser (docs/tests.md §8): compose profile tests-browser, only with TESTS_BROWSER=1
@@ -209,6 +219,7 @@ ever_had_people() {
 compose() {
   local files=("${COMPOSE_FILES[@]}")
   if no_odoo; then files+=(-f infra/docker-compose.noodoo.yml); fi
+  if ! wallet_services; then files+=(-f infra/docker-compose.nowallet.yml); fi
   if osv_apps; then files+=(--profile osv-apps)
   else local a; for a in $(extra_apps); do files+=(--profile "app-$a"); done; fi
   if push_gateway; then files+=(--profile push-gateway); fi
@@ -445,13 +456,28 @@ bootstrap_env() {
 free_gb() { df -Pk "$ROOT" | awk 'NR==2 {printf "%d", $4/1048576}'; }
 free_mb() { df -Pk "$ROOT" | awk 'NR==2 {printf "%d", $4/1024}'; }
 
-# Little disk (under 25 GB free): build one image at a time and empty the build cache after each,
-# so the peak is one build instead of all of them (a 20 GB server fits). An image is rebuilt only
-# when its sources changed: each build is tagged with the git tree hash of its sources (the
-# Dockerfile's folder when the context is the whole repository). BELFRY_REBUILD=1 rebuilds all.
+# Little memory (under 3500 MB): the stack runs there (SRV-125), but compiling does not. The Rust
+# images (the signer, Keycast, the git server) need several GB to compile: such a server only
+# ever downloads them (SRV-126). BELFRY_MEM_MB stands in for the measured size (tests).
+mem_mb() { awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo; }
+small_memory() { [[ "${BELFRY_MEM_MB:-$(mem_mb)}" -lt 3500 ]]; }
+RUST_IMAGES=(signer keycast git)
+# REPO TREE: the published image of a local one (belfry-signer → ghcr.io/…/belfry-signer:tree-…)
+published_image() {
+  case ${1#belfry-} in
+    keycast|signer|proxy|groups-relay|onboarding|git) printf '%s-%s:tree-%s' "${BELFRY_IMAGES:-ghcr.io/open-belfry/belfry}" "${1#belfry-}" "$2" ;;
+  esac
+}
+
+# Little disk (under 25 GB free) or little memory: build one image at a time and empty the build
+# cache after each, so the peak is one build instead of all of them (a 20 GB server fits). An
+# image is rebuilt only when its sources changed: each build is tagged with the git tree hash of
+# its sources (the Dockerfile's folder when the context is the whole repository).
+# BELFRY_REBUILD=1 rebuilds all.
 lean_build() {
   local svc image src tree repo
-  say "Little disk ($(free_gb) GB free): building one image at a time"
+  if small_memory; then say "Little memory ($(mem_mb) MB): one image at a time, downloaded where it can be"
+  else say "Little disk ($(free_gb) GB free): building one image at a time"; fi
   while read -r svc image src; do
     [[ -n "$svc" ]] || continue
     tree=$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse --short=12 "HEAD:$src" 2>/dev/null || echo unknown)
@@ -475,6 +501,22 @@ lean_build() {
         docker tag "$image" "$repo:tree-$tree"
         say "  $svc: up to date (its Dockerfile did not change)"
         continue
+      fi
+    fi
+    # Little memory: the published image of exactly this code, one by one (the pull of all of
+    # them at once failed, or was not tried), before any build. A Rust image is never compiled
+    # there: the build would be killed for memory half-way, and take the services with it.
+    if small_memory; then
+      local remote=''
+      [[ "$tree" == unknown || -n "$(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain -- "$src")" ]] || remote=$(published_image "$repo" "$tree")
+      if [[ -n "$remote" ]] && docker pull -q "$remote" >/dev/null 2>&1; then
+        docker tag "$remote" "$image"
+        docker tag "$remote" "$repo:tree-$tree"
+        say "  $svc: downloaded ($remote)"
+        continue
+      fi
+      if [[ " ${RUST_IMAGES[*]} " == *" ${repo#belfry-} "* ]]; then
+        die "The image of $svc could not be downloaded (${remote:-$src has local changes: no published image matches}), and this server has too little memory ($(mem_mb) MB) to compile it here: that takes several GB. The services keep running as they are. Check the network and that this version of the code has published images (main has; a branch or a local change may not), then run belfry apply again."
       fi
     fi
     # never start a build that cannot finish: a full disk stops every service's writes
@@ -555,6 +597,11 @@ legacy_settings() {
       [[ " $(extra_apps | tr '\n' ' ') " == *" $svc "* ]] || off+=("$svc")
     done
     [[ ${#off[@]} -eq 0 ]] || compose --profile osv-apps rm -sf "${off[@]}" >/dev/null 2>&1 || true
+  fi
+  if ! wallet_services; then
+    # no wallet app: the pass issuer, its verifier and the token mint go; their volumes (the
+    # mint's tokens) and keys stay for when the wallet is added
+    compose --profile wallet-services rm -sf issuer verifier mint >/dev/null 2>&1 || true
   fi
   if ! tests_browser; then
     compose --profile tests-browser rm -sf tests-browser >/dev/null 2>&1 || true
@@ -716,7 +763,16 @@ cmd_apply() {
     say "Prebuilt images for the signer, proxy, groups relay, git server and onboarding service ($(own_signer && echo "$BELFRY_SIGNER_TAG" || echo "$BELFRY_KEYCAST_TAG") …)"
   else
     rm -f infra/.images
-    say "No prebuilt images for this version of the code: building them here (the signer takes 15 to 30 minutes)"
+    if small_memory; then say "The prebuilt images could not all be downloaded at once: taking them one by one"
+    else say "No prebuilt images for this version of the code: building them here (the signer takes 15 to 30 minutes)"; fi
+  fi
+  # Belfry's own relay image (RELAY_IMAGE in .env: what a new install runs, infra/relay/README.md)
+  # is only ever downloaded: nothing here builds it
+  local relay_image; relay_image=$(env_get RELAY_IMAGE)
+  if [[ "$relay_image" == ghcr.io/* ]] && ! docker image inspect "$relay_image" >/dev/null 2>&1; then
+    say "Downloading the community relay's image ($relay_image)"
+    docker pull -q "$relay_image" >/dev/null \
+      || die "The community relay's image $relay_image (RELAY_IMAGE in $ENV_FILE) could not be downloaded. The services keep running as they are. Check the network and the name, then run belfry apply again."
   fi
   shipped_apps
   also_env  # the signer's list of the belfry's own hosts, before it starts
@@ -749,6 +805,7 @@ print(" ".join(sorted(k for k, v in (c.get("secrets") or {}).items()
   # (an 8 GB box froze on two Rust builds at once)
   local lean=0
   [[ "$(free_gb)" -lt 25 ]] && lean=1
+  small_memory && lean=1  # never every build at once, and never a Rust build (lean_build)
   if [[ $lean -eq 1 ]]; then
     lean_build
     compose up -d
@@ -757,7 +814,7 @@ print(" ".join(sorted(k for k, v in (c.get("secrets") or {}).items()
   fi
   if own_signer; then say "Bootstrap (Odoo, Stripe and Mollie when their keys are set)"
   else say "Bootstrap (Odoo, Authentik, the signer, Stripe and Mollie when their keys are set)"; fi
-  infra/scripts/bootstrap.sh
+  WALLET_SERVICES=$(wallet_services && echo 1 || echo 0) infra/scripts/bootstrap.sh
   say "The onboarding service and the apps"
   # lean: every image was built (or found) by lean_build above; never --build again
   if [[ $lean -eq 1 ]]; then compose --profile app up -d; else compose --profile app up -d --build; fi
