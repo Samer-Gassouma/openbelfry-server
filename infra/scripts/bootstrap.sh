@@ -98,6 +98,20 @@ fi
 
 # The groups relay's role and database (postgres/init.sh makes them only on a fresh volume). The
 # password follows secrets/zooid_db_password on every run; restart groups-relay after a change.
+# On a fresh volume postgres starts, runs its init scripts and restarts: wait until it answers
+# twice in a row (the waits above used to cover this by accident).
+printf 'waiting for postgres '
+ok=0
+for _ in $(seq 1 90); do
+  if "${COMPOSE[@]}" exec -T postgres psql -U postgres -tAc 'select 1' >/dev/null 2>&1; then
+    ok=$((ok + 1)); [[ $ok -ge 2 ]] && break
+  else
+    ok=0
+  fi
+  printf '.'; sleep 2
+done
+[[ $ok -ge 2 ]] || { echo; echo "postgres did not come up" >&2; exit 2; }
+echo ' ok'
 "${COMPOSE[@]}" exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -q <<'SQL'
 \set pw `cat /run/secrets/zooid_db_password`
 SELECT 'CREATE ROLE zooid LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zooid') \gexec
