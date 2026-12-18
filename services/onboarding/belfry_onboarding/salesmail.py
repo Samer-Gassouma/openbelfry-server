@@ -178,7 +178,10 @@ def cc_of(svc: Services, m: dict[str, Any]) -> str | None:
     return cc if cc and cc != str(m["address"]).strip().lower() else None
 
 
-TEST_LINE = "TEST ORDER: made through the test environment (Stripe's test mode). No real money."
+TEST_LINE = (
+    "TEST ORDER: made through the test environment (the card provider's test mode). "
+    "No real money."
+)
 
 
 def _mark_test(svc: Services, m: dict[str, Any], built: Mail) -> Mail:

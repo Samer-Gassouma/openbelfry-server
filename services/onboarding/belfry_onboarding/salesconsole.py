@@ -59,6 +59,7 @@ FLAGS = {
     "mollie_mismatch": "a Mollie payment that doesn't match",
     "mollie_refunded": "refunded at Mollie: mark it refunded here if it should end",
     "charged_back": "charged back: the bank took the money back through Mollie",
+    "mollie_unread": "Mollie's payment could not be read (its key?): check it at Mollie",
     "payment_not_booked": "payment not booked in Odoo",
     "paid_late": "paid after it ended",
     "oversold": "no place was left",

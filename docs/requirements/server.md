@@ -415,14 +415,18 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   (products, event tickets, passes to give away, discount codes), in production and test. One
   provider takes an environment's new card payments: the one an admin picked on its plugin
   page while it is connected; nothing picked, Stripe when it is connected, else Mollie. An
-  order that started paying keeps its provider whatever is picked later. The buyer-facing API
+  order that started paying keeps its provider whatever is picked later, unless that one is no
+  longer connected and its payment closed or expired: it then moves to the current one. The buyer-facing API
   does not change: `card_url` stays the address to pay by card. Owner, 2026-12-18;
   docs/sales.md §21.
 - **SRV-121** [server] Mollie's hook (`/hooks/mollie`, `/hooks/mollie/test`) is unsigned, so it
   trusts nothing it is sent: an id the belfry did not make in that environment is answered
   200 with no call out and nothing logged of the body; for one it made, the payment is read
   from Mollie with that environment's key and only Mollie's answer counts (mode, amount,
-  currency, order). The hook is limited per IP. Owner, 2026-12-18.
+  currency, order). Its answer is the same for every id (`{"ok": true}`); a payment of ours
+  that can't be read (no key, the key refused) is answered 503 and flags the order, so Mollie
+  calls again; only Mollie's 404 is final. The hook is limited per IP and per payment, and the
+  buyer's return and the tick read open payments too. Owner, 2026-12-18.
 - **SRV-122** [server] A Mollie order's `card_url` is the belfry's own link
   (`/pay/<order>/card?t=<the order page's token>`), because a Mollie payment lives 15 minutes
   to an hour. It sends the buyer only to a checkout address Mollie returned for that order

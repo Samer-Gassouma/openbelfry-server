@@ -225,7 +225,8 @@ def page_token(svc: Services, oid: str) -> str:
 
 TEST_BANNER = (
     '<p class="lead" style="padding:8px 12px;border-radius:8px;background:#fef3c7;color:#78350f">'
-    "<b>Test order: no real money.</b> It goes through the test environment (Stripe's test mode, "
+    "<b>Test order: no real money.</b> It goes through the test environment (the card "
+    "provider's test mode, "
     "the test Odoo when one is connected).</p>"
 )
 

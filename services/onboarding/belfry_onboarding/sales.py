@@ -1126,24 +1126,44 @@ def card_ready(svc: Services, env: str = "live") -> bool:
     return bool(card_provider(svc, env))
 
 
+def _card_open(o: dict[str, Any], provider: str) -> bool:
+    """Whether the order's payment at PROVIDER can still be paid (not ended, not expired)."""
+    c = o.get(provider) or {}
+    ended = c.get("expired") if provider == "stripe" else c.get("closed")
+    return bool(c.get("id") and not ended and int(c.get("expires_at") or 0) > time.time())
+
+
+def _ready(svc: Services, provider: str, env: str) -> bool:
+    return mollie_ready(svc, env) if provider == "mollie" else stripe_ready(svc, env)
+
+
 def provider_of(svc: Services, o: dict[str, Any]) -> str:
-    """The card provider of an order: the one it started paying with (an order never changes
-    provider once it has a payment), else the environment's current one."""
-    if (o.get("mollie") or {}).get("id"):
-        return "mollie"
-    if (o.get("stripe") or {}).get("id"):
-        return "stripe"
-    return card_provider(svc, env_of(o))
+    """The card provider of an order: the one it started paying with, while that one is
+    connected or its payment can still be paid (picking another one later never touches it);
+    else the environment's current one (card_provider; "" when none is connected)."""
+    env = env_of(o)
+    own_ = "mollie" if (o.get("mollie") or {}).get("id") else ""
+    own_ = own_ or ("stripe" if (o.get("stripe") or {}).get("id") else "")
+    if own_ and (_ready(svc, own_, env) or _card_open(o, own_)):
+        return own_
+    return card_provider(svc, env)
 
 
 def card_link(svc: Services, o: dict[str, Any]) -> str | None:
     """The address a buyer pays an open order by card at: Stripe's session page, or for Mollie
-    (whose payments expire within the hour) the belfry's own link that opens a fresh one."""
-    if (o.get("mollie") or {}).get("id"):
+    (whose payments expire within the hour) the belfry's own link that opens a fresh one.
+    None when no provider can take it."""
+    p = provider_of(svc, o)
+    env = env_of(o)
+    if p == "mollie" and (mollie_ready(svc, env) or _card_open(o, "mollie")):
+        if not (o.get("mollie") or {}).get("id") and o.get("step") not in ("wait", "card"):
+            return None
         from . import salesmollie
 
         return salesmollie.link(svc, o["id"])
-    return (o.get("stripe") or {}).get("url") or None
+    if p == "stripe" and (stripe_ready(svc, env) or _card_open(o, "stripe")):
+        return (o.get("stripe") or {}).get("url") or None
+    return None
 
 
 def close_cards(svc: Services, o: dict[str, Any], keep: str = "") -> None:
@@ -3414,13 +3434,14 @@ def tick(svc: Services, force: bool = False) -> None:
     if not force and time.monotonic() - _last_tick["at"] < TICK_SECONDS - 5:
         return
     _last_tick["at"] = time.monotonic()
-    from . import invoicepdf, salesmail, stays, stripesync
+    from . import invoicepdf, salesmail, salesmollie, stays, stripesync
 
     for job in (
         expire_holds,
         retry,
         invoicepdf.round_,
         _read_invoices,
+        salesmollie.round_,
         stays.round,
         stripesync.round_,
         salesmail.deliver_due,
@@ -4641,8 +4662,10 @@ def switch_pay(svc: Services, oid: str, pay: str) -> dict[str, Any]:
             vals["step"] = "transfer"  # no Odoo: the transfer's details, no invoice
         elif pay == "invoice" and not has_invoice:
             vals["step"] = "invoice"
-        elif pay == "card" and (o.get("mollie") or {}).get("id"):
-            pass  # Mollie's link opens a fresh payment when the last one expired
+        elif pay == "card" and provider_of(svc, o) == "mollie":
+            if not (o.get("mollie") or {}).get("id"):
+                vals["step"] = "card"  # its first Mollie payment (it moved from Stripe)
+            # else Mollie's link opens a fresh payment when the last one expired
         elif pay == "card":
             stripe = o.get("stripe") or {}
             fresh = stripe.get("url") and int(stripe.get("expires_at") or 0) > time.time() + 60
@@ -4669,9 +4692,18 @@ def _refresh(svc: Services, o: dict[str, Any]) -> dict[str, Any]:
     if o.get("step") in ("invoice", "card", "transfer", "register_payment", "activate"):
         o = advance(svc, o["id"]) or o
     if o["state"] in ("pending", "invoiced") and (o.get("stripe") or {}).get("expires_at"):
-        if int(o["stripe"]["expires_at"]) < time.time() + 60 and stripe_ready(svc, env_of(o)):
+        if (
+            int(o["stripe"]["expires_at"]) < time.time() + 60
+            and provider_of(svc, o) == "stripe"
+            and stripe_ready(svc, env_of(o))
+        ):
             store(svc).update(o["id"], step="card")
             o = advance(svc, o["id"]) or o
+    if o["state"] in ("pending", "invoiced") and (o.get("mollie") or {}).get("id"):
+        from . import salesmollie
+
+        salesmollie.poll(svc, o)  # the buyer came back: Mollie's word, should its call be late
+        o = store(svc).order(o["id"]) or o
     return o
 
 
