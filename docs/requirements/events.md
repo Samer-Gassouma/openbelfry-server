@@ -317,3 +317,11 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   and tags are worked out on the device from the application's record: never written into the
   group's metadata, which every member of the belfry can read (encrypted.md §22). A hosts' group
   reads "Hosts of <event>" by the same rule (lead's addition, to confirm).
+
+- **EV-95** [apps] A parent event (owner, 2026-12-18): "Add the ability to set an event as a
+  parent event and when creating a ticket, give the option to make it conditional to have a ticket
+  to parent event (if one has been set)." A host sets, on an event, the event it is part of. Wire:
+  the child's `["a", "<kind>:<pubkey>:<d>", "", "parent"]` tag (one at most; a plain `a` tag to a
+  calendar event, as OSV's day events carry, reads as the parent too); the ticket's condition is
+  the existing `["requires", "<parent a>"]` tag (docs/checkin.md "Tickets that need another
+  ticket"), enforced by the belfry already. One level only: a parent has no parent. Web first.
