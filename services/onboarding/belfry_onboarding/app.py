@@ -108,6 +108,7 @@ from . import (
     roles,
     sales,
     salesconsole,
+    salesmollie,
     salespay,
     salesstripe,
     seedcheck,
@@ -374,6 +375,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     sales.register_pages(app)  # belfry.<domain>/sales/confirm/<token>, /sales/thanks
     salespay.register(app)  # belfry.<domain>/pay: bank transfers with an EPC QR (salespay.py)
     salesstripe.register(app)  # belfry.<domain>/hooks/stripe: card payments (salesstripe.py)
+    salesmollie.register(app)  # belfry.<domain>/hooks/mollie, /pay/<order>/card (salesmollie.py)
     salesconsole.register(app)  # belfry.<domain>/sales: the admins' settings (salesconsole.py)
     plugins.register(app)  # belfry.<domain>/plugins: Stripe, Odoo, e-mail (plugins.py)
     checkin.register(app)  # /api/group-roles, /api/events/<d>/attendees|checkin (checkin.py)

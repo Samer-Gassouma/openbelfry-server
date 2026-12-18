@@ -66,7 +66,7 @@ PRODUCTS_PARAM = "belfry.sales.products"
 SETTINGS_PARAM = "belfry.sales.settings"
 SECRETS_FILE = "sales-secrets.json"
 TEST_SETTINGS_PARAM = "belfry.sales.settings.test"
-BASE_SECRETS = ("odoo_api_key", "stripe_key", "stripe_webhook_secret")
+BASE_SECRETS = ("odoo_api_key", "stripe_key", "stripe_webhook_secret", "mollie_key")
 # the test environment's own secrets (docs/sales.md §9): the same names with "test_" in front
 SECRET_KEYS = (*BASE_SECRETS, *(f"test_{k}" for k in BASE_SECRETS))
 ENVS = ("live", "test")
@@ -95,6 +95,9 @@ ODOO_KEYS = (
     "stripe_odoo",
     # how this environment invoices: "pdf" (invoicepdf.py) | "odoo" | "" (docs/sales.md §19)
     "invoicing",
+    # which provider takes this environment's card payments: "stripe" | "mollie" | "" (not
+    # picked: Stripe when it is connected, else Mollie; docs/sales.md §21)
+    "pay_provider",
 )
 HOLD_DAYS = 7
 REMIND_DAYS = 2  # one reminder this long before the hold ends
@@ -215,6 +218,9 @@ class Store:
                 created INTEGER NOT NULL, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS stripe_events (
                 id TEXT PRIMARY KEY, at INTEGER NOT NULL, result TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS mollie_payments (
+                id TEXT PRIMARY KEY, order_id TEXT NOT NULL, env TEXT NOT NULL,
+                at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS stripe_sync (
                 env TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS stripe_sync_runs (
@@ -618,6 +624,22 @@ class Store:
         with self._lock:
             self._db.execute("DELETE FROM stripe_events WHERE id = ?", (event_id,))
 
+    # Mollie's payments made by this belfry (salesmollie.py): the hook calls Mollie only for these
+    def add_mollie(self, pid: str, oid: str, env: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR IGNORE INTO mollie_payments (id, order_id, env, at) VALUES (?, ?, ?, ?)",
+                (pid, oid, env, int(time.time())),
+            )
+
+    def mollie_order(self, pid: str, env: str) -> str | None:
+        """The order a Mollie payment of ENV was made for by this belfry, else None."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT order_id FROM mollie_payments WHERE id = ? AND env = ?", (pid, env)
+            ).fetchone()
+        return str(row[0]) if row else None
+
     # the Stripe → Odoo sync's state per environment (stripesync.py): counts, dates, a cause
     def sync(self, env: str) -> dict[str, Any]:
         with self._lock:
@@ -878,6 +900,7 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         "stripe_no_partners": bool(st.get("stripe_no_partners")),
         # which Odoo database the journal was picked in (stripesync.odoo_identity)
         "stripe_odoo": st.get("stripe_odoo") or None,
+        "pay_provider": st.get("pay_provider") if st.get("pay_provider") in PROVIDERS else "",
         # invoicing (docs/sales.md §19): what an admin chose for this environment ("pdf" |
         # "odoo" | "": never chosen), and the seller on the belfry's own PDF invoices (shared
         # by both environments, like the bank details)
@@ -903,12 +926,14 @@ def settings(svc: Services, env: str = "live") -> dict[str, Any]:
         out["stripe_sync_since"] = out["stripe_sync_since"] or ""
         out["stripe_no_partners"] = bool(out["stripe_no_partners"])
         out["invoicing"] = out["invoicing"] if out["invoicing"] in INVOICING else ""
+        out["pay_provider"] = out["pay_provider"] if out["pay_provider"] in PROVIDERS else ""
         out["company_name"] = t.get("company_name") or out.get("company_name") or ""
         out["fallback_products"] = {}  # the server's ACCOUNTING_PRODUCTS are production's
     return out
 
 
 INVOICING = ("pdf", "odoo")
+PROVIDERS = ("stripe", "mollie")  # the card providers (docs/sales.md §21)
 
 
 def _lines(v: Any) -> list[str]:
@@ -1083,6 +1108,76 @@ def stripe_ready(svc: Services, env: str = "live") -> bool:
     return bool(secret(svc, "stripe_key", env))
 
 
+def mollie_ready(svc: Services, env: str = "live") -> bool:
+    return bool(secret(svc, "mollie_key", env))
+
+
+def card_provider(svc: Services, env: str = "live") -> str:
+    """Which provider takes ENV's new card payments: the one an admin picked while it is
+    connected, else Stripe when connected, else Mollie when connected, else "" (no card)."""
+    ready = {"stripe": stripe_ready(svc, env), "mollie": mollie_ready(svc, env)}
+    picked = settings(svc, env)["pay_provider"]
+    if picked and ready.get(picked):
+        return picked
+    return next((p for p in PROVIDERS if ready[p]), "")
+
+
+def card_ready(svc: Services, env: str = "live") -> bool:
+    return bool(card_provider(svc, env))
+
+
+def provider_of(svc: Services, o: dict[str, Any]) -> str:
+    """The card provider of an order: the one it started paying with (an order never changes
+    provider once it has a payment), else the environment's current one."""
+    if (o.get("mollie") or {}).get("id"):
+        return "mollie"
+    if (o.get("stripe") or {}).get("id"):
+        return "stripe"
+    return card_provider(svc, env_of(o))
+
+
+def card_link(svc: Services, o: dict[str, Any]) -> str | None:
+    """The address a buyer pays an open order by card at: Stripe's session page, or for Mollie
+    (whose payments expire within the hour) the belfry's own link that opens a fresh one."""
+    if (o.get("mollie") or {}).get("id"):
+        from . import salesmollie
+
+        return salesmollie.link(svc, o["id"])
+    return (o.get("stripe") or {}).get("url") or None
+
+
+def close_cards(svc: Services, o: dict[str, Any], keep: str = "") -> None:
+    """Any open card payment of the order (except KEEP's id) can't be paid any more: Stripe's
+    session expires, Mollie's payment is cancelled. Best effort; a late payment is flagged."""
+    st = store(svc)
+    stripe = o.get("stripe") or {}
+    if stripe.get("id") and stripe["id"] != keep and not stripe.get("expired"):
+        from . import salesstripe
+
+        with contextlib.suppress(Exception):
+            salesstripe.expire_session(svc, o)
+            st.update(o["id"], stripe={**stripe, "expired": True})
+    mollie = o.get("mollie") or {}
+    if mollie.get("id") and mollie["id"] != keep and not mollie.get("closed"):
+        from . import salesmollie
+
+        with contextlib.suppress(Exception):
+            salesmollie.cancel_payment(svc, o)
+        st.update(o["id"], mollie={**mollie, "closed": True})
+
+
+def make_card(svc: Services, o: dict[str, Any]) -> None:
+    """The order's step ``card``: a payment page at its provider (provider_of)."""
+    if provider_of(svc, o) == "mollie":
+        from . import salesmollie
+
+        salesmollie.make_payment(svc, o)
+    else:
+        from . import salesstripe
+
+        salesstripe.make_session(svc, o)
+
+
 def bank_ready(svc: Services) -> bool:
     st = settings(svc)
     return bool(st["bank_holder"] and st["bank_iban"])
@@ -1092,7 +1187,7 @@ def can_sell(svc: Services, env: str = "live") -> bool:
     """Paid products can be sold: at least one way to pay them (bank details are shared by both
     environments) and, when ENV has an Odoo connected, what its invoices need. Without Odoo
     the order is paid and its buyer gets Belfry's own receipt (``booked``)."""
-    if not (stripe_ready(svc, env) or bank_ready(svc)):
+    if not (card_ready(svc, env) or bank_ready(svc)):
         return False
     return accounting_ready(svc, env) if invoicing(svc, env) == "odoo" else True
 
@@ -1118,6 +1213,7 @@ def summary(svc: Services) -> dict[str, bool]:
         "odoo": odoo_ready(svc),
         "bank": bank_ready(svc),
         "stripe": stripe_ready(svc),
+        "mollie": mollie_ready(svc),
     }
 
 
@@ -1127,7 +1223,12 @@ def status_line(svc: Services) -> str:
     s = summary(svc)
     parts = ", ".join(
         f"{name} {'set' if s[k] else 'not set'}"
-        for k, name in (("odoo", "Odoo"), ("bank", "bank"), ("stripe", "Stripe"))
+        for k, name in (
+            ("odoo", "Odoo"),
+            ("bank", "bank"),
+            ("stripe", "Stripe"),
+            ("mollie", "Mollie"),
+        )
     )
     head = (
         "Selling passes: paid passes can be sold"
@@ -1964,8 +2065,9 @@ def answer(
             "pdf": invoicepdf.url(svc, o["id"]),
         }
     if o["state"] in ("pending", "invoiced") and tot["gross"] > 0:
-        if (o.get("stripe") or {}).get("url"):
-            out["card_url"] = o["stripe"]["url"]
+        link = card_link(svc, o)
+        if link:
+            out["card_url"] = link
         if bank_ready(svc):
             # with an invoice: the transfer details; without (a card order): a button there
             # asks for the invoice to pay by transfer instead
@@ -2656,9 +2758,7 @@ def advance(svc: Services, oid: str, first: bool = False, count: bool = False) -
 
                     salesodoo.make_invoice(svc, o)
                 elif step == "card":
-                    from . import salesstripe
-
-                    salesstripe.make_session(svc, o)
+                    make_card(svc, o)
                 elif step == "transfer":
                     wait_for_transfer(svc, o)
                 elif step == "register_payment":
@@ -2825,10 +2925,10 @@ def after_invoice(svc: Services, o: dict[str, Any]) -> None:
     elif o["state"] == "paid":
         st.update(o["id"], step="activate")
     else:
-        card = stripe_ready(svc, env_of(o))
+        card = card_ready(svc, env_of(o))
         st.update(o["id"], state="invoiced", step="card" if card else "wait")
         if card:
-            return  # the invoice mail goes once the card session exists (salesstripe)
+            return  # the invoice mail goes once the card payment exists (make_card)
     queue_invoice_mail(svc, o)
 
 
@@ -2913,14 +3013,8 @@ def mark_paid(
             from . import invoicepdf
 
             invoicepdf.paid(svc, o)  # a card order's invoice, now that it is paid (§19)
-    # any other open card session can't be paid any more (a second payment), best effort
-    stripe = o.get("stripe") or {}
-    if stripe.get("id") and stripe["id"] != session and not stripe.get("expired"):
-        from . import salesstripe
-
-        with contextlib.suppress(Exception):
-            salesstripe.expire_session(svc, o)
-            st.update(oid, stripe={**stripe, "expired": True})
+    # any other open card payment can't be paid any more (a second payment), best effort
+    close_cards(svc, o, keep=session)
     return advance(svc, oid)
 
 
@@ -3165,6 +3259,7 @@ def _sent_to_pay(o: dict[str, Any]) -> bool:
         or o.get("reference")
         or (o.get("invoice") or {}).get("move_id")
         or (o.get("stripe") or {}).get("id")
+        or (o.get("mollie") or {}).get("id")
     )
 
 
@@ -3212,12 +3307,8 @@ def end_unpaid(svc: Services, o: dict[str, Any]) -> None:
         o = st.order(o["id"]) or o
         if o["state"] not in ("cancelled", "expired"):
             return
-        if (o.get("stripe") or {}).get("id") and not (o.get("stripe") or {}).get("expired"):
-            with contextlib.suppress(Exception):
-                from . import salesstripe
-
-                salesstripe.expire_session(svc, o)
-                st.update(o["id"], stripe={**o["stripe"], "expired": True})
+        close_cards(svc, o)
+        o = st.order(o["id"]) or o
         if o.get("step") == "credit_note" and not (o.get("invoice") or {}).get("move_id"):
             try:
                 from . import invoicepdf
@@ -4542,7 +4633,7 @@ def switch_pay(svc: Services, oid: str, pay: str) -> dict[str, Any]:
             raise ApiError(409, "not_open", "This order can't change how it is paid now.")
         if pay == "invoice" and not bank_ready(svc):
             raise ApiError(409, "no_transfer", "Paying by transfer is not set up here.")
-        if pay == "card" and not stripe_ready(svc, env_of(o)):
+        if pay == "card" and not card_ready(svc, env_of(o)):
             raise ApiError(409, "no_card", "Paying by card is not set up here.")
         vals: dict[str, Any] = {"pay": pay}
         has_invoice = bool((o.get("invoice") or {}).get("move_id"))
@@ -4550,6 +4641,8 @@ def switch_pay(svc: Services, oid: str, pay: str) -> dict[str, Any]:
             vals["step"] = "transfer"  # no Odoo: the transfer's details, no invoice
         elif pay == "invoice" and not has_invoice:
             vals["step"] = "invoice"
+        elif pay == "card" and (o.get("mollie") or {}).get("id"):
+            pass  # Mollie's link opens a fresh payment when the last one expired
         elif pay == "card":
             stripe = o.get("stripe") or {}
             fresh = stripe.get("url") and int(stripe.get("expires_at") or 0) > time.time() + 60

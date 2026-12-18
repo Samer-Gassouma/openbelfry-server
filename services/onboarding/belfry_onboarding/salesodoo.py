@@ -895,6 +895,16 @@ def _reissue(svc: Services, o: dict[str, Any], by: str, why: str, expect: str | 
             },
         ],
     }
+    mollie = o.get("mollie") or {}
+    if not paid and mollie.get("id") and not mollie.get("closed"):
+        # the same for Mollie: its link opens a payment of the new amount from now on
+        import contextlib
+
+        from . import salesmollie
+
+        with contextlib.suppress(Exception):
+            salesmollie.cancel_payment(svc, o)
+        vals["mollie"] = {**mollie, "closed": True}
     stripe = o.get("stripe") or {}
     if not paid and stripe.get("id") and not stripe.get("expired"):
         # the card link of the replaced invoice (its number, its amount) can't be paid any more

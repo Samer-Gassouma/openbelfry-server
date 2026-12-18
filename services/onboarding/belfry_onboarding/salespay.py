@@ -267,7 +267,7 @@ def _order_html(svc: Services, o: dict[str, Any]) -> str:
     if not inv.get("number"):
         if o.get("pay") == "card" and sales.bank_ready(svc):
             # a card order has no invoice (it is made once paid): ask for one to pay by transfer
-            card = (o.get("stripe") or {}).get("url")
+            card = sales.card_link(svc, o)
             card_btn = f'<p><a class="btn" href="{E(card)}">Pay by card</a></p>' if card else ""
             money = f"€{o['total']['gross'] / 100:,.2f}"
             return (
@@ -280,7 +280,7 @@ def _order_html(svc: Services, o: dict[str, Any]) -> str:
             )
         return f'{STYLE}<div class="pay"><h1>Your order</h1><p>{E(TEXT["waiting"])}</p></div>'
     held = f"Your place is held until {o['hold_until'][:10]}."
-    card = (o.get("stripe") or {}).get("url")
+    card = sales.card_link(svc, o)
     card_btn = f'<p><a class="btn" href="{E(card)}">Pay by card</a></p>' if card else ""
     if sales.bank_ready(svc):
         comm = inv.get("communication") or inv["number"]
@@ -305,7 +305,7 @@ def _own_order_html(svc: Services, o: dict[str, Any]) -> str:
     what = f"Invoice {number} · {ref}" if number else ref
     head = f'<p class="lead"><b>{E(what)}</b> · {E(money)} · {E(o["product_name"])}</p>'
     held = f"Your place is held until {(o.get('hold_until') or '')[:10]}."
-    card = (o.get("stripe") or {}).get("url")
+    card = sales.card_link(svc, o)
     card_btn = f'<p><a class="btn" href="{E(card)}">Pay by card</a></p>' if card else ""
     if sales.bank_ready(svc) and (o.get("pay") == "invoice" or not card):
         body = page_html(sales.settings(svc), o["total"]["gross"], ref)

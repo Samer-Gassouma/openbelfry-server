@@ -457,9 +457,9 @@ def _invoice(svc: Services, ref: str, address: str) -> Mail | None:
                 f"{inv.get('communication') or inv['number']}. " + _held(o)
             )
             button = (sales.pay_url(svc, o["id"]), "How to pay")
-        elif (o.get("stripe") or {}).get("url"):
+        elif sales.card_link(svc, o):
             lines.append(_held(o))
-            button = (o["stripe"]["url"], "Pay by card")
+            button = (sales.card_link(svc, o), "Pay by card")
         else:
             lines.append(_held(o))
         if address == o["email"].strip().lower():
@@ -598,7 +598,7 @@ def _reminder(svc: Services, oid: str, address: str) -> Mail | None:
         return None
     if not inv.get("number") and o.get("pay") != "card" and sales.booked(o):
         return None
-    card = (o.get("stripe") or {}).get("url")
+    card = sales.card_link(svc, o)
     if sales.bank_ready(svc):
         button = (sales.pay_url(svc, o["id"]), "How to pay")
     elif card:

@@ -652,7 +652,7 @@ async def tickets(t: T) -> None:
             # no tester here: one of the tests' own, for this run only (it is forgotten with
             # the tests' other people when the test ends)
             tester = await t.do(ghost_tester, svc)
-        card = await t.do(sales.stripe_ready, svc, "test")
+        card = await t.do(sales.card_ready, svc, "test")
         t.watch(tester["email"])  # the order's mails are caught for the time of this run
         body = {
             "ticket": tk["d"],
@@ -672,11 +672,11 @@ async def tickets(t: T) -> None:
         if out.get("test") is not True:
             raise Fail("The order was not a test order. It is cancelled.")
         if card and not out.get("card_url"):
-            raise Fail("Stripe's test mode gave no page to pay on.")
+            raise Fail("The card provider's test mode gave no page to pay on.")
         if not card and not (out.get("invoice") or out.get("reference")):
             raise Fail("The order has no invoice and no reference to pay with.")
         how = (
-            "Stripe's test mode made the page to pay on"
+            "the card provider's test mode made the page to pay on"
             if card
             else (
                 "the test Odoo made the invoice"

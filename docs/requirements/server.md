@@ -411,6 +411,30 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   confirmations, reminders or passes to give away. The buyer downloads their invoice with the
   order's own proof (signed, or the link in the order's signed answer); admins from the order's
   row. (Owner, 2026-12-17)
+- **SRV-120** [server] Mollie is a card provider next to Stripe, for everything Stripe pays
+  (products, event tickets, passes to give away, discount codes), in production and test. One
+  provider takes an environment's new card payments: the one an admin picked on its plugin
+  page while it is connected; nothing picked, Stripe when it is connected, else Mollie. An
+  order that started paying keeps its provider whatever is picked later. The buyer-facing API
+  does not change: `card_url` stays the address to pay by card. Owner, 2026-12-18;
+  docs/sales.md §21.
+- **SRV-121** [server] Mollie's hook (`/hooks/mollie`, `/hooks/mollie/test`) is unsigned, so it
+  trusts nothing it is sent: an id the belfry did not make in that environment is answered
+  200 with no call out and nothing logged of the body; for one it made, the payment is read
+  from Mollie with that environment's key and only Mollie's answer counts (mode, amount,
+  currency, order). The hook is limited per IP. Owner, 2026-12-18.
+- **SRV-122** [server] A Mollie order's `card_url` is the belfry's own link
+  (`/pay/<order>/card?t=<the order page's token>`), because a Mollie payment lives 15 minutes
+  to an hour. It sends the buyer only to a checkout address Mollie returned for that order
+  (https, on mollie.com), never to anything from the request; an ended or paid order goes to
+  its own page; new payments made through the link are limited per order and per IP.
+  Owner, 2026-12-18.
+- **SRV-123** [server] A refund or chargeback Mollie reports on an order's payment flags the
+  order (`mollie_refunded`, `charged_back`) for the admins; nothing closes or refunds by
+  itself. Owner, 2026-12-18.
+- **SRV-124** [server] The Mollie key is checked with Mollie before it is saved (refused, or
+  Mollie unreachable: nothing saved); production takes only a `live_` key and Test only a
+  `test_` key; it is kept write-only in `sales-secrets.json`, like Stripe's. Owner, 2026-12-18.
 
 - **SRV-110** [server] A fourth default test, "Outside e-mail reaches a group and the reply goes
   out": mail from an outside ghost address to a group's address is taken by the same code as

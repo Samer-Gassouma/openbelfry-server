@@ -1863,3 +1863,108 @@ the thread, and only then open the payment page. As the code stands:
   `price_after`, `tickets`, `expires_at`, `tickets_left` (when the code has a limit); refusals
   `unknown_code`, `paused`, `expired`, `used_up`, `not_for_ticket`, `currency`, `not_combinable`,
   `code_used`, and the ticket's own.
+
+## 21. Mollie, a card provider next to Stripe (2026-12-18)
+
+Built against fakes; never run against a real Mollie (no key existed). Code: `salesmollie.py`,
+`sales.card_provider` / `provider_of` / `card_link` / `make_card` / `close_cards`, the pages in
+`plugins.py`. Rules: SRV-120…124.
+
+### 21.1 One provider per environment
+
+- `pay_provider` (`"stripe"` | `"mollie"` | `""`), per environment (with the Odoo keys:
+  production's in `belfry.sales.settings`, Test's in `belfry.sales.settings.test`).
+- `card_provider(env)`: the one picked while it is connected; nothing picked: Stripe when its
+  key is set, else Mollie, else none (no card). With both connected and none picked it stays
+  Stripe, as before Mollie existed.
+- An order keeps the provider of its first card payment (`o.stripe.id` or `o.mollie.id`):
+  picking the other one later never touches an open order.
+- The choice shows on both plugins' environment pages only when both are connected.
+
+### 21.2 The payment
+
+- `POST https://api.mollie.com/v2/payments` (JSON, `Authorization: Bearer <key>`,
+  `Idempotency-Key: belfry-<order>-<attempt>`; Mollie keeps idempotency keys one hour).
+- `amount` `{currency, value: "200.00"}` (the order's gross; two decimals: only currencies
+  with cents are supported), `description` (the product or the lines, the invoice number, the
+  discount code; 255 at most), `redirectUrl` = `cancelUrl` = the order's return rule
+  (`return_url` or the thanks page, `?order=<id>`), `webhookUrl` = `https://belfry.<domain>/hooks/mollie`
+  (`/hooks/mollie/test` for Test), `metadata` `{belfry_order, invoice?}`. No `method`: Mollie's
+  checkout offers the methods turned on for the profile.
+- **No `lines`.** They are optional (required only for pay-later methods: Klarna, in3,
+  Billie…), and when a line carries `vatRate` Mollie refuses any `vatAmount` that is not
+  `totalAmount × rate / (100 + rate)` after its own rounding; Belfry's VAT is the invoice's,
+  so one cent of difference would refuse the payment. Lines without VAT can come later.
+- Kept on the order: `mollie {id, checkout, expires_at, attempt, made_for, invoice, closed?}`,
+  `mollie_amounts {tr_…: minor}`; the table `mollie_payments (id, order_id, env)` lists every
+  payment the belfry made (the hook's door list).
+- Mollie refusing (a 4xx but 408/409/429): flag `card_failed`, the order waits for a transfer,
+  as with Stripe. Mollie down: the step stays for the tick.
+
+### 21.3 The card link
+
+A Mollie payment lives 15 minutes (cards, iDEAL) to an hour (Bancontact); a Stripe session 24
+hours. Our mails carry the card link, so a Mollie order's `card_url` is
+`https://belfry.<domain>/pay/<order>/card?t=<page token>` (`salespay.page_token`):
+- the open payment's checkout when it has more than a minute left, is for the order's current
+  amount and invoice, and its address is https on mollie.com;
+- else a new payment (the old one cancelled when Mollie allows it), at most 10 per order and
+  30 per IP an hour; past that, or for an ended, paid or unknown order: `/pay/<order>`.
+- A wrong token goes to `/pay/<order>`. Stripe orders keep Stripe's session address.
+
+Buyer-facing: nothing changes in the API or the apps; `card_url` is a belfry address that
+redirects to Mollie.
+
+### 21.4 The hook
+
+Mollie posts `id=tr_…` (form-encoded), unsigned, and calls again on failure (10 times in about
+26 hours); it calls the same address for a status change, a refund and a chargeback.
+- Not an id: `400 {"error": "invalid"}`. Over 120 calls a minute from one IP:
+  `429 {"error": "rate_limited"}`.
+- An id the belfry did not make in this environment: `200 {"result": "unknown"}`, nothing asked
+  of Mollie, nothing of the body logged. Its order gone or of the other environment:
+  `unknown_order`.
+- Else `GET /v2/payments/<id>` with the environment's key. Mollie refusing (gone, the key
+  changed): `refused`, answered 200. Mollie down: `500 {"error": "failed"}`, Mollie calls again.
+- `mode` must be the environment's (`live` / `test`): else `wrong_mode`.
+- `paid`: amount and currency must be what that payment was made for, `metadata` the order's
+  (else flag `mollie_mismatch`); then `sales.mark_paid(how="card", ref=tr_…, session=tr_…)`,
+  exactly as Stripe's event: `paid_twice` for a second payment of a paid order,
+  `paid_old_amount` for an older payment's own amount. Idempotent by the order's state.
+- `expired`, `failed`, `canceled` of the open payment: marked closed (the link makes a new one).
+  `open`, `pending`, `authorized`: nothing.
+- `amountRefunded` > 0: flag `mollie_refunded`; `amountChargedBack` > 0: flag `charged_back`.
+  Nothing closes by itself; the admins mark it refunded in the console. Stripe has neither flag
+  yet (follow-up: the same two from Stripe's `charge.refunded` and `charge.dispute.created`).
+
+### 21.5 Console
+
+`/plugins/mollie` (summary: Production and Test, the API key's state) and
+`/plugins/mollie/live`, `/plugins/mollie/test`: the API key (write-only, its last 4), Cancel
+next to Save, no Clear. Production takes only `live_…`, Test only `test_…`; the key is checked
+with `GET /v2/methods` before it is saved (401/403: "did not take that key"; anything else:
+"could not be reached"; nothing saved either way). Nothing to set up at Mollie for the
+webhook: each payment carries it. Secrets `mollie_key`, `test_mollie_key` in
+`sales-secrets.json`; no fallback from the server's environment (infra's `mollie_api_key` is
+the old Odoo payment provider's).
+
+### 21.6 Not in this version
+
+- **Mollie in an Odoo journal** (stripesync.py's equivalent). It would take: Mollie's
+  settlements API (`GET /v2/settlements`, each settlement's payments, refunds, chargebacks and
+  capture list, and its costs per method) read with an organization access token (OAuth or a
+  personal access token with `settlements.read`, `payments.read`, `refunds.read`; an API key
+  can't read settlements); one statement line per payment, refund, chargeback and fee line,
+  with `unique_import_id` `mollie:<org>:<id>`, the statement closed per settlement; the same
+  journal pick, preview and first-run guard as §15.
+- `lines`, a chosen `method`, `locale`, `billingAddress`, recurring payments, refunds made from
+  the console.
+
+### 21.7 Not verified (no Mollie key existed)
+
+- The answer to `POST /v2/payments` without `method`: whether `expiresAt` is set (when
+  missing, 15 minutes is assumed), and the `_links.checkout.href` host.
+- `DELETE /v2/payments/<id>` answering 200 or 204 (both are taken).
+- Whether Mollie calls the hook for `pending` and for a cancel on the method's own page.
+- `GET /v2/methods` as the key check with a fresh account's key.
+
