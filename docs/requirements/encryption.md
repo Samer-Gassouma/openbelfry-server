@@ -243,3 +243,9 @@ Teaching page: the "How encryption works" explainer (private preview).
   parts that use a member's key with no session open are to be listed and brought to the owner
   (outside messages opened on arrival, a member's e-mail posted in a channel as the member, an
   accepted applicant's agreement ticks); nothing changed yet.
+- **ENC-104** [server] Under ENC-103 (owner, 2026-12-18): (a) an outside Nostr message is not
+  opened as it arrives; it waits for one of the member's sessions. (b) A member's e-mail posted
+  as the member: only when the member turned on an account setting "let the belfry sign for
+  e-mails sent from my address"; otherwise it is posted by the belfry, naming them. (c) An
+  applicant signs their own charter agreements when they tick the boxes, through their session;
+  the belfry never signs them at acceptance. Not built; with the encryption change.
