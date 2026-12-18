@@ -295,3 +295,9 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   a question may carry the list of tickets it is for (none = all); apps ignore it for now. Owner,
   2026-12-15: "per event for now, but make sure the format allows for both."
   → docs/event-applications.md §11
+- **EV-92** [server, website] A host of an event (its creator or a co-host, EV-14) edits its
+  title, its description and its questions from the community's website, signed in there: the
+  belfry publishes what the chat would, signed as that host. The website never gets more than a
+  host has: a belfry admin who is no host is refused, as is anyone who holds their own key
+  (they edit in the chat), and a website preview never reaches it. Owner, 2026-12-18: "Go for
+  hosts editing on the website". → docs/website-accounts.md §6d

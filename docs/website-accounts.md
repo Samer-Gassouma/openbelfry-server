@@ -726,6 +726,90 @@ seconds per group, at most the newest 2000 messages; a message posted here, and 
 belfry publishes, empties it. Names, pictures and slugs are kept 60 seconds (a profile changed
 through `POST /site/profile` shows at once). Who may read is asked again each time.
 
+## 6d. A host edits their event: title, description, questions (EV-92)
+
+A **host** of an event (its creator, or a co-host by role: docs/checkin.md; a belfry admin who
+is no host of it is refused like anyone else, EV-14) changes the event from the website. Signed
+(NIP-98) by a site session, which acts as its account, or by the account's own key. The belfry
+signs **as the host** through the signer, exactly what the chat would publish; the website gets
+nothing more than a host has. Code: `siteevents.py`. **Apex only**: no preview reaches these
+(§7).
+
+### `POST /events/<link>/edit`
+
+```json
+{"title": "Garden day, bigger", "description": "We plant **beans**.", "client_id": "…"}
+```
+
+- `title` (optional): one line, 1–120 characters after trimming (runs of spaces become one).
+- `description` (optional): text of at most 10000 characters (line breaks kept; `""` empties it).
+- At least one of the two; no other field.
+
+A **new version** of the event is published on the community relay: the same kind and `d`,
+signed as the caller, `created_at` after the current version's. The title is the `title` tag
+(a version that only has the older `name` tag keeps that one), the description is the content;
+**every other tag stays as it is, in its order**, except `notify` and `changed`, which belong to
+one save (docs/checkin.md "A change"): the new version carries no `notify` (nobody is mailed:
+the website has no "tell the people going") and one `["changed", "title" | "description"]` per
+part that changed. A new title is also given to the event's chat (the group's name), as the
+chat does on a save; if that fails the event is still saved. Values equal to the current ones
+publish nothing.
+
+Answer: 200, the event **exactly as `GET /events/<link>`** gives it to that caller.
+
+### `PUT /events/<link>/questions`
+
+```json
+{"fields": [
+  {"type": "shortText", "label": "What will you bring?", "required": true},
+  {"id": "food", "type": "radioButton", "label": "Food",
+   "options": [["v", "Vegan"], ["o", "Other"]], "required": false,
+   "tickets": ["2026-k7p2xq:day"]}
+], "client_id": "…"}
+```
+
+The whole list each time (docs/event-applications.md §11). Per question:
+
+- `type`: `shortText`, `paragraph`, `radioButton` or `checkboxes` (`render`, the name `GET`
+  uses, is taken too);
+- `label`: 1–200 characters after trimming;
+- `options`: for the two choice types only, 1–20 of `[id, label]` or `{"id"?, "label"}` (what
+  `GET` gives): an id is at most 64 characters without `;`, unique in its question; without
+  one it gets `a1`, `a2`… as in the chat;
+- `required`: true or false (default false);
+- `tickets` (optional): `d`s of this event's tickets the question is for (EV-91; none = all);
+- `id` (optional): 4–8 of `a-z0-9`, unique, never `prompt` (the ticket's own question). **An id
+  given is kept**, so earlier answers stay with their question; without one a new id is made (6
+  of `a-z0-9`).
+
+At most 30 questions. `"fields": []` publishes a form with no question. The event's form (kind
+30168, `d` = the event's id) is published on the community relay signed as the caller, tag for
+tag as the chat writes it (`["d", …]`, `["name", <the event's title>]`, one `field` tag per
+question, empty content). The same questions as the current form publish nothing. For people
+who applied already it is what a host's save in the chat is: the newest form by a host counts
+and earlier answers are read against it. **One difference**: the chat also posts "New question
+from the hosts" in every thread when a question was added; the belfry does not (it holds no
+thread's key).
+
+Answer: 200 `{"questions": …}` **exactly as `GET /events/<link>`** gives `questions`.
+
+### Errors of both
+
+| | |
+|---|---|
+| 401 `unauthorized` | no or a wrong signature |
+| 401 `no_session` | signed by a key that is neither a site session nor an account's own key |
+| 403 `not_host` | not the creator or a co-host of this event (a belfry admin too) |
+| 404 `unknown` | no such event |
+| 409 `own_key` | the account holds its own key: they edit in the chat, with it |
+| 409 `cancelled` | the event is cancelled |
+| 409 `archived` | the event's group is archived |
+| 409 `unsupported` | no own register; for the questions: a belfry without encryption format 3 (it asks none) |
+| 409 `in_progress` | the same `client_id` is still running (§6c) |
+| 422 `invalid` | with `field`: `title`, `description`, `body`, `fields`, `fields[2].label`… |
+| 429 `too_many` | 30 changes an hour per account (both calls together); the events API's limits per address and per event |
+| 503 `signer` / `relay` | with `Retry-After: 5`; nothing was published, or (relay) it may not have been: ask again, with the same `client_id` |
+
 ## 6c. Retries
 
 Two rules for a website whose visitors are on bad connections (2026-11-21; code:
@@ -741,6 +825,7 @@ An optional string in the JSON body of:
 | `POST /requests/<id or number>/react` | §4c |
 | `POST /requests/<id or number>/edit` | §4 |
 | `POST /events/<link>/chat` | §6b above |
+| `POST /events/<link>/edit`, `PUT /events/<link>/questions` | §6d |
 | `POST /site/profile` | §2 |
 | `POST /site/notifications` | §3 |
 | `POST /offers` | docs/sales.md §4 |
@@ -821,7 +906,8 @@ headers: `X-Belfry-Replayed, Retry-After`.
   `site/profile`, `site/logout`, `site/notifications`, and reading `villagers` and
   `villagers/<slug>`. Still **not**: a comment or an edit on a request,
   `events/<d>/join`, and nothing of an event's conversation (`events/<link>/chat`, `photos`,
-  `links`, `participants`): those answer the apex only.
+  `links`, `participants`), nor a host's edits (`events/<link>/edit`, `events/<link>/questions`,
+  §6d): those answer the apex only.
 
 A preview is another origin: its browser key is its own, and a session made there is not the
 real site's.
@@ -836,7 +922,8 @@ the checkout and read its own orders; check a code; take a free open ticket; app
 its own applications (docs/event-applications.md); a host's session reads, comments and reacts on
 the event's applications (never decides); read events as
 the account; read an event's conversation, photos, links and participants and write in it,
-when the account has the event's group (§6b); log out.
+when the account has the event's group (§6b); as a host of an event, change its title, its
+description and its questions (§6d, EV-92: never anything a host could not do in the chat); log out.
 
 Cannot: get a signer session or a `bunker_url`; read or post in any other channel or group;
 edit or delete a message; send or read direct messages or mail; invite; administer anything (an admin's site session has no admin rights

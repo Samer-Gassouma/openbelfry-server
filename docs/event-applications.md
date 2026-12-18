@@ -400,6 +400,7 @@ acting as its account, unless said.
 | participant | `GET /me/applications` | – | `{"applications": [...]}` | kept |
 | host | `GET /events/<link>/applications[/<id>]` | `?state=` | records (+ `pubkey` for one), `earlier`, `holders` (§4b) | changed |
 | host | `POST /events/<d>/decide` | §8 | as before | changed |
+| host (site session or account key; apex only) | `PUT /events/<link>/questions` | `{"fields": [...], "client_id"?}` (docs/website-accounts.md §6d) | 200 `{"questions"}` as `GET /events/<link>` gives it: the belfry signs the 30168 as the host; no "New question" line | new (EV-92) |
 | site session, member of the group | `GET /site/groups/<group>/events` | `?kinds=&since=&until=&limit=` (kinds 8571, 8572; also 39000, 39001, 39002: the group's metadata as the relay signed it, raw) | `{"events": [...]}` | new |
 | site session, member of the group | `POST /site/groups/<group>/events` | `{"kind": 8571 \| 8572 \| 28572, "tags", "content", "client_id"?}` | 201 `{"id", "event": <the signed event>}` | new |
 
