@@ -2271,6 +2271,10 @@ def map_host(request: Request) -> Response | None:
                     "/skills/",
                     "/o/",  # the picture in outgoing e-mail (mailopened.py)
                     "/avatar/",  # members' default pictures (avatar.py)
+                    # what apps read to find this belfry and its people: also here, so a
+                    # belfry works before its root domain points to it (SRV-129)
+                    "/.well-known/belfry.json",
+                    "/.well-known/nostr.json",
                 )
             )
             and path not in ("/skill.md", "/feedback")  # feedback.py: its form lives here

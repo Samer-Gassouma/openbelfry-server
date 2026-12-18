@@ -489,3 +489,13 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   never rolls anything back: the stewards are told once per apply (one mail to the admins, the
   runs' messages in the stewards' `tests` channel, a row on the console's Status).
   Owner, 2026-12-17. Contract: docs/tests.md §12.
+
+- **SRV-129** [all] A belfry can be set up before its root domain points to it (owner,
+  2026-12-18: "it's good as part of the installation process to not take over immediately the
+  root domain so that we can configure everything, preview the new website, and then change the
+  root domain and www."; "teach the apps to also look in belfry.domain"). `belfry.<domain>`
+  answers `/.well-known/belfry.json` and `/.well-known/nostr.json` exactly as the root does. An
+  app that is given a domain reads `https://<domain>/.well-known/belfry.json` first; when that
+  does not answer with a belfry.json (no answer, an error, not JSON, or JSON without `relays`),
+  it reads `https://belfry.<domain>/.well-known/belfry.json`. Same order for a name lookup
+  (`nostr.json?name=`). The root wins whenever it answers.
