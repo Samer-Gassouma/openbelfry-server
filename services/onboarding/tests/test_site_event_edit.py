@@ -316,12 +316,12 @@ def test_what_the_questions_refuse(ed):
         {},
         {"fields": "x"},
         {"fields": [ok], "name": "x"},
-        {"fields": [ok] * 31},
+        {"fields": [ok] * 51},
         {"fields": ["x"]},
         {"fields": [{"type": "text", "label": "Why?"}]},
         {"fields": [{"label": "Why?"}]},
         {"fields": [{**ok, "label": ""}]},
-        {"fields": [{**ok, "label": "x" * 201}]},
+        {"fields": [{**ok, "label": "x" * 501}]},
         {"fields": [{**ok, "required": "yes"}]},
         {"fields": [{**ok, "id": "prompt"}]},
         {"fields": [{**ok, "id": "No"}]},
@@ -333,7 +333,7 @@ def test_what_the_questions_refuse(ed):
         {"fields": [{**choice, "options": [["a", "A"]] * 2}]},
         {"fields": [{**choice, "options": [["a;b", "A"]]}]},
         {"fields": [{**choice, "options": [["a", ""]]}]},
-        {"fields": [{**choice, "options": [[f"o{i}", "A"] for i in range(21)]}]},
+        {"fields": [{**choice, "options": [[f"o{i}", "A"] for i in range(51)]}]},
         {"fields": [{**ok, "tickets": ["2026-zzzzzz:vip"]}]},
         {"fields": [{**ok, "tickets": "all"}]},
     ]
@@ -344,7 +344,7 @@ def test_what_the_questions_refuse(ed):
             assert r.status_code == 422 and r.json()["error"] == "invalid", (body, r.text)
             assert r.json()["field"].startswith("fields")
         assert not forms(w)
-        many = [{**choice, "options": [[f"o{i}", "A"] for i in range(20)]}] + [ok] * 29
+        many = [{**choice, "options": [[f"o{i}", "A"] for i in range(50)]}] + [ok] * 49
         assert put(c, key, QUESTIONS, {"fields": many}).status_code == 200
         # a belfry that runs no questions (format 1)
         rsvc.settings.encrypted_format = 1
