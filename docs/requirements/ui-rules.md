@@ -356,3 +356,13 @@ screen and every review starts from these rules; UI-71 is their first statement.
   address the person typed, on the device; nothing is looked up. The sender address comes from
   `belfry.json` `mail.from` (the address only, no name). Server pages, web chat, websites'
   sign-in, iPhone (IOS-33), Android (AND-34).
+- **UI-92** [server] The set-up wizard's code step has a link "Not received?" (owner,
+  2026-12-18). It opens a short list in the page's secondary style: "Sent from <sender> through
+  <provider>."; the last mail for this person with its time ("accepted by <provider> (<reply>)",
+  "refused by <provider>: <code> <the provider's words>", "could not reach <provider> (<why>)" or
+  "No mail has been sent yet."); the sender's domain's DNS records with ✓ / ✗ and the record to
+  add when one is missing; the provider's own word on the domain when it gives one; and last
+  "Check your spam folder. Then 'Send a new code'." A ✗ only for a record that is certain: one
+  whose name the provider sets per account (Lettermint's DKIM) points to the provider's
+  dashboard instead. The provider's words are shown as text, cut at 300 characters. Only on the
+  set-up wizard: a sign-in page open to anyone never shows the belfry's mail internals.

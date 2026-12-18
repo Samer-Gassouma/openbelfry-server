@@ -58,6 +58,34 @@ provider (`SMTP_HOST` empty or `mailpit`). The buttons come from one fixed table
 looked up. The wizard learns the sender from `/setup/progress` (`mail`), because its page is made
 before mail is switched on.
 
+**"Not received?" (UI-92, SRV-130).** Under the wizard's code step a link "Not received?" opens a
+short list, asked from the belfry when it is opened (`POST /setup/mail-debug`, `maildebug.py`):
+
+- "Sent from <sender> through <provider>."
+- the last mail for the admin's address, with its time: "accepted by <provider> (<its reply>)",
+  "refused by <provider> for the recipient | for the sender | for the message | at sign-in:
+  <code> <the provider's words>", "could not reach <provider> (<why, in fixed words>)", or "No
+  mail has been sent yet." A refusal the person would not guess gets one more line in fixed
+  words (Lettermint's "Unverified teams…" reply: the account is still under review);
+- DNS checks of the sender's domain, ✓ / ✗ (or ? when DNS did not answer in 3 s), with the
+  record to add when one is missing. Only what the provider's documentation fixes is checked.
+  Lettermint: the Return-Path CNAME `lm-bounces.<domain>` → `bounces.lmta.net` (SPF rides on it)
+  and DMARC; its DKIM names are the account's own, so the line only points to the dashboard and
+  never shows a ✗. Resend: `resend._domainkey` (TXT), `send` (TXT SPF and MX), and DMARC without
+  a ✗ when missing (Resend verifies without one). Another SMTP server: DMARC only;
+- Resend's own word on the domain (`GET /domains` with the stored key; nothing for a
+  sending-only key). Lettermint gives a project token no such answer (its domains and messages
+  are Team API, for a team token the belfry does not hold);
+- "Check your spam folder. Then 'Send a new code'."
+
+The endpoint takes the same proof as the step's own posts: the set-up cookie (or an admin's
+console session), the page's csrf, same origin; anyone else gets the usual 403 and nothing is
+looked up. The answer never holds the admin's address. DNS and the provider are asked at most
+once per 10 s per session. The provider's reply is outside text: control characters removed,
+300 characters at most, the recipient's address masked, set on the page as text. The sign-in
+pages (`/me/login`, `/connect`) do not have this: a visitor who is not signed in must not learn
+the belfry's mail set-up.
+
 - **Two people at once**: creating the first admin takes a lock (a thread lock and an `flock` on
   `infra/data/setup/.first-admin.lock`) and checks again inside it. One becomes the admin; the
   other gets "Someone else has just become this belfry's admin. Ask them to invite you." (409).

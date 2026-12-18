@@ -2487,6 +2487,7 @@ class Register(OdooApi):
                     f"It works for {minutes} minutes. If you did not ask for it, "
                     "ignore this mail: nothing is kept.",
                 ],
+                kind="code",
             )
             return {"state": "sent", "expires_at": expires}
         if purpose in ("apply", "login", "card"):  # card: a printed card's first scan (cards.py)
@@ -2502,6 +2503,7 @@ class Register(OdooApi):
                     f"Your code {what}: {code}",
                     f"It works for {minutes} minutes. If you did not ask for it, ignore this mail.",
                 ],
+                kind="code",
             )
             return {"state": "sent", "expires_at": expires}
         self.mailer.send(
@@ -2514,6 +2516,7 @@ class Register(OdooApi):
                 f"It works for {CODE_MINUTES} minutes. If you did not ask for it, "
                 "ignore this mail.",
             ],
+            kind="code",
         )
         return {"state": "sent", "expires_at": expires}
 
@@ -2541,6 +2544,7 @@ class Register(OdooApi):
                 f"The code and the button work for {CARD_CODE_MINUTES} minutes. Didn't scan a "
                 "card? Ignore this e-mail: nothing happens."
             ],
+            kind="code",
         )
 
     def key_code_expire(self, email: str, pubkey: str, purpose: str) -> None:

@@ -11,9 +11,11 @@ from __future__ import annotations
 import email.policy
 import email.utils
 import logging
+import re
 import smtplib
 import ssl
 import threading
+import time
 from email.message import EmailMessage
 from html import escape
 from typing import Any
@@ -163,6 +165,108 @@ def masked(rcpts: list[str]) -> str:
     return ", ".join(out)
 
 
+# ── what happened to each system mail (SRV-130) ─────────────────────────────────────────────
+# Every attempt to hand a system mail to the provider leaves one log line and one record: when,
+# what kind of mail, which provider, and how it went. ``sent`` = the provider's SMTP server
+# accepted it (its last reply is kept); ``refused`` = it answered with an error (the code, its
+# words, and at which stage: auth, from, rcpt, data); ``failed`` = it could not be reached
+# (the kind of failure, in fixed words). The last record per recipient is kept in memory for a
+# while, for the page of someone who is waiting for a code (maildebug.py). Never an address in
+# the log line or in the kept words: the provider's reply has the recipients masked.
+OUTCOME_KEEP = 200  # recipients
+OUTCOME_SECONDS = 3600
+REPLY_MAX = 300
+_outcome_lock = threading.Lock()
+_outcomes: dict[str, dict[str, Any]] = {}
+
+FAILURES: tuple[tuple[type[BaseException], str], ...] = (
+    (ssl.SSLError, "the secure connection (TLS) could not be set up"),
+    (TimeoutError, "it did not answer in time"),
+    (ConnectionRefusedError, "it refused the connection"),
+    (smtplib.SMTPServerDisconnected, "it closed the connection"),
+    (smtplib.SMTPNotSupportedError, "it does not offer what the belfry's settings ask for"),
+    (smtplib.SMTPConnectError, "it did not accept the connection"),
+    (smtplib.SMTPHeloError, "it refused the greeting"),
+)
+NO_PROVIDER = "this belfry has no mail provider yet"
+
+
+def failure_words(exc: BaseException) -> str:
+    """Fixed words for a send that never got an answer about the mail itself."""
+    import socket
+
+    if isinstance(exc, socket.gaierror):
+        return "its name could not be found (DNS)"
+    for cls, words in FAILURES:
+        if isinstance(exc, cls):
+            return words
+    return "the connection failed"
+
+
+def clean_reply(text: Any, hide: list[str] | None = None) -> str:
+    """A provider's reply as one short line: no control characters, the addresses in HIDE
+    masked, at most REPLY_MAX characters. It stays external text: a page escapes it."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    out = "".join(ch if ch.isprintable() else " " for ch in str(text or ""))
+    for addr in hide or []:
+        if addr and "@" in addr:
+            out = re.sub(re.escape(addr), masked([addr]), out, flags=re.IGNORECASE)
+    out = " ".join(out.split())
+    return out if len(out) <= REPLY_MAX else out[: REPLY_MAX - 1] + "…"
+
+
+def _record(rcpts: list[str], outcome: dict[str, Any]) -> None:
+    now = time.time()
+    with _outcome_lock:
+        for r in rcpts:
+            key = r.strip().lower()
+            _outcomes.pop(key, None)
+            _outcomes[key] = {**outcome, "at": int(now)}
+        for key in [k for k, v in _outcomes.items() if v["at"] < now - OUTCOME_SECONDS]:
+            del _outcomes[key]
+        for key in list(_outcomes)[:-OUTCOME_KEEP]:
+            del _outcomes[key]
+
+
+def last_outcome(address: str) -> dict[str, Any] | None:
+    """What happened to the last system mail for ADDRESS within the last hour, or None:
+    ``{"at", "kind", "host", "result": sent|refused|failed, "stage", "code", "text"}``."""
+    with _outcome_lock:
+        out = _outcomes.get((address or "").strip().lower())
+        if out is None or out["at"] < time.time() - OUTCOME_SECONDS:
+            return None
+        return dict(out)
+
+
+def _refusal(exc: BaseException, stage: str, rcpts: list[str]) -> tuple[str, int, str] | None:
+    """(stage, code, the provider's words) when EXC is the provider saying no, else None."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        code, why = next(iter(exc.recipients.values()), (0, b""))
+        return "rcpt", int(code), clean_reply(why, rcpts)
+    if isinstance(exc, smtplib.SMTPConnectError):
+        return None
+    if isinstance(exc, smtplib.SMTPResponseException):
+        if isinstance(exc, smtplib.SMTPAuthenticationError):
+            stage = "auth"
+        elif isinstance(exc, smtplib.SMTPSenderRefused):
+            stage = "from"
+        elif isinstance(exc, smtplib.SMTPDataError):
+            stage = "data"
+        return stage, int(exc.smtp_code), clean_reply(exc.smtp_error, rcpts)
+    return None
+
+
+STAGE_WORDS = {
+    "auth": "at sign-in",
+    "from": "for the sender",
+    "rcpt": "for the recipient",
+    "data": "for the message",
+    "tls": "at the secure connection",
+    "connect": "at the connection",
+}
+
+
 def ready(settings: Any) -> bool:
     """Whether the belfry has a mail provider (not none, not the local mailpit catch-all)."""
     host = (getattr(settings, "smtp_host", "") or "").strip().lower()
@@ -206,10 +310,12 @@ class Mailer:
         attachments: list[tuple[str, bytes, str]] | None = None,
         after: list[Paragraph] | None = None,
         cc: str | list[str] | None = None,
+        kind: str = "system",
     ) -> bool:
         """PARAGRAPHS and FOOTER are plain text (escaped here); BUTTON is (url, label); AFTER:
         more paragraphs, under the button; ATTACHMENTS are (file name, bytes, media type); CC:
-        addresses copied (a ``Cc:`` header, and SMTP recipients too), never one already in TO."""
+        addresses copied (a ``Cc:`` header, and SMTP recipients too), never one already in TO;
+        KIND: what sort of mail this is, for the log and the kept outcome ("code", "system")."""
         rcpts = [to] if isinstance(to, str) else list(to)
         rcpts = [r for r in rcpts if r and "@" in r]
         if not rcpts:
@@ -249,19 +355,20 @@ class Mailer:
             return kept
         if not self.s.smtp_host:
             _keep(msg)
-            log.warning(
-                "mailer: no mail provider; mail to %s not sent (%s)", masked(rcpts), subject
-            )
+            _record(rcpts, self._outcome(kind, "failed", "connect", 0, NO_PROVIDER))
+            # never the subject: a code mail's subject holds the code
+            log.warning("mailer: no mail provider; %s mail to %s not sent", kind, masked(rcpts))
             return False
-        try:
-            self._smtp(msg, rcpts)
-            return True
-        except (smtplib.SMTPException, OSError) as exc:
-            log.warning("mailer: mail to %s failed: %r", masked(rcpts), exc)
-            return False
+        return self._deliver(msg, rcpts, kind)
 
     def send_html(
-        self, to: str, subject: str, body_html: str, headers: dict[str, str], text: str = ""
+        self,
+        to: str,
+        subject: str,
+        body_html: str,
+        headers: dict[str, str],
+        text: str = "",
+        kind: str = "digest",
     ) -> bool:
         """A mail whose HTML is made already (the followers' and mentions' digests); TEXT is its
         plain part, else the HTML without its tags."""
@@ -286,33 +393,124 @@ class Mailer:
             return kept
         if not self.s.smtp_host:
             _keep(msg)
+            _record([to], self._outcome(kind, "failed", "connect", 0, NO_PROVIDER))
             return False
-        try:
-            self._smtp(msg, [to])
-            return True
-        except (smtplib.SMTPException, OSError) as exc:
-            log.warning("mailer: mail to %s failed: %r", masked([to]), exc)
-            return False
+        return self._deliver(msg, [to], kind)
 
-    def _smtp(self, msg: EmailMessage, rcpts: list[str]) -> None:
+    def _outcome(self, kind: str, result: str, stage: str, code: int, text: str) -> dict[str, Any]:
+        return {
+            "kind": kind,
+            "host": str(self.s.smtp_host or ""),
+            "result": result,
+            "stage": stage,
+            "code": int(code or 0),
+            "text": text,
+        }
+
+    def _deliver(self, msg: EmailMessage, rcpts: list[str], kind: str) -> bool:
+        """Hand MSG to the provider now, and record and log how that went (SRV-130): one line
+        per attempt, with the provider's code and words, the recipients masked; never the
+        subject (a code mail's subject holds the code) nor the body. True when the provider
+        accepted it for at least one recipient."""
+        host = self.s.smtp_host
+        mid = str(msg.get("Message-ID", "")).strip("<>").split("@")[0][:16]
+        try:
+            got = self._smtp(msg, rcpts)
+        except (smtplib.SMTPException, OSError) as exc:
+            stage = str(getattr(exc, "belfry_stage", "") or "connect")
+            no = _refusal(exc, stage, rcpts)
+            if no:
+                stage, code, text = no
+                _record(rcpts, self._outcome(kind, "refused", stage, code, text))
+                log.warning(
+                    "mailer: %s mail %s to %s refused by %s %s: %s %s",
+                    kind,
+                    mid,
+                    masked(rcpts),
+                    host,
+                    STAGE_WORDS.get(stage, stage),
+                    code,
+                    text,
+                )
+            else:
+                words = failure_words(exc)
+                _record(rcpts, self._outcome(kind, "failed", stage, 0, words))
+                log.warning(
+                    "mailer: %s mail %s to %s failed: could not reach %s, %s (%s)",
+                    kind,
+                    mid,
+                    masked(rcpts),
+                    host,
+                    words,
+                    type(exc).__name__,
+                )
+            return False
+        refused, reply = got if isinstance(got, tuple) and len(got) == 2 else ({}, (0, ""))
+        refused = refused if isinstance(refused, dict) else {}
+        code, text = int(reply[0] or 250), clean_reply(reply[1], rcpts)
+        no_for = {str(r).strip().lower(): v for r, v in refused.items()}
+        taken = [r for r in rcpts if r.strip().lower() not in no_for]
+        for r in rcpts:
+            if r.strip().lower() in no_for:
+                rc, why = no_for[r.strip().lower()]
+                why = clean_reply(why, rcpts)
+                _record([r], self._outcome(kind, "refused", "rcpt", rc, why))
+                log.warning(
+                    "mailer: %s mail %s to %s refused by %s %s: %s %s",
+                    kind,
+                    mid,
+                    masked([r]),
+                    host,
+                    STAGE_WORDS["rcpt"],
+                    rc,
+                    why,
+                )
+        if taken:
+            _record(taken, self._outcome(kind, "sent", "data", code, text))
+            log.info(
+                "mailer: %s mail %s to %s accepted by %s: %s %s",
+                kind,
+                mid,
+                masked(taken),
+                host,
+                code,
+                text,
+            )
+        return bool(taken)
+
+    def _smtp(
+        self, msg: EmailMessage, rcpts: list[str]
+    ) -> tuple[dict[str, tuple[int, bytes]], tuple[int, Any]]:
+        """One SMTP conversation. (who the provider refused, with its code and words; its last
+        reply to the message itself). An error carries ``belfry_stage``: how far it got."""
         s = self.s
         enc = (s.smtp_encryption or "").lower()
         cls = smtplib.SMTP_SSL if enc == "ssl" else smtplib.SMTP
-        with cls(s.smtp_host, s.smtp_port, timeout=30) as conn:
-            if enc == "starttls":
-                conn.starttls(context=ssl.create_default_context())
-            if s.smtp_user:
-                conn.login(s.smtp_user, s.smtp_password)
-            refused = conn.send_message(msg, to_addrs=rcpts)
-        # every mail leaves a line: who (masked), the provider's answer; never the subject (a
-        # code mail's subject holds the code) nor the body
-        log.info(
-            "mailer: mail %s to %s accepted by %s%s",
-            str(msg.get("Message-ID", "")).strip("<>").split("@")[0][:16],
-            masked([r for r in rcpts if r not in (refused or {})]) or "nobody",
-            s.smtp_host,
-            f"; refused for {masked(list(refused))}" if refused else "",
-        )
+        stage = "tls" if enc == "ssl" else "connect"
+        reply: list[tuple[int, Any]] = []
+        try:
+            with cls(s.smtp_host, s.smtp_port, timeout=30) as conn:
+                if enc == "starttls":
+                    stage = "tls"
+                    conn.starttls(context=ssl.create_default_context())
+                if s.smtp_user:
+                    stage = "auth"
+                    conn.login(s.smtp_user, s.smtp_password)
+                stage = "data"
+                data = getattr(conn, "data", None)
+                if callable(data):  # smtplib gives the reply to DATA to nobody: keep it
+
+                    def keep(body: Any, _data: Any = data) -> Any:
+                        got = _data(body)
+                        reply.append(got)
+                        return got
+
+                    conn.data = keep  # type: ignore[method-assign]
+                refused = conn.send_message(msg, to_addrs=rcpts)
+        except (smtplib.SMTPException, OSError) as exc:
+            exc.belfry_stage = stage  # type: ignore[attr-defined]
+            raise
+        return refused or {}, (reply[-1] if reply else (250, ""))
 
     def _html(
         self,

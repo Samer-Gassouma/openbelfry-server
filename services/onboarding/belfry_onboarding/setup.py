@@ -54,6 +54,7 @@ from . import (
     console,
     consoleui,
     flash,
+    maildebug,
     mailer,
     mailproviders,
     mypass,
@@ -887,6 +888,7 @@ animation:wizspin 1s linear infinite;margin:6px 0 22px}
 @media (prefers-reduced-motion:reduce){.wiz .spin{animation-duration:4s}.wiz .bar i{transition:none}}
 .wiz .done-mark{font-size:2.4rem;line-height:1;margin:0 0 12px;color:var(--ok,var(--accent))}
 .wiz a.quiet{text-decoration:none}
+.wiz details{margin-top:22px} .wiz details div{margin:8px 0 0;font-size:.9rem;overflow-wrap:anywhere}
 </style>"""
 
 WIZARD_JS = """<script src="/static/nostr-tools-2.25.2.js"></script>
@@ -1071,7 +1073,28 @@ WIZARD_JS = """<script src="/static/nostr-tools-2.25.2.js"></script>
     b.disabled = true; err('code', '');
     try { await post('/setup/verify/send', {}); b.textContent = 'A new code is on its way.'; }
     catch (x) { err('code', x.message); b.disabled = false; }
+    if (why.open) setTimeout(explain, 1500);
   });
+
+  // UI-92 "Not received?": what happened to the mail, asked from the belfry when opened. Every
+  // line is set as text: a mail provider's reply is somebody else's words.
+  const why = sec('code').querySelector('[data-mail-debug]');
+  function say(lines) {
+    [...why.querySelectorAll('div')].forEach((x) => x.remove());
+    lines.forEach((l) => {
+      const d = document.createElement('div');
+      d.className = 'muted';
+      const at = l.at ? new Date(l.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ': ' : '';
+      d.textContent = (l.mark ? l.mark + ' ' : '') + at + String(l.text || '');
+      why.appendChild(d);
+    });
+  }
+  async function explain() {
+    if (!why.querySelector('div')) say([{ text: 'Looking…' }]);
+    try { say((await post('/setup/mail-debug', {})).lines || []); }
+    catch (x) { say([{ text: x.message || 'That could not be checked. Try again in a moment.' }]); }
+  }
+  why.addEventListener('toggle', () => { if (why.open) explain(); });
 
   show(W.dataset.start);
 })();
@@ -1155,6 +1178,7 @@ Your belfry sends from belfry@{E(domain)}; you can change that later.</p>
 <p class="err" role="alert"></p>
 <div class="actions"><button class="btn" type="submit">Verify</button>
 <button type="button" class="quiet" data-resend>Send a new code</button>{mailproviders.button(sender)}</div></form>
+<details data-mail-debug><summary class="quiet">Not received?</summary><div class="muted" role="status"></div></details>
 </section>
 
 <section data-step="done" hidden>
@@ -1820,6 +1844,20 @@ def register(app: FastAPI) -> None:
                 status_code=status if isinstance(status, int) and 400 <= status < 600 else 502,
             )
         return JSONResponse({"state": "sent"})
+
+    @app.post("/console/setup/mail-debug")
+    async def setup_mail_debug(request: Request):
+        """UI-92 "Not received?" on the wizard's code step: what happened to the code mail, and
+        whether the sender's domain is in order (maildebug.py). Same door as the step's own
+        posts (the set-up cookie or an admin's session, the page's csrf, same origin): anyone
+        else learns nothing about the belfry's mail. Says nothing of the address itself."""
+        ok, _ = await json_body(request)
+        if ok is None:
+            return refused()
+        services = svc(request)
+        to = str(first_admin(services.settings).get("email") or "")
+        out = await run_in_threadpool(maildebug.report, services.settings, to, ok[0])
+        return JSONResponse(out, headers=NO_STORE)
 
     @app.post("/console/setup/verify")
     async def setup_verify(request: Request):

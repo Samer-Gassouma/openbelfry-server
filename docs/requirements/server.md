@@ -499,3 +499,12 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   does not answer with a belfry.json (no answer, an error, not JSON, or JSON without `relays`),
   it reads `https://belfry.<domain>/.well-known/belfry.json`. Same order for a name lookup
   (`nostr.json?name=`). The root wins whenever it answers.
+- **SRV-130** [all] What happened to each of the belfry's own mails is logged and remembered
+  (owner, 2026-12-18, stuck on the set-up's code step: "Could you add as part of that setup
+  process a link 'Not received?' to expand and show some debug information? Surely there must be
+  a proper error message from lettermint.co"). Every attempt to hand a system mail to the mail
+  provider leaves one log line and one record: the time, the kind of mail, the provider, and
+  whether it was accepted (with the provider's reply), refused (its code and words, and at which
+  stage) or could not be reached (why, in fixed words). Never a full address, a subject or a
+  body in the log. The last record per recipient is kept for an hour, in memory, and shown to
+  the person who claimed the set-up (UI-92); to nobody who is not signed in.

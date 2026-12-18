@@ -120,6 +120,20 @@ The code is `belfry_onboarding/sealed.py`; the vectors all clients share are `do
 
 `belfry inbox <channel>` prints whether the channel takes mail from anyone, as the server reads it now (`mail.inbox_now`: `inbox_on` without its one-minute cache). `belfry inbox <channel> on|off` publishes the setting itself, no client needed: a kind 30078 with `d` = `belfry:inbox:<channel>`, `h` = the channel and `{"on": true|false}`, signed by the **groups key** (it is in every channel's 39001, so `inbox_on` counts it like an admin's), dated after any setting already there (a replaceable event of the same second: the lower id wins), then reads the state back and prints it. It exits 1 when the read-back differs (the groups key is not among that channel's admins) and 2 for an unknown channel. Underneath: `python -m belfry_onboarding inbox <channel> [on|off]` in the onboarding container. The console has no channel or mail page yet, so there is no button for it there.
 
+## What happened to a system mail
+
+Every time the belfry hands one of its own mails (codes, invitations, notices, digests) to the
+mail provider, `mailer.py` writes one log line and keeps one record (SRV-130): the kind of mail
+(`code`, `system`, `digest`), the provider's host, and the result. `sent`: the SMTP server
+accepted it, with its last reply ("250 Message accepted for delivery id=…"). `refused`: it
+answered with an error, with the code, its words and the stage (sign-in, sender, recipient,
+message). `failed`: it could not be reached, with the kind of failure in fixed words. The line
+never holds an address (first letter and domain only, also inside the provider's words), the
+subject or the body. The last record per recipient stays in memory for an hour (200 recipients
+at most, gone at a restart): the set-up wizard shows it under "Not received?"
+(`docs/setup.md`). "Accepted" means accepted by the provider, not delivered: what the provider
+did next is only in its own dashboard.
+
 ## Health check
 
 Incoming mail broke silently twice (2026-11-21 a shared-inbox setting replaced by another channel's; 2026-11-22 mail-in listening on IPv4 only, every IPv6 sender refused, Gmail first). So the belfry checks itself (`belfry_onboarding/mailcheck.py`, `belfry_onboarding/smtpprobe.py`):
