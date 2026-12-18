@@ -224,16 +224,16 @@ Teaching page: the "How encryption works" explainer (private preview).
 
 ## The belfry identity for browsers (2026-12-18)
 
-- **ENC-94** [all] A browser can't be trusted to keep a private key for long. An account with no
+- **ENC-98** [all] A browser can't be trusted to keep a private key for long. An account with no
   phone app reads and writes its encrypted conversations through its identity key in the belfry's
   signer; a new browser session reads everything, old conversations included. Contract:
   docs/encrypted.md §33.
-- **ENC-95** [all] An account with a phone app is unchanged: its devices hold the keys and the
+- **ENC-99** [all] An account with a phone app is unchanged: its devices hold the keys and the
   belfry can't read. Per account, not per conversation, for now. No notice to members.
-- **ENC-96** [apps] Nothing changes on screen except the lock: single lock ("Your belfry can read
+- **ENC-100** [apps] Nothing changes on screen except the lock: single lock ("Your belfry can read
   this") when any participant reads through the belfry, double lock when none does; the lock sheet
   says how this conversation is encrypted.
-- **ENC-97** [all] Member-to-member messages in the standard Nostr form (NIP-17 through the
+- **ENC-101** [all] Member-to-member messages in the standard Nostr form (NIP-17 through the
   bunker) are to be revisited later; not part of this change.
-- **ENC-98** [team] Order: contract reviewed by the encryption agent, then server and web (votc
+- **ENC-102** [team] Order: contract reviewed by the encryption agent, then server and web (votc
   first), phones after the web is proven.

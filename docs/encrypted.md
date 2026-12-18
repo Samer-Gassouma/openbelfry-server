@@ -875,7 +875,7 @@ Owner, 2026-12-15, ENC-61, ENC-63, ENC-64, EV-89. Detail and wire: docs/event-ap
 
 ## 33. The belfry identity stands in for browsers (2026-12-18, contract, not built)
 
-Owner, 2026-12-18 (ENC-94…98): "the belfry identity is used for sessions on the website since they
+Owner, 2026-12-18 (ENC-98…102): "the belfry identity is used for sessions on the website since they
 can't be trusted to keep a private key for long." A browser loses its key (cleared storage, a new
 browser, Safari's eviction) and with it everything encrypted for it. So an account that has **no
 phone app** reads through its identity key, which the belfry's signer holds; an account with a
@@ -917,7 +917,7 @@ This uses what every released app already sends to: the `self` list (§17.1, §1
    session returns the account to a bunker account only when the member says so (else it is an
    account with no device, §17.5); a browser then says "Open your phone app, or let your belfry
    keep your messages readable" (wording with the canvas).
-7. **A member's choice** (ENC-97): "Only my devices" is having a phone app; a later setting may
+7. **A member's choice** (ENC-101): "Only my devices" is having a phone app; a later setting may
    let a phone account add the identity for its browsers. Not built now.
 8. **Signer limits.** The signer opens private-kind entries only for the account's own chat and
    website sessions, never for outside apps (PRIV-42…45 unchanged: the format-3 kinds stay
