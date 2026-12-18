@@ -21,6 +21,7 @@ on:
       - infra/groups-relay/**
       - services/onboarding/**
       - infra/git/**
+      - infra/relay/build/**
       - .github/workflows/images.yml
   pull_request:
     paths:
@@ -30,6 +31,7 @@ on:
       - infra/groups-relay/**
       - services/onboarding/**
       - infra/git/**
+      - infra/relay/build/**
       - .github/workflows/images.yml
   workflow_dispatch:
 
@@ -56,6 +58,9 @@ jobs:
             context: services/onboarding
           - name: git
             context: infra/git
+          # the community relay: rnostr with Belfry's patches (infra/relay/README.md)
+          - name: relay
+            context: infra/relay/build
     steps:
       - uses: actions/checkout@v5
 
