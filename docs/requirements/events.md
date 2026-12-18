@@ -308,3 +308,12 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   default (Jitsi) in an editable field; any https link is accepted and stored in the same place as
   today (no new tag); editable later by whoever may edit the meeting. Web first; iPhone IOS-32,
   Android AND-33.
+
+- **EV-94** [apps] An application's group, as people see it (owner, 2026-12-18): named
+  "<Name>'s application to <event>"; its picture is the applicant's avatar with an application
+  badge; it carries the tags #applications and #<event slug>. Groups shows filter chips, not
+  tabs: All, My groups, then the tags in use (no "Active"). Opening the group, from anywhere,
+  shows the application first, as a note with a preview box that opens the answers. Name, picture
+  and tags are worked out on the device from the application's record: never written into the
+  group's metadata, which every member of the belfry can read (encrypted.md §22). A hosts' group
+  reads "Hosts of <event>" by the same rule (lead's addition, to confirm).
