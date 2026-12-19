@@ -604,10 +604,35 @@ def send_admin_code(svc: Services) -> dict[str, Any]:
     from . import email_code
 
     fa = first_admin(svc.settings)
+    started = time.time() - 1
     r = email_code.send(svc, fa["pubkey"], {"email": fa["email"], "app": "Setup"})
     fa["code_sent_at"] = int(time.time())
     save_first_admin(svc.settings, fa)
+    # UI-93: during set-up a code the provider did not take is said on the code step itself
+    last = mailer.last_outcome(fa["email"])
+    if last and last["at"] >= started and last["result"] != "sent":
+        raise CodeNotSent(_not_sent_words(svc.settings, last))
     return r
+
+
+class CodeNotSent(Exception):
+    """The mail provider did not take the first admin's code mail (set-up only)."""
+
+    status = 502
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+def _not_sent_words(settings: Any, last: dict[str, Any]) -> str:
+    from . import maildebug
+
+    provider, _ = maildebug.provider_of(settings)
+    host = (getattr(settings, "smtp_host", "") or "").strip().lower()
+    lines = maildebug.attempt_lines(provider, host, last)
+    words = ". ".join(x["text"].rstrip(".") for x in lines if x.get("text"))
+    return f"The code was not sent: {words}."
 
 
 def verify_admin_code(svc: Services, code: str) -> None:
@@ -817,6 +842,14 @@ def progress(svc: Services) -> dict[str, Any]:
     if not fa.get("code_sent_at"):
         try:
             send_admin_code(svc)
+        except CodeNotSent as exc:  # the provider answered: no point in waiting
+            log.warning("setup: the first admin's code was refused by the mail provider")
+            return {
+                **out,
+                "state": "code",
+                "mail": mailproviders.data(mailer.shown_sender(svc.settings)),
+                "message": exc.message,
+            }
         except Exception as exc:  # noqa: BLE001 — mail may still be restarting
             tries = int(fa.get("send_tries", 0)) + 1
             fa["send_tries"] = tries
@@ -1022,7 +1055,7 @@ WIZARD_JS = """<script src="/static/nostr-tools-2.25.2.js"></script>
       catch (_) { continue; }
       if (d.state === 'wait' && Date.now() - started < 6 * 60 * 1000) continue;
       polling = false;
-      if (d.state === 'code') { data.email = d.email || data.email; mailFrom(sec('code'), d.mail); show('code'); }
+      if (d.state === 'code') { data.email = d.email || data.email; mailFrom(sec('code'), d.mail); show('code'); if (d.message) err('code', d.message); }
       else if (d.state === 'done') { show('done'); }
       else { show('resend'); err('resend', d.message || 'That took too long. Try again.'); }
       return;

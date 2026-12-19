@@ -7,6 +7,7 @@ infra/data/apps/_errors/ (the proxy's /srv/apps/_errors), used instead when it i
 {{- $code := placeholder "http.error.status_code" -}}
 {{- $msg := placeholder "http.error.message" -}}
 {{- $site := printf "https://%s" (env "BELFRY_DOMAIN") -}}
+{{- $updating := false -}}
 {{- $title := "Something went wrong" -}}
 {{- $text := "The page could not be shown. Try again in a minute; if it keeps happening, tell a steward." -}}
 {{- if eq $code "403" -}}
@@ -22,10 +23,15 @@ infra/data/apps/_errors/ (the proxy's /srv/apps/_errors), used instead when it i
 {{- else if or (eq $code "502") (eq $code "503") (eq $code "504") -}}
   {{- $title = "Not reachable right now" -}}
   {{- $text = "This part of the belfry is not answering. It may be restarting; try again in a minute." -}}
+  {{- if eq (placeholder "http.vars.updating") "1" -}}
+    {{- $title = "Updating" -}}
+    {{- $text = "This belfry is being updated. Try again in a minute; this page reloads by itself." -}}
+    {{- $updating = true -}}
+  {{- end -}}
 {{- end -}}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex">{{ if $updating }}<meta http-equiv="refresh" content="20">{{ end }}
 <title>{{$title}} · {{env "BELFRY_DOMAIN"}}</title>
 <style>
  :root { --bg: #fafafa; --fg: #111111; --mut: #5f5f66; --card: #ffffff; --line: #e4e4e7; --btn: #18181b; --on: #ffffff; }
@@ -43,7 +49,7 @@ infra/data/apps/_errors/ (the proxy's /srv/apps/_errors), used instead when it i
 <header><a href="{{$site}}">{{env "BELFRY_DOMAIN"}}</a></header>
 <div class="card"><h1>{{$title}}</h1>
 <p class="muted">{{$text}}</p>
-<p><a class="btn" href="{{$site}}">Go to the start page</a></p>
-<p class="code">Error {{$code}}</p></div>
+{{ if not $updating }}<p><a class="btn" href="{{$site}}">Go to the start page</a></p>
+<p class="code">Error {{$code}}</p>{{ end }}</div>
 <footer>Run by Belfry</footer>
 </main></body></html>

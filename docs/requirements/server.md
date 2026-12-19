@@ -508,3 +508,7 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   stage) or could not be reached (why, in fixed words). Never a full address, a subject or a
   body in the log. The last record per recipient is kept for an hour, in memory, and shown to
   the person who claimed the set-up (UI-92); to nobody who is not signed in.
+- **SRV-131** — While a belfry is being updated (`belfry apply` runs), a page whose service does
+  not answer says "Updating · This belfry is being updated. Try again in a minute" and reloads by
+  itself, instead of an error. Belfry's own page only; a community's own error page is unchanged.
+  (Owner, 2026-12-19: "Sure".)

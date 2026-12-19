@@ -743,6 +743,9 @@ cmd_apply() {
     fi
     export BELFRY_APPLY_LOCKED=1
   fi
+  # while this runs, the proxy's error page says "Updating" for a service that is down (SRV-131)
+  mkdir -p "$INFRA/data/apps/_updating" 2>/dev/null && : > "$INFRA/data/apps/_updating/now" 2>/dev/null || true
+  trap 'rm -f "$INFRA/data/apps/_updating/now" 2>/dev/null || true' EXIT
   bootstrap_env
   legacy_settings
   # other code than the one applied last: the tests run before it and again after (SRV-113)

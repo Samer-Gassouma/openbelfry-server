@@ -515,8 +515,12 @@ def test_send_a_new_code_leaves_a_record(waiting, smtp, caplog, tmp_path):
     assert d["lines"][1]["text"].startswith("accepted by Lettermint (250 Message accepted")
     logged = "\n".join(x.getMessage() for x in caplog.records if x.name.endswith("mailer"))
     assert "code mail" in logged and "xavier@example.org" not in logged
-    # a refused one still answers "sent" to the page (as before): the expander tells
+    # UI-93: a refused one is said on the code step itself, and the expander tells too
     smtp.final = (550, b"5.7.1 not allowed")
-    assert fresh.post("/setup/verify/send", json={"csrf": csrf}).status_code == 200
+    r = fresh.post("/setup/verify/send", json={"csrf": csrf})
+    assert r.status_code == 502
+    assert r.json()["message"] == (
+        "The code was not sent: refused by Lettermint for the message: 550 5.7.1 not allowed."
+    )
     d = fresh.post("/setup/mail-debug", json={"csrf": csrf}).json()
     assert d["lines"][1]["text"] == "refused by Lettermint for the message: 550 5.7.1 not allowed"

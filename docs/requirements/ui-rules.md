@@ -366,3 +366,7 @@ screen and every review starts from these rules; UI-71 is their first statement.
   whose name the provider sets per account (Lettermint's DKIM) points to the provider's
   dashboard instead. The provider's words are shown as text, cut at 300 characters. Only on the
   set-up wizard: a sign-in page open to anyone never shows the belfry's mail internals.
+- **UI-93** [server] During set-up only: when the mail provider does not take the code mail, the
+  code step says so itself, with the provider's reply ("The code was not sent: refused by … ").
+  Everywhere else a code screen stays silent about delivery. (Owner, 2026-12-19: "Yes only
+  during set up".)
