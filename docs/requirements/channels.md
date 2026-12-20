@@ -353,3 +353,19 @@ home.
     done are sent again as 2101s tagged `["moved","1"]`, which apps that know moves don't show
     as lines. An invalid tag makes an ordinary to-do. A move into a channel is queued: the new
     2100 first, then the state, then the old place's 2101; never refused for being offline.
+- **CH-110** [all] The to-dos list's faces (owner, 2026-12-20): the first face is **Nobody**,
+  then you, then the other people. Nobody is picked when the list opens. Tapping the picked
+  face again unpicks it and shows everything: there is no "Showing … · Show all" bar.
+- **CH-111** [all] The composer at the foot of a to-dos list, and a to-do's comment box, have
+  the + to attach a picture or a file (owner, 2026-12-20). Wire (lead, an existing tag, as
+  CH-101): the files ride as `imeta` on the to-do's kind 2100, in a channel or group as in a
+  conversation, uploaded like a message's files (sealed in a private group); a comment's on its
+  2103. This replaces the lead's ruling of 2026-12-19 (no + in channels).
+- **CH-112** [phones] Swiping a to-do to the right (owner, 2026-12-20): first level **Me**;
+  pulled further, the people to-dos were given to recently, and always **Other…**, which opens
+  the list of everyone. A quick way to give any to-do to me or the most likely people, and
+  still to anybody. "Recently" is worked out on the device from the 2101 assignments it holds.
+- **CH-113** [all] An open to-do (owner, 2026-12-20): one feed where the timeline (made, taken,
+  given, done, moved) and the discussion are interleaved by time; no separate sections. No big
+  header and no big "Assign to me" / "Reassign" buttons under the top bar: the top bar already
+  shows who is on it, and tapping the top bar offers those two choices.
