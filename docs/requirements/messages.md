@@ -283,3 +283,9 @@ Encryption rules are in encryption.md.
   `GET` / `POST /api/v1/agents-run/<pubkey>` (`docs/belfry-agents.md` §13, §14). (Owner,
   2026-12-17: "An agent is like any other user. So yes. But use the agent name. And when
   opening the agent profile show its model and prompt with ability to edit if steward".)
+- **MSG-111** [all] A line holding only `---` in a message is where it folds (owner,
+  2026-12-20): when it comes before the place the app would fold anyway (MSG-92), what follows
+  it shows only after "Show more"; the `---` line itself is not shown while folded. The
+  message's row of pictures stays visible, folded or not. Used by the belfry's "Website
+  updated" notes (the counts and links come after it). In a message short enough not to fold,
+  after its own `---` it still folds there.
