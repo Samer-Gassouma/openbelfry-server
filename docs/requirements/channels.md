@@ -369,3 +369,11 @@ home.
   given, done, moved) and the discussion are interleaved by time; no separate sections. No big
   header and no big "Assign to me" / "Reassign" buttons under the top bar: the top bar already
   shows who is on it, and tapping the top bar offers those two choices.
+  Shapes (lead, 2026-12-20; vectors `todo-files.json` in open-belfry/ios, `dm-todos.json`): in
+  a channel or group the 2100 has one `imeta` per file and each file's address on its own line
+  after the title (as a kind 9); in a private conversation the rumor 2100 has the title alone
+  and one `imeta` per file with `x`, `ox`, `encryption-algorithm`, `decryption-key`,
+  `decryption-nonce` (the web's shape), and a comment there (rumor 2103) carries its files the
+  same way. Readers, everywhere: files come from `imeta`; an `imeta` file's address is never
+  shown in the title or the text; a to-do that is only files is titled with the first file's
+  name.
