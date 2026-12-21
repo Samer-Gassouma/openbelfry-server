@@ -347,6 +347,8 @@ def _person(odoo, tier):
 
 
 def test_the_api(services, odoo, net, monkeypatch):
+    # its own counts: the limiter is the module's, shared with every other test that asks
+    monkeypatch.setattr(ed, "CALLS", Limiter(60, 60))
     net.pages["https://example.org/e"] = (200, HTML, page(head=ld(EVENT)))
     net.pages["https://example.org/empty"] = (200, HTML, b"<p>x</p>")
     member = _person(odoo, "member")
