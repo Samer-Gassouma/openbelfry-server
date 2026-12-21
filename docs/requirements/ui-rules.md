@@ -382,7 +382,7 @@ screen and every review starts from these rules; UI-71 is their first statement.
   No "Only you see this" card. For an agent that runs outside the belfry the page says
   "Instructions: Set where <name> runs". Replaces where UI-65 put rename and remove. (owner,
   2026-12-21, to the web agent; boards home/agent-profile-mine, home/agent-edit, -elsewhere.)
-  Changed the same day (web chat 0f6f55d): the Home widget shows EVERYONE's activity in the
+  UI-94 changed the same day (web chat 0f6f55d): the Home widget shows EVERYONE's activity in the
   places the viewer can read, like a notification centre: face, "<name> <verb>" (posted, replied,
   added, took, assigned X, completed, is going, might go, voted), then the kind's icon and
   "<kind> in <place> · <when>"; the content only on hover. Profiles use the same rows.
