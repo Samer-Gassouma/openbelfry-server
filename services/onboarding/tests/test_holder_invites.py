@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import secrets
 import time
 
 from coincurve import PrivateKey
@@ -19,7 +20,8 @@ URL = BASE + "/api/invites"
 
 
 def nip98(key: PrivateKey, url: str, method: str = "GET", body: bytes = b"", **over) -> str:
-    tags = [["u", url], ["method", method]]
+    # a fresh nonce per authorization: two calls in a second are two events, not a replay
+    tags = [["u", url], ["method", method], ["nonce", secrets.token_hex(8)]]
     if body:
         tags.append(["payload", over.pop("payload", hashlib.sha256(body).hexdigest())])
     event = {
