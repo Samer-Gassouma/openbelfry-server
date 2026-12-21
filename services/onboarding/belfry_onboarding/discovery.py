@@ -72,6 +72,14 @@ def _groups_key(settings: Any) -> dict[str, str]:
     return {"pubkey": pk, "npub": hex_to_npub(pk)} if pk else {}
 
 
+def _native_sessions() -> bool:
+    """Whether the belfry's sign-in session API takes the phone apps' addresses: apps.py
+    approves them by default (their return address is one of the belfry's own)."""
+    from . import apps
+
+    return bool(apps.NATIVE_APPS)
+
+
 _relay_self: dict[str, Any] = {"at": 0.0, "key": ""}
 
 
@@ -255,6 +263,11 @@ def document(settings: Any) -> dict[str, Any]:
         **({"mail": {"from": _mail_from(settings)}} if _mail_from(settings) else {}),
         # docs/imap.md: where mail apps connect; only when the belfry has mail apps on
         **({"imap": _imap(settings)} if _imap(settings) else {}),
+        # docs/guests.md guest mode (2026-11-12): a guest that opens a guest link is in
+        # guest mode: it reads the link's channel at once and joins with a name and an
+        # e-mail. The flag tells the phone apps the belfry reads a nameless guest
+        # (SERVER-NEEDS §7)
+        "guests": {"reading": True},
         # docs/remote-apps.md: members use other Nostr apps with the belfry as their remote
         # signer; `bunker`: it also makes bunker links (POST /api/v1/remote-apps/bunker)
         "remote_apps": {"bunker": _bunker_links(settings)},
@@ -278,9 +291,11 @@ def document(settings: Any) -> dict[str, Any]:
             if getattr(settings, "console_url", "")
             else None,
             # name@domain sign-in for any app (sessions.py, skills/belfry-app): DM the belfry's
-            # key from the app's session key on these relays (NIP-17), or use the HTTP API
+            # key from the app's session key on these relays (NIP-17), or use the HTTP API.
+            # The belfry key's own fields (its pubkey and npub) belong to the DM; the HTTP API
+            # needs no key, so the block is announced even without one.
             "sessions": {
-                **_belfry_key(settings),
+                **(_belfry_key(settings) or {}),
                 "relays": [_url(r) for r in settings.bunker_relays.split(",") if r.strip()],
                 "api": (
                     (_url(getattr(settings, "console_url", "")) + "/api/v1")
@@ -288,10 +303,10 @@ def document(settings: Any) -> dict[str, Any]:
                     else public + "/api"
                 )
                 + "/session",
+                # only when the belfry's session API takes the phone apps' addresses
+                "native": _native_sessions(),
                 "skill": f"{pages.skills_base(settings)}/skills/app.md",
-            }
-            if _belfry_key(settings)
-            else None,
+            },
         },
         "credential": {"vct": settings.vct, "issuer": settings.credential_issuer}
         if settings.issuer_url and wallet

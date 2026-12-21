@@ -35,11 +35,27 @@ def test_discovery_document(services, client, monkeypatch):
     assert doc["blossom"] == "https://blossom.belfry.test"
     assert doc["git"] == "https://git.belfry.test"
     assert doc["api"]["me"] == BASE + "/api/me"
+    assert doc["sign_in"]["sessions"]["native"] is True
+    assert doc["guests"]["reading"] is True
     assert doc["api"]["invite_offer"] == "https://shop.belfry.test/belfry/api/invites/{token}"
     assert doc["apps"] == [
         {"name": "Chat", "url": "https://chat.belfry.test", "description": "Messages"}
     ]
     assert doc["skills"]["steward"] == BASE + "/skills/steward.md"
+
+
+def test_the_session_api_and_the_guest_reading_are_announced(services):
+    """The phone apps read these capability flags (SERVER-NEEDS): the sign-in session API
+    takes the phone apps' addresses, and a guest that opens a guest link reads it."""
+    from belfry_onboarding import discovery
+
+    doc = discovery.document(services.settings)
+    assert doc["guests"] == {"reading": True}
+    sessions = doc["sign_in"]["sessions"]
+    assert sessions["api"].endswith("/api/session")
+    assert sessions["native"] is True
+    # the belfry key's own fields are for the DM and are left out without one
+    assert "pubkey" not in sessions
 
 
 def test_bunker_links_are_named_only_where_they_can_work(services):
