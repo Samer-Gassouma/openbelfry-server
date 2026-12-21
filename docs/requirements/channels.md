@@ -377,3 +377,8 @@ home.
   same way. Readers, everywhere: files come from `imeta`; an `imeta` file's address is never
   shown in the title or the text; a to-do that is only files is titled with the first file's
   name.
+
+- **CH-114** [apps] The + on "To-dos for you" shows a visible place picker. It starts on the
+  channel or group open beside Today, else the town square; the list is Recent (places I was
+  last active in), then Just me, then every other place. Replaces CH-102's "Just me by
+  default". (owner, 2026-12-21, to the web agent; web chat 0f6f55d; boards branding/wide-today-pick*.)
