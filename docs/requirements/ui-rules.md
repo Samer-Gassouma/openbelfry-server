@@ -370,3 +370,15 @@ screen and every review starts from these rules; UI-71 is their first statement.
   code step says so itself, with the provider's reply ("The code was not sent: refused by … ").
   Everywhere else a code screen stays silent about delivery. (Owner, 2026-12-19: "Yes only
   during set up".)
+
+- **UI-94** [apps] "Latest activity" is the name of the section on every profile (was "Recent
+  activity", UI-62) and of a widget on Home showing my own last 5 actions, each opening its
+  place; never a private conversation, never a channel the viewer cannot read. An agent's
+  profile always shows its To-dos and Latest activity sections, also when empty. (owner,
+  2026-12-21, to the web agent; web chat 15e6912; boards home/latest-activity-widget.)
+- **UI-95** [apps] My own agent's profile shows both faces (owner and agent), "<Owner>'s agent"
+  with the owner linked, its description, a Message button, and a pencil that opens an edit
+  page: Name, Instructions (the word for an agent's prompt), the private-access switch, Remove.
+  No "Only you see this" card. For an agent that runs outside the belfry the page says
+  "Instructions: Set where <name> runs". Replaces where UI-65 put rename and remove. (owner,
+  2026-12-21, to the web agent; boards home/agent-profile-mine, home/agent-edit, -elsewhere.)
