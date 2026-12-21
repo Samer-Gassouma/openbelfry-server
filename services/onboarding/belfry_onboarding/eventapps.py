@@ -637,6 +637,8 @@ def host_list(svc: Services, link: str, who: str, state: str | None) -> dict[str
     rows.sort(key=lambda a: -a["last_activity"])
     recorded = {r["pubkey"] for r in rows}
     found = _people_named(svc, set(ppl.applications) - recorded)
+    from .sealed import sealed_in
+
     earlier = [
         {
             "pubkey": pk,
@@ -644,6 +646,9 @@ def host_list(svc: Services, link: str, who: str, state: str | None) -> dict[str
             "ticket": events.tag(e, "ticket"),
             "waitlist": events.has(e, "waitlist"),
             "answer": str(e.get("content") or "")[:ANSWER_MAX],
+            # the answers for the hosts only (docs/hosts-answers.md §4), still sealed: a
+            # host's app opens them on the device; the belfry never does. Hosts only, here.
+            "sealed": sealed_in(e.get("tags")),
             "created": e.get("created_at"),
         }
         for pk, e in sorted(ppl.applications.items(), key=lambda kv: -kv[1]["created_at"])

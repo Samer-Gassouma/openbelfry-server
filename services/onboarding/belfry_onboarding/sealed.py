@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from coincurve import PrivateKey
+from coincurve import PrivateKey, PublicKey
 
 from .blossom import event_id, verify_signature
 from .nip46check import conversation_key, nip44_decrypt, nip44_encrypt
@@ -101,6 +101,164 @@ def _one(event: dict[str, Any], name: str) -> str | None:
     """The value of the tag NAME when the event has exactly one."""
     found = _values(event, name)
     return found[0] if len(found) == 1 else None
+
+
+# ── answers for the hosts only (docs/hosts-answers.md §2, §4, §6; EV-66, EV-67) ──────────────
+HOSTS_KEY_TAG = "hosts_key"
+SEALED_TAG = "sealed"
+SEALED_MAX_PLAINTEXT = 4000  # bytes of the answers' JSON (§4)
+SEALED_MAX_PAYLOAD = 6000  # characters of the NIP-44 payload (§6)
+
+
+def valid_pubkey(value: Any) -> bool:
+    """A 64-hex x-only public key that is a point on the curve."""
+    if not is_key(value):
+        return False
+    try:
+        PublicKey(b"\x02" + bytes.fromhex(value))
+    except Exception:  # noqa: BLE001 — not a point
+        return False
+    return True
+
+
+def hosts_key_of(event: Any) -> dict[str, str] | None:
+    """The event's one ``["hosts_key", K, group]`` tag (§2) as ``{"key", "group"}``, or None
+    (none, several, or K not 64 hex). Read from the event, never made here. K is a group key
+    a host's device made, so on a real event it is a point; the belfry only reads the tag."""
+    if not isinstance(event, dict):
+        return None
+    found = [
+        t
+        for t in event.get("tags") or []
+        if isinstance(t, list) and len(t) == 3 and t[0] == HOSTS_KEY_TAG
+    ]
+    if len(found) != 1:
+        return None
+    _name, key, group = found[0]
+    if not is_key(key) or not isinstance(group, str) or not group:
+        return None
+    return {"key": key, "group": group}
+
+
+def sealed_tags(tags: Any) -> list[list[str]]:
+    """Every ``sealed`` tag in TAGS (0 or 1 on a join request that holds)."""
+    return [
+        [str(v) for v in t]
+        for t in tags or []
+        if isinstance(t, list) and t[:1] == [SEALED_TAG]
+    ]
+
+
+def sealed_in(tags: Any) -> list[str] | None:
+    """The one sealed tag's values ``[K, E, payload]`` when TAGS holds exactly one shaped
+    like it, else None."""
+    found = sealed_tags(tags)
+    if len(found) != 1 or len(found[0]) != 4:
+        return None
+    return found[0][1:]
+
+
+def sealed_shape(value: Any) -> list[str]:
+    """``[K, E, payload]`` checked as the belfry checks it (§6): K 64 hex (its equality with
+    the event's hosts' key is ``clean_sealed``'s), E a valid key, the payload at most 6000
+    characters. It never tries to open it: the belfry holds no hosts' secret. ValueError
+    otherwise."""
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise ValueError("sealed: [key, ephemeral key, payload]")
+    key, ephemeral, payload = value
+    if not is_key(key) or not valid_pubkey(ephemeral):
+        raise ValueError("sealed: K is 64 hex and E is a key")
+    if not isinstance(payload, str) or not 1 <= len(payload) <= SEALED_MAX_PAYLOAD:
+        raise ValueError("sealed: a payload of at most 6000 characters")
+    return [key, ephemeral, payload]
+
+
+def clean_sealed(value: Any, hosts_key: dict[str, str] | None) -> list[str]:
+    """VALUE as the ``["sealed", K, E, payload]`` tag it rides in, for an event whose
+    published hosts' key is HOSTS_KEY: the shape (§6), and K that key. ValueError otherwise
+    (including when the event has no hosts' key: nobody could open it)."""
+    if not hosts_key:
+        raise ValueError("the event has no hosts' key")
+    key, ephemeral, payload = sealed_shape(value)
+    if key != hosts_key["key"]:
+        raise ValueError("sealed for another key")
+    return [SEALED_TAG, key, ephemeral, payload]
+
+
+def seal_hosts_answers(
+    hosts_key: str,
+    event: str,
+    ticket: str,
+    by: str,
+    answers: dict[str, str],
+    *,
+    ephemeral: bytes | None = None,
+    nonce: bytes | None = None,
+) -> list[str]:
+    """The applicant's side (§4): ANSWERS (question id → answer, as strings) sealed for the
+    hosts' key K with a one-time key made for this one request: ``["sealed", K, E, payload]``.
+    The plaintext JSON names the event, the ticket and the applicant, so a tag copied into
+    someone else's request opens to the wrong names and is refused. ValueError over 4000 bytes
+    of plaintext, or an answer that is not a string."""
+    if not valid_pubkey(hosts_key):
+        raise ValueError("hosts_key: a key")
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in answers.items()):
+        raise ValueError("answers: strings by question id")
+    plaintext = json.dumps(
+        {"v": 1, "event": event, "ticket": ticket, "by": by, "answers": answers},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    if len(plaintext.encode()) > SEALED_MAX_PLAINTEXT:
+        raise ValueError("the answers are over 4000 bytes")
+    once = ephemeral or PrivateKey().secret
+    return [
+        SEALED_TAG,
+        hosts_key,
+        pubkey_of(once),
+        nip44_encrypt(conversation_key(once, bytes.fromhex(hosts_key)), plaintext, nonce),
+    ]
+
+
+def open_hosts_answers(
+    secret: bytes,
+    sealed: Any,
+    *,
+    event: str,
+    ticket: str,
+    by: str,
+) -> dict[str, str]:
+    """A host's side (§4): the answers of a ``["sealed", K, E, payload]`` tag (or of its
+    ``[K, E, payload]`` values) opened with K's secret, accepted only when the plaintext names
+    this EVENT, this TICKET and BY (the join request's own pubkey). ValueError otherwise:
+    another key's tag, a tampered payload, or a tag copied from another application."""
+    values = sealed[1:] if isinstance(sealed, list) and sealed[:1] == [SEALED_TAG] else sealed
+    key, ephemeral, payload = sealed_shape(values)
+    if key != pubkey_of(secret):
+        raise ValueError("sealed for another hosts' key")
+    try:
+        plaintext = nip44_decrypt(conversation_key(secret, bytes.fromhex(ephemeral)), payload)
+    except Exception as exc:  # noqa: BLE001 — another key's payload, or not NIP-44
+        raise ValueError("the sealed answers do not open") from exc
+    if len(plaintext.encode()) > SEALED_MAX_PLAINTEXT:
+        raise ValueError("the sealed answers are over 4000 bytes")
+    try:
+        body = json.loads(plaintext)
+    except ValueError as exc:
+        raise ValueError("the sealed answers are not JSON") from exc
+    if (
+        not isinstance(body, dict)
+        or body.get("v") != 1
+        or body.get("event") != event
+        or body.get("ticket") != ticket
+        or body.get("by") != by
+        or not isinstance(body.get("answers"), dict)
+        or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in body["answers"].items()
+        )
+    ):
+        raise ValueError("the sealed answers are for another application")
+    return body["answers"]
 
 
 # ── the roster chain (§3) ───────────────────────────────────────────────────────────────────

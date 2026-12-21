@@ -334,10 +334,11 @@ def tag(e: dict[str, Any], name: str) -> str | None:
 
 
 def _hosts_key(e: dict[str, Any]) -> dict[str, str] | None:
-    found = [t for t in e.get("tags", []) if isinstance(t, list) and len(t) == 3 and t[0] == "hosts_key"]
-    if len(found) != 1 or not re.fullmatch(r"[0-9a-f]{64}", str(found[0][1])) or not found[0][2]:
-        return None
-    return {"key": found[0][1], "group": found[0][2]}
+    """The event's published hosts' key (docs/hosts-answers.md §2): its one valid
+    ``["hosts_key", K, group]`` tag as ``{"key", "group"}``, else None."""
+    from .sealed import hosts_key_of
+
+    return hosts_key_of(e)
 
 
 def has(e: dict[str, Any], name: str) -> bool:
@@ -480,6 +481,42 @@ def requires_of(e: dict[str, Any]) -> dict[str, Any] | None:
     return {"ok": True, "event": d, "coord": coord, "ticket": ticket}
 
 
+QUESTION_ID_RE = re.compile(r"^[a-z0-9_]{1,24}$")
+QUESTION_WHO = ("all", "hosts")
+QUESTION_TYPES = ("text", "number", "yes_no")
+
+
+def questions_of(e: dict[str, Any]) -> list[dict[str, Any]]:
+    """A ticket's questions (docs/hosts-answers.md §3), in order: one
+    ``["question", id, text, who, type?]`` tag each, ``who`` ``all`` or ``hosts``, ``type``
+    ``text`` (default), ``number`` or ``yes_no``. A tag that can't be read, or an id used
+    twice, is skipped, never shown. The ticket's older ``prompt`` tag is not read here: it
+    becomes one ``text`` question for all in ``Ticket.shown_questions``."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for t in e.get("tags", []):
+        if (
+            not isinstance(t, list)
+            or t[:1] != ["question"]
+            or not 4 <= len(t) <= 5
+            or not all(isinstance(v, str) for v in t)
+        ):
+            continue
+        qid, text, who = t[1], t[2], t[3]
+        typ = t[4] if len(t) == 5 else "text"
+        if (
+            not QUESTION_ID_RE.match(qid)
+            or qid in seen
+            or not text.strip()
+            or who not in QUESTION_WHO
+            or typ not in QUESTION_TYPES
+        ):
+            continue
+        seen.add(qid)
+        out.append({"id": qid, "text": text[:500], "who": who, "type": typ})
+    return out
+
+
 @dataclass
 class Ticket:
     d: str
@@ -503,6 +540,8 @@ class Ticket:
     # ["requires", <event>, <ticket>?]: only for someone who holds a ticket of that event
     # (``requires_of``); None: no such tag
     requires: dict[str, Any] | None = None
+    # ["question", id, text, who, type?] tags (hosts-answers.md §3); [] when none
+    questions: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def asks(self) -> bool:
@@ -529,6 +568,17 @@ class Ticket:
             out += " · until " + day.strftime("%-d %B %Y")
         return out
 
+    def shown_questions(self) -> list[dict[str, Any]]:
+        """The questions an applicant is asked for this ticket (§3): its ``question`` tags,
+        with the older ``prompt`` tag read as one ``text`` question for all (id ``prompt``,
+        first) on a ticket that takes an application, as ``prompt`` itself is only shown there.
+        No filtering by who: ``public_json`` hides a ``hosts`` question when the event has no
+        hosts' key for its answers to be sealed to."""
+        out = [dict(q) for q in self.questions]
+        if self.closed and self.prompt and not any(q["id"] == "prompt" for q in out):
+            out.insert(0, {"id": "prompt", "text": self.prompt, "who": "all", "type": "text"})
+        return out
+
     def public(self, taken: int) -> dict[str, Any]:
         return {
             "d": self.d,
@@ -539,6 +589,7 @@ class Ticket:
             "left": None if self.quantity is None else max(0, self.quantity - taken),
             "closed": self.closed,
             "prompt": self.prompt if self.closed else "",
+            "questions": self.shown_questions(),
             "members": self.members,
             "position": self.position,
             "implicit": self.implicit,
@@ -867,6 +918,7 @@ def tickets(svc: Services, ev: Event) -> list[Ticket]:
                 on_sale=cost["on_sale"],
                 prices=cost["prices"],
                 requires=requires_of(e),
+                questions=questions_of(e),
             )
         )
     if not out:
@@ -1191,6 +1243,10 @@ def public_json(
 
     if me is not None:
         me["can_pay"] = any(v.get("can_pay") for v in sold.values())
+    # a question for the hosts only is shown to applicants only when its answers have
+    # somewhere to go: the event's hosts_key (hosts-answers.md §3); a host still sees their
+    # own questions while the key is being set up
+    show_hosts = ev.hosts_key is not None or bool(viewer and viewer in ev.hosts)
     return {
         "questions": _questions(svc, ev),
         "d": ev.d,
@@ -1229,6 +1285,7 @@ def public_json(
         "tickets": [
             {
                 **t.public(ppl.taken(t.d)),
+                "questions": _ticket_questions(t, show_hosts),
                 **sold.get(t.d, NOT_SOLD),
                 **_needs(svc, t, viewer),
                 **discount(t),
@@ -1400,6 +1457,12 @@ def _ticket_tags(ev: Event, pubkey: str, t: Ticket, extra: list[list[str]]) -> l
     ]
 
 
+def _ticket_questions(t: Ticket, show_hosts: bool) -> list[dict[str, Any]]:
+    """A ticket's questions as this viewer sees them (§3): its ``hosts`` ones only when
+    SHOW_HOSTS (the event has a hosts' key, or the viewer is a host)."""
+    return [q for q in t.shown_questions() if show_hosts or q["who"] != "hosts"]
+
+
 def _questions(svc: Services, ev: Event) -> dict[str, Any] | None:
     """The hosts' questions (docs/event-applications.md §11): the event's form as
     groupkeys.current_form reads it, or None (no form, or not a belfry that runs them)."""
@@ -1556,12 +1619,25 @@ def _join(svc: Services, ev: Event, caller: str, data: dict[str, Any]) -> dict[s
 
 
 def check_request(ev: Event, caller: str, t: Ticket, req: Any, waitlist: bool) -> dict[str, Any]:
-    """The applicant's own signed 9021 for this event's group and ticket, recent."""
+    """The applicant's own signed 9021 for this event's group and ticket, recent. Its one
+    ``sealed`` tag, when it carries the answers for the hosts (hosts-answers.md §4), is
+    checked by shape only — K the event's hosts' key, E a key, the payload at most 6000
+    characters (§6): the belfry holds no hosts' secret and never opens it."""
     from .blossom import event_id, verify_signature
     from .holder_invites import ApiError
+    from .sealed import clean_sealed, sealed_tags
 
     if not isinstance(req, dict):
         raise ApiError(422, "request_needed", "Send your signed join request.")
+    sealed = sealed_tags(req.get("tags"))
+    sealed_ok = True
+    if sealed:
+        try:
+            if len(sealed) != 1:
+                raise ValueError("one sealed tag")
+            clean_sealed(sealed[0][1:], ev.hosts_key)
+        except ValueError:
+            sealed_ok = False
     ok = (
         req.get("kind") == 9021
         and req.get("pubkey") == caller
@@ -1571,6 +1647,7 @@ def check_request(ev: Event, caller: str, t: Ticket, req: Any, waitlist: bool) -
         and abs(int(req.get("created_at") or 0) - time.time()) < 600
         and isinstance(req.get("content"), str)
         and len(req["content"]) <= 2000
+        and sealed_ok
     )
     try:
         ok = ok and event_id(req) == req.get("id") and verify_signature(req)
@@ -1617,11 +1694,17 @@ def _may_apply(
 
 def _no_answers(data: dict[str, Any]) -> None:
     """Answers never reach the belfry (docs/event-applications.md §4): they go, encrypted, in
-    the participant's thread with the hosts. 422 ``private_answers`` for ``answer`` or
-    ``request`` in the body."""
+    the participant's thread with the hosts. 422 ``private_answers`` for ``answer``,
+    ``request`` or a ``sealed`` hosts-only tag (docs/hosts-answers.md §4) in the body: on a
+    belfry with threads the website puts its sealed answers in the thread itself, as any app
+    does; the 9021 path that carries the tag is for a belfry without them."""
     from .holder_invites import ApiError
 
-    if data.get("answer") is not None or data.get("request") is not None:
+    if (
+        data.get("answer") is not None
+        or data.get("request") is not None
+        or data.get("sealed") is not None
+    ):
         raise ApiError(422, "private_answers", "Answers go in the encrypted thread with the hosts.")
 
 
@@ -1977,16 +2060,31 @@ def _site_apply_9021(
     svc: Services, ev: Event, acct: dict[str, Any], data: dict[str, Any]
 ) -> dict[str, Any]:
     """An application from a website session (docs/website-accounts.md): ``{"ticket",
-    "answer"?}``. The account is known by its e-mail already, so no guest identity is made;
-    the signer signs the join request (a 9021) as the account, and the belfry hands it in,
-    as for anyone else's. 409 ``own_key`` for someone who holds their own key."""
+    "answer"?, "sealed"?}``. The account is known by its e-mail already, so no guest
+    identity is made; the signer signs the join request (a 9021) as the account, and the
+    belfry hands it in, as for anyone else's. 409 ``own_key`` for someone who holds their
+    own key.
+
+    ``sealed`` (docs/hosts-answers.md §6): ``[K, E, payload]``, the answers for the hosts
+    sealed in the browser. The belfry checks the shape only (K the event's hosts' key, E a
+    key, the payload at most 6000 characters) and the signer signs the 9021 with the tag as
+    given: it never sees the answers."""
     from . import sitesessions
     from .holder_invites import ApiError
+    from .sealed import clean_sealed
 
     caller = acct["pubkey"]
     answer = data.get("answer", "")
     if not isinstance(answer, str) or len(answer.strip()) > 2000:
         raise ApiError(422, "invalid", "answer: at most 2000 characters.")
+    sealed: list[str] | None = None
+    if data.get("sealed") is not None:
+        try:
+            sealed = clean_sealed(data["sealed"], ev.hosts_key)
+        except ValueError as exc:
+            raise ApiError(
+                422, "invalid", "sealed: [hosts' key, a key, a payload of at most 6000 characters]."
+            ) from exc
     t, waitlist, held, ppl = _may_apply(svc, ev, caller, str(data.get("ticket") or ""))
     if held:
         return {"already": True, "ticket": held}
@@ -1994,7 +2092,12 @@ def _site_apply_9021(
     if caller in ppl.applications:
         return {"applied": True, "already": True, "waitlist": waitlist, "ticket": t.d}
     sign = sitesessions.signer(svc, acct)  # 409 own_key, 503 signer
-    tags = [["h", ev.group], ["ticket", t.d], *([["waitlist"]] if waitlist else [])]
+    tags = [
+        ["h", ev.group],
+        ["ticket", t.d],
+        *([["waitlist"]] if waitlist else []),
+        *([sealed] if sealed else []),
+    ]
     try:
         req = sign(
             {"kind": 9021, "created_at": int(time.time()), "content": answer.strip(), "tags": tags}
@@ -3020,7 +3123,8 @@ def register(app: FastAPI) -> None:
         """An application or a waitlist place: ``{"ticket", "name"?, "email"?, "request"?}``.
         Without an account: 202 ``{"state": "code_sent"}``, a 6-digit code to the address
         (nothing stored), then ``/apply/verify``; with one: the request signed by it. A
-        website session: ``{"ticket", "answer"?}``, signed by the signer as its account."""
+        website session: ``{"ticket", "answer"?, "sealed"?}``, signed by the signer as its
+        account (the 9021 path: docs/hosts-answers.md §6)."""
         s, caller, data = await _signed(request, "POST", f"{API}/{d}/apply")
         from . import device as device_mod
 
