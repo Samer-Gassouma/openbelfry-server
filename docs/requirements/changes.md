@@ -64,6 +64,9 @@ Nothing in this chapter is built unless a line says so; the contract will be `do
   then reopened) is hidden from the timeline by default, with one faint line to show it.
   "Make sure that changes undone within a minute are hidden by default to reduce noise."
   (owner, 2026-12-07, on the canvas) The events stay; only the display hides them.
+  Built 2026-12-21 on the web thread page (webthreads.py): a close or reopen, or a to-do done
+  or reopened, that the same person undid within a minute is one faint line, not two. A tag
+  added then removed joins it when CHG-5 has its wire.
 - **CHG-9** [server] [apps] The header of an issue or a proposal shows who took part in the
   conversation so far and how many comments there are; a tap jumps there. The proposal and
   every comment can be collapsed and expanded, and the choice is remembered for that version:

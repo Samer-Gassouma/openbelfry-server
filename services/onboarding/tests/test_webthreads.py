@@ -403,6 +403,45 @@ def test_a_thread_is_a_timeline_with_its_todos_beside_it(world):
         assert "Repaint the door" not in side and "Order paint" in side
 
 
+def test_a_change_undone_within_a_minute_is_one_faint_line(world):
+    """CHG-8: a close then reopen, or a to-do done then reopened, within a minute is hidden
+    as one faint line; a change undone after a minute stays two lines."""
+    svc, relay = world
+    setting(relay, MEMBER)
+
+    def ev(i, kind, at, content="", tags=()):
+        return {
+            "id": str(i) * 64,
+            "kind": kind,
+            "pubkey": MEMBER,
+            "created_at": at,
+            "content": content,
+            "tags": [["h", "props"], *tags],
+        }
+
+    root = "1" * 64
+    todo = "5" * 64
+    relay.events += [
+        ev(1, 9, 100, "Fix things", [["subject", "Fix things"]]),
+        ev(2, 1985, 300, tags=[["L", "belfry/inbox"], ["l", "closed", "belfry/inbox"], ["e", root]]),
+        ev(3, 1985, 330, tags=[["L", "belfry/inbox"], ["l", "open", "belfry/inbox"], ["e", root]]),
+        ev(4, 1985, 500, tags=[["L", "belfry/inbox"], ["l", "closed", "belfry/inbox"], ["e", root]]),
+        ev(5, 2100, 600, "Repaint the door", [["q", root]]),
+        ev(6, 2101, 700, tags=[["e", todo], ["action", "done"]]),
+        ev(7, 2101, 720, tags=[["e", todo], ["action", "undone"]]),
+        ev(8, 2101, 900, tags=[["e", todo], ["action", "done"]]),
+        ev(9, 2101, 1000, tags=[["e", todo], ["action", "undone"]]),
+    ]
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        page = c.get("/ideas/" + root).text
+        # each pair undone within a minute is one faint line, its two events hidden
+        assert page.count('class="wt-faint"') == 2
+        assert "closed and reopened this thread within a minute" in page
+        assert "marked a to-do done and reopened it within a minute" in page
+        # the close, the to-do made, and the done/undone a hundred seconds apart stay
+        assert page.count('<details class="wt-ev">') == 4
+
+
 def test_replies_are_gathered_hourly_one_mail_per_address(world):
     """Xavier, 2026-11-11: mail is not real time; gather the replies, one mail at most an hour."""
     svc, relay = world

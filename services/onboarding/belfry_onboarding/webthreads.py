@@ -691,6 +691,8 @@ STYLE = """<style>
 .wt-ev summary b{color:inherit}.wt-ev summary::marker{color:var(--muted,#71717a)}
 .wt-ev .wt-when{white-space:nowrap}
 .wt-ev[open] summary{color:inherit}
+.wt-faint{border-top:1px solid var(--border,#e4e4e7);padding:9px 0;font-size:13px;color:var(--muted,#a1a1aa);overflow-wrap:anywhere}
+.wt-faint b{font-weight:600}
 .wt-in{border:1px solid var(--border,#e4e4e7);border-radius:8px;padding:8px 10px;margin:8px 0 2px;background:var(--surface,#fafafa);overflow-wrap:anywhere}
 .wt-side{border:1px solid var(--border,#e4e4e7);border-radius:10px;padding:12px 14px;align-self:start}
 .wt-side h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px;color:var(--muted,#71717a)}
@@ -857,6 +859,55 @@ def _event_line(who: str, role: str, what: str, at: int, more: str = "") -> str:
     )
 
 
+_UNDOES = {("closed", "open"), ("open", "closed"), ("done", "undone"), ("undone", "done")}
+
+
+def _fold_undone(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """CHG-8: a change its author undid within a minute is one faint line, not two.
+
+    LINES are in time order, each with at, rank, html and, for a change, who, subject,
+    action, name, role (and a to-do's title). The events stay; only the display folds them.
+    """
+    out: list[dict[str, Any]] = []
+    last: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+    for line in lines:
+        key = (line.get("who", ""), line.get("subject", ""))
+        before = last.get(key) if all(key) else None
+        if (
+            before is not None
+            and (before[1]["action"], line["action"]) in _UNDOES
+            and 0 <= line["at"] - before[1]["at"] <= 60
+        ):
+            out[before[0]] = {**out[before[0]], "hidden": True}
+            out.append({"at": line["at"], "rank": before[1]["rank"], "html": _faint(before[1], line)})
+            del last[key]
+            continue
+        out.append(line)
+        if all(key):
+            last[key] = (len(out) - 1, line)
+    return [x for x in out if not x.get("hidden")]
+
+
+def _faint(first: dict[str, Any], second: dict[str, Any]) -> str:
+    """The one faint line CHG-8 leaves for a change undone within a minute."""
+    pair = (first["action"], second["action"])
+    tail = ""
+    if pair == ("closed", "open"):
+        what = "closed and reopened this thread"
+    elif pair == ("open", "closed"):
+        what = "reopened and closed this thread"
+    elif pair == ("done", "undone"):
+        what = "marked a to-do done and reopened it"
+        tail = f": “{E(first['title'])}”"
+    else:
+        what = "reopened a to-do and marked it done"
+        tail = f": “{E(first['title'])}”"
+    return (
+        f'<p class="wt-faint"><b>{E(first["name"])}</b>{_role(first["role"])} {what}'
+        f' within a minute{tail} · {_when(second["at"])}</p>'
+    )
+
+
 def _chat_link(svc: Services, channel: str) -> str:
     return f"https://chat.{svc.settings.nip05_domain}/#/c/{quote(channel, safe='')}"
 
@@ -1017,13 +1068,19 @@ def thread_page(
         return names.get(key) or "Someone", roles.get(key, "")
 
     # everything that is not a comment: one folded line each (CHG-6)
-    lines: list[tuple[int, int, str]] = []
+    lines: list[dict[str, Any]] = []
+
+    def line(at: int, rank: int, html: str, **more: Any) -> None:
+        lines.append({"at": at, "rank": rank, "html": html, **more})
+
     for at, label, who in _labels(svc, site["channel"]).get(root_id, []):
         if not (mine or public_at(site, at)):
             continue
+        name, role = name_of(who)
         what = "closed this thread" if label == "closed" else "reopened this thread"
         more = f'<p class="wt-note">The “{E(label)}” label, {_ago(at)}.</p>'
-        lines.append((at, 0, _event_line(*name_of(who), what, at, more)))
+        html = _event_line(name, role, what, at, more)
+        line(at, 0, html, who=who, subject=root_id, action=label, name=name, role=role)
     for e in made:
         if not (mine or public_at(site, e["created_at"])):
             continue
@@ -1033,23 +1090,22 @@ def thread_page(
             if todo["text"].strip()
             else ""
         )
-        lines.append(
-            (
+        line(
+            e["created_at"],
+            1,
+            _event_line(
+                *name_of(e["pubkey"]),
+                f"made a to-do: “{E(todo['title'])}”",
                 e["created_at"],
-                1,
-                _event_line(
-                    *name_of(e["pubkey"]),
-                    f"made a to-do: “{E(todo['title'])}”",
-                    e["created_at"],
-                    more,
-                ),
-            )
+                more,
+            ),
         )
     for a in acts:
         todo = todos.get(_tag(a, "e"))
         if todo is None or not (mine or public_at(site, a["created_at"])):
             continue
         action = _tag(a, "action")
+        name, role = name_of(a["pubkey"])
         what = {
             "done": "marked it done",
             "undone": "reopened it",
@@ -1061,20 +1117,17 @@ def thread_page(
             if (a.get("content") or "").strip()
             else ""
         )
-        lines.append(
-            (
-                a["created_at"],
-                2,
-                _event_line(
-                    *name_of(a["pubkey"]),
-                    f"{what}: “{E(todo['title'])}”",
-                    a["created_at"],
-                    more,
-                ),
-            )
+        said = f"{what}: “{E(todo['title'])}”"
+        html = _event_line(name, role, said, a["created_at"], more)
+        line(
+            a["created_at"], 2, html, who=a["pubkey"], subject=_tag(a, "e"),
+            action=action, name=name, role=role, title=todo["title"],
         )
 
-    timeline = [(c["created_at"], 3, card(c)) for c in comments] + lines
+    folded = _fold_undone(sorted(lines, key=lambda x: (x["at"], x["rank"])))
+    timeline = [(c["created_at"], 3, card(c)) for c in comments] + [
+        (x["at"], x["rank"], x["html"]) for x in folded
+    ]
     timeline.sort(key=lambda x: (x[0], x[1]))
     side = ""
     shown = [(i, t) for i, t in todos.items() if t["state"] != "deleted"]
