@@ -347,7 +347,8 @@ def register(app: FastAPI) -> None:
             # active pass, an admin), asked again now whatever the flow says: a flow made for
             # someone whose passes have ended must never end in a session of another host
             found = await run_in_threadpool(apps.signin_member, services, member.get("email") or "")
-            if found is None or found.get("partner") != member.get("partner"):
+            if found is None:  # (not compared by contact: a buyer's first sign-in may
+                # have moved their pass to the account that already had the address)
                 return fail(
                     ConnectError(409, "This address does not belong to a member's account.")
                 )
