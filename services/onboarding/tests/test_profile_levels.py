@@ -135,7 +135,11 @@ def test_a_guests_headline_and_links_are_kept_on_the_contact(site):
         row = rsvc.odoo.read_one("res.partner", acct["partner"], sitesessions.GUEST_FIELDS)
         assert row["belfry_headline"] == "Baker"
         assert json.loads(row["belfry_links"]) == [LINK]  # JSON text
-        assert not [e for e in w.comm.events + w.grp.events if e["kind"] == 30078]
+        assert not [
+            e
+            for e in w.comm.events + w.grp.events
+            if e["kind"] == 30078 and ["d", "belfry:profile"] in e["tags"]
+        ]  # the contact holds it: no profile event (the belfry's issues page setting is not one)
         # "" / null / [] clear them
         r = call(c, kim, "/site/profile", {"headline": "", "links": []})
         assert r.json()["changed"] is True
