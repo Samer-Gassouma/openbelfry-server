@@ -88,6 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--title", default="")
     pub.add_argument("--by", default="", help="who publishes, for the changelog")
     sub.add_parser("homepage-status", help="what the apex serves and the published nsite")
+    sub.add_parser(
+        "members-site-publish",
+        help="publish a folder (a tar archive on stdin) as the members' pages (membersite.py)",
+    )
+    sub.add_parser("members-site-status", help="what members.<domain> serves")
     tst = sub.add_parser(
         "tests",
         help="the belfry's own tests (docs/tests.md): `tests` lists them with their last "
@@ -229,6 +234,11 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()
     configure_logging(settings.log_level)
+    if args.command in ("members-site-publish", "members-site-status"):
+        from . import membersite
+
+        data = sys.stdin.buffer.read() if args.command == "members-site-publish" else b""
+        return membersite.cli(settings, args.command, data)
     if args.command == "tests":
         from . import selftests
 

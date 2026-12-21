@@ -64,6 +64,7 @@ from . import (
     domains,
     domainsconsole,
     drops,
+    membersite,
     email_code,
     eudi,
     evcodes,
@@ -368,6 +369,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     followers.register(app)  # <domain>/follow: the announcements by e-mail (followers.py)
     passlogin.register(app)  # pass.<domain>/me/login: e-mail + code (passlogin.py)
     drops.register(app)  # dropbox.<domain>/<token>: drop box links to a channel (drops.py)
+    membersite.register(app)  # /api/members-site/publish; the host itself is a middleware
     invite.register(app)  # /invite/<token>: joining with the belfry's own register (invite.py)
     events.register(app)  # <domain>/events/<link> and /api/events: Belfry events (events.py)
     sales.register(app)  # /api/products, /checkout, /codes, /offers: selling passes (sales.py)
@@ -615,6 +617,15 @@ def create_app(services: Services | None = None) -> FastAPI:
         so the first to see a request: no other host rule reads a path of that host."""
         moved = drops.map_host(request)
         return moved if moved is not None else await call_next(request)
+
+    @app.middleware("http")
+    async def members_host(request: Request, call_next):
+        """members.<domain>: the members-only part of the website (membersite.py,
+        docs/members-site.md): its sign-in, and its pages for who may enter; nothing else of
+        the service answers there. Added last, so it sees a request first: a session of that
+        host is taken off every other host's request before any rule reads it."""
+        answer = await membersite.handle(request)
+        return answer if answer is not None else await call_next(request)
 
     def wants_html(request: Request) -> bool:
         return "text/html" in request.headers.get("accept", "")

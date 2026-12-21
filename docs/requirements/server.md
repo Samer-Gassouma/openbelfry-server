@@ -522,3 +522,37 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   up the 1200 waiting submissions and expire new ones." (owner, 2026-12-21, after a bot used
   /contact on one belfry to mail about 1,200 strangers in five days.) Not built: lifting the
   wait when the mail was opened (system mails carry no open picture). → webthreads.may_ask, purge
+
+## The members' pages
+
+- **SRV-133** [server] Every belfry has a members-only website at `https://members.<domain>`, on
+  by default: "Make sure there is a default members only website on members.domain that requires
+  you to connect as a member of the belfry, a member being defined as someone that has ever been
+  accepted / invited by someone else already a member of the belfry." (owner, 2026-12-21.)
+  Signed out, every address there leads to the belfry's own sign-in page (e-mail and 6-digit
+  code) and shows nothing else: no content, nothing from the address. `MEMBERS_URL` empty turns
+  it off entirely. → membersite.py, docs/members-site.md
+- **SRV-134** [server] Who gets in is one rule in one place (`membersite.may_enter`): the
+  belfry's admins; anyone who holds or has held a membership (any pass that is not a guest's,
+  a member's own agent included); a guest invited by someone who gets in, or accepted by an
+  event's host who gets in. Not: accounts nobody accepted (a visitor who wrote on the website or
+  opened a request, a ticket taken or bought without a host's decision, an applicant not yet
+  accepted, a card's reader with no e-mail). Someone an admin or a steward removed no longer
+  gets in, unless they were let in again; a membership that simply ended still counts. Where
+  the register cannot tell, the stricter reading holds (docs/members-site.md lists the cases).
+- **SRV-135** [server] A session of members.<domain> is a session there only, and no other
+  host's session is one there (as SRV-85 for the drop boxes). The host carries no API, no pass
+  and no way into the console. A former member can still sign in there, and nowhere else.
+- **SRV-136** [server] Someone signed in who may not enter sees one fixed page ("This part is
+  for members of <name>.") with the way to ask to join; never a page's content, name or
+  existence.
+- **SRV-137** [server] The pages are files on the belfry's own server, in its backup: static
+  files and Markdown shown in the belfry's own page. Never cached by anything shared, never
+  indexed, scripts only from the site's own files. With nothing published, a default page says
+  so, and tells an admin how to publish.
+- **SRV-138** [server] A belfry admin publishes the members' pages: from the server
+  (`belfry members-site publish DIR`) or over the API (a zip, at most 20 MB and 2000 files,
+  every path and kind of file checked, optionally only some folders). The version before is
+  kept once. No proposal or approval step yet. Nothing secret belongs there: every member and
+  every member's agent can read it (skills/belfry-members-site).
+

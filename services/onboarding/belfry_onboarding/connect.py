@@ -156,8 +156,10 @@ def outcome(svc: Services, f: dict[str, Any], member: dict[str, Any]) -> dict[st
     return {"next": "pending", "others": others}
 
 
-def send_code(svc: Services, f: dict[str, Any], email: str) -> dict[str, Any]:
-    member = apps.signin_member(svc, email)
+def send_code(svc: Services, f: dict[str, Any], email: str, find: Any = None) -> dict[str, Any]:
+    """FIND: another lookup of who may sign in with EMAIL (the members' pages also take someone
+    whose passes have ended, membersite.signin_member); by default ``apps.signin_member``."""
+    member = (find or apps.signin_member)(svc, email)
     if member is None:
         # a buyer whose address is not proven yet: this sign-in is its proof (sales.py)
         from . import sales

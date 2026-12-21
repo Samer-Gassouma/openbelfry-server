@@ -51,6 +51,7 @@ SKILLS = {
     "messages": "belfry-messages",
     "tests": "belfry-tests",
     "forms": "belfry-forms",
+    "members_site": "belfry-members-site",
 }
 
 
@@ -185,7 +186,7 @@ def _login_page(settings: Any) -> str:
 
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
-    from . import drops
+    from . import drops, membersite
 
     public = _url(settings.public_url)
     site = _url(settings.site_url) or public
@@ -236,6 +237,8 @@ def document(settings: Any) -> dict[str, Any]:
         # docs/dropbox.md: a drop box's link is <dropbox>/<token>; left out when the belfry has
         # no such host, and the link is then https://<domain>/drop/<token>
         **({"dropbox": drops.home(settings)} if drops.home(settings) else {}),
+        # docs/members-site.md: the members-only part of the website; left out when off
+        **({"members": membersite.home(settings)} if membersite.home(settings) else {}),
         # the belfry's own key: signs its website (nsite) and receives proposals
         "nostr": _belfry_key(settings),
         # the groups relay's owner key: posts the belfry's lines in channels and answers presses

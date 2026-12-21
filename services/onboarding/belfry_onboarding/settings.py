@@ -113,6 +113,19 @@ class Settings(BaseSettings):
     # https://dropbox.<domain>/<token>. Empty: off, the pages stay on PUBLIC_URL (/drop/<token>).
     # Only used by a belfry with its own sign-in (PASS_SIGNIN=belfry).
     dropbox_url: str = Field(default="", alias="DROPBOX_URL")
+    # members.<domain> (membersite.py, docs/members-site.md): the members-only part of the
+    # website. Empty: off (no host, nothing in belfry.json, the publish API answers 404). Only
+    # used by a belfry with its own sign-in (PASS_SIGNIN=belfry). The pages themselves are kept
+    # in MEMBERS_SITE_DIR (infra/data/members-site on the box); empty: nowhere, the default page.
+    members_url: str = Field(default="", alias="MEMBERS_URL")
+    members_site_dir: str = Field(default="", alias="MEMBERS_SITE_DIR")
+
+    @field_validator("members_url", "members_site_dir", mode="before")
+    @classmethod
+    def _members_text(cls, v: object) -> str:
+        """Docker passes environment values as text; an empty or blank one is "off"."""
+        return str(v or "").strip()
+
     # The look of the pages (theme.py): one base look, Belfry's (THEME is not read here; the
     # host's `belfry apply` derives OSV_APPS and PASS_SIGNIN from it once), and the community's
     # own files (custom.css, logo, theme.json) in THEME_DIR (infra/data/theme).

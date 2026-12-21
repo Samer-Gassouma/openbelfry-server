@@ -786,6 +786,25 @@ dropbox.{$BELFRY_DOMAIN} {
 	reverse_proxy onboarding:8100
 }
 
+# The members' pages (services/onboarding/belfry_onboarding/membersite.py, docs/members-site.md):
+# members.<domain> is the members-only part of the website, with its own sign-in (/me/login) and
+# its own session. The onboarding service answers nothing else on this host (membersite.handle):
+# signed out, every path leads to the sign-in page. The pages send their own, stricter policy
+# (no inline scripts); the sign-in page sends none and gets the one below.
+members.{$BELFRY_DOMAIN} {
+	import security
+	request_body {
+		max_size 1MB
+	}
+	# a page with its stylesheets, scripts and pictures
+	import limit members 600 1m /*
+	# the steps that mail a sign-in code or check one: the same tight limit as on the other hosts
+	import limit members-signin 30 1m /me/login/*
+	error /internal/* 404
+	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'"
+	reverse_proxy onboarding:8100
+}
+
 # The belfry's other domains (docs/domains.md): site blocks that redirect every page to this
 # domain, written by `belfry apply` from REDIRECT_DOMAINS (infra/data/apps/_domains/). No file
 # there (no other domain, or a belfry installed before this): the import matches nothing.
