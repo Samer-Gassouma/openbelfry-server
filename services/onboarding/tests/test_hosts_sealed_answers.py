@@ -340,6 +340,27 @@ def test_a_website_application_carries_the_sealed_tag_and_the_belfry_never_reads
 
 
 # ── the hosts' list, and a belfry with threads ──────────────────────────────────────────────
+def test_a_ticket_question_counts_as_asking_its_holder(rsvc, world, keycast):
+    from belfry_onboarding import eventthreads
+
+    ada = member(rsvc, "ada@belfry.test", "Ada")
+    secret = PrivateKey()
+    hosts_q = [["question", "kids", "How many kids?", "hosts"]]
+    event_with(world, ada, hosts_key(secret))
+    ticket_q(world, ada, questions=hosts_q, prompt=None)
+    assert eventthreads.asks(rsvc, events.load(rsvc, D), TICKET) is True
+    # a hosts question with no hosts' key is not shown to applicants: nothing to ask
+    world.comm.events.clear()
+    event_with(world, ada, None)
+    ticket_q(world, ada, questions=hosts_q, prompt=None)
+    assert eventthreads.asks(rsvc, events.load(rsvc, D), TICKET) is False
+    # a question for all needs no key
+    world.comm.events.clear()
+    event_with(world, ada, None)
+    ticket_q(world, ada, questions=[["question", "diet", "Diet?", "all"]], prompt=None)
+    assert eventthreads.asks(rsvc, events.load(rsvc, D), TICKET) is True
+
+
 def test_the_hosts_list_shows_the_sealed_tag_still_sealed(tsvc, world, keycast):
     ada, bea, eve = (
         member(tsvc, "ada@belfry.test", "Ada"),

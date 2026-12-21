@@ -314,11 +314,14 @@ def thread_fields(svc: Services, d: str, pubkey: str | None) -> dict[str, str]:
 
 def asks(svc: Services, ev: events.Event, ticket_d: str | None = None) -> bool:
     """Whether a holder of TICKET_D is asked anything: the event's own questions (its 30168
-    form) or the ticket's own question (its ``prompt``, which only a ticket that takes an
-    application shows, as ``GET /events/<link>`` serves it)."""
+    form) or the ticket's own (its ``question`` tags and its older ``prompt``, as
+    ``GET /events/<link>`` serves them: a ``hosts`` question only with the event's
+    ``hosts_key`` to seal its answer to)."""
     tks = events.tickets(svc, ev) if ticket_d else []
-    if any(t.d == ticket_d and t.closed and t.prompt for t in tks):
-        return True
+    for t in tks:
+        if t.d == ticket_d and t.asks:
+            if any(q["who"] != "hosts" or ev.hosts_key for q in t.shown_questions()):
+                return True
     return questions(svc, ev) is not None
 
 
