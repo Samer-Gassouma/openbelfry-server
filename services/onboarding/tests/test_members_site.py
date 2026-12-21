@@ -573,6 +573,18 @@ def test_a_member_reads_with_a_key_and_no_session(rsvc, hosts):
     assert "set-cookie" not in r.headers  # the key is no session
 
 
+def test_a_key_reads_the_front_page(rsvc, hosts):
+    put(rsvc, {"/index.md": "The front page."})
+    key = PrivateKey()
+    partner, pub = person(
+        rsvc, "Ana", "ana@example.org", key=key.public_key_xonly.format().hex()
+    )
+    give(rsvc, partner, pub, tier="member")
+    # the front page is both "/" and the host's own address
+    assert "The front page." in with_key(hosts, key, MEMBERS + "/").get("/").text
+    assert "The front page." in with_key(hosts, key, MEMBERS).get("/").text
+
+
 def test_a_members_agent_reads_with_its_own_key(rsvc, hosts):
     put(rsvc, {"/rules.md": "Agents read too."})
     member(rsvc)  # a member exists to have accepted it

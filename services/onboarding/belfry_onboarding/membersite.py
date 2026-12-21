@@ -1057,6 +1057,8 @@ def _signed_key(svc: Services, request: Request) -> str:
     urls = [base + path]
     if path.endswith("/"):  # a client may sign a folder's address without its ending /
         urls.append((base + path).rstrip("/"))
+    if path == "/":  # the front page is also the host's address itself
+        urls.append(base)
     if request.url.query:
         urls += [u + "?" + request.url.query for u in list(urls)]
     try:
