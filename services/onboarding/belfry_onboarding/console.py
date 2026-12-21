@@ -1529,7 +1529,7 @@ def members_html(
     lst = (
         consoleui.list_head("Members", f"{len(mem)} members with an active pass.", add)
         + search
-        + f'<div class="lrows" id="mb-rows" style="margin-top:10px">{"".join(rows)}</div>'
+        + f'<div class="lscroll"><div class="lrows" id="mb-rows">{"".join(rows)}</div></div>'
     )
     column = ""
     if admin and open_ == "new":

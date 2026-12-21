@@ -258,6 +258,16 @@ background:var(--k-acc);font-weight:700;font-size:15px;overflow:hidden}
 .shell .page .lsearch input{width:100%;padding-left:42px}
 .progress-k{height:6px;border-radius:99px;background:var(--k-soft);overflow:hidden;margin:16px 0 8px}
 .progress-k i{display:block;height:100%;background:var(--k-acc);border-radius:99px}
+/* laptops: the page stays put; the list and the open column each scroll inside themselves,
+   so the header, the menu and the drawing never leave the screen */
+@media (min-width:900px){
+.shell .content:has(> .page.kcols){height:100vh;height:100dvh;overflow:hidden}
+.shell .page.kcols{flex:1;min-height:0;overflow:hidden}
+.lcol{height:100%;overflow-y:auto}
+.lcol:has(> .lscroll){display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
+.lcol > .lscroll{flex:1;min-height:0;overflow-y:auto;margin:10px -22px 0;padding:0 22px 40px}
+.rcol{position:relative;top:auto;align-self:stretch;height:auto}
+}
 @media (max-width:899.98px){
 .shell .page.kcols{display:block;min-height:0}
 .art{display:none}

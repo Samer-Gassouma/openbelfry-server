@@ -386,3 +386,9 @@ screen and every review starts from these rules; UI-71 is their first statement.
   places the viewer can read, like a notification centre: face, "<name> <verb>" (posted, replied,
   added, took, assigned X, completed, is going, might go, voted), then the kind's icon and
   "<kind> in <place> · <when>"; the content only on hover. Profiles use the same rows.
+
+- **UI-96** [server] On a laptop the console's page never scrolls as a whole: the menu, a list's
+  header (title, action, search) and the drawing stay in view; the list scrolls inside its own
+  column, and so does the column opened beside it. "scrolling down should only scroll the list
+  of members and keep the header fixed. Also the Belfry illustration should be fixed … Only
+  parts of it are scrollable." (owner, 2026-12-21, relayed by the web agent; Members first.)
