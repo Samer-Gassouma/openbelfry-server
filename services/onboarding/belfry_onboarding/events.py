@@ -333,6 +333,13 @@ def tag(e: dict[str, Any], name: str) -> str | None:
     return None
 
 
+def _hosts_key(e: dict[str, Any]) -> dict[str, str] | None:
+    found = [t for t in e.get("tags", []) if isinstance(t, list) and len(t) == 3 and t[0] == "hosts_key"]
+    if len(found) != 1 or not re.fullmatch(r"[0-9a-f]{64}", str(found[0][1])) or not found[0][2]:
+        return None
+    return {"key": found[0][1], "group": found[0][2]}
+
+
 def has(e: dict[str, Any], name: str) -> bool:
     return any(t[:1] == [name] for t in e.get("tags", []))
 
@@ -569,6 +576,7 @@ class Event:
     visibility: str = "members"
     status: str = "scheduled"
     status_reason: str = ""
+    hosts_key: dict[str, str] | None = None
 
     @property
     def coord(self) -> str:
@@ -698,6 +706,7 @@ def load(svc: Services, d: str, seconds: float | None = None) -> Event | None:
         creator=creator,
         version=latest,
         hosts=hosts,
+        hosts_key=_hosts_key(latest),
         title=(tag(latest, "title") or tag(latest, "name") or "Untitled")[:200],
         about=(latest.get("content") or "")[:20000],
         start=_when(tag(latest, "start"), all_day),
@@ -1201,6 +1210,7 @@ def public_json(
         "links": ev.links if inside else [],
         # the event's own outside site: for everyone who may read the event (never the r link)
         "website": ev.website or None,
+        "hosts_key": ev.hosts_key,
         "cover": f"{url_of(svc, ev)}/cover" if ev.cover else None,
         "visibility": ev.visibility,
         "status": ev.status,
