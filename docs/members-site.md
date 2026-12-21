@@ -26,6 +26,7 @@ https://members.<domain>
 | any other path, signed out | 303 to `/me/login`. No content, and nothing of the address asked for, is shown. A plain path is remembered (a cookie of the sign-in) and opened after signing in; a query is dropped |
 | any other path, signed in, may not enter | 403, one fixed page: "This part is for members of <name>." and a link to `https://chat.<domain>/apply` |
 | any other path, signed in, may enter | the published pages (below), or the default page while nothing is published |
+| any other path, with a NIP-98 authorization of a key that may enter | the same pages, for that request only; no session is made |
 | anything that is not GET or HEAD | 404 |
 
 The host has no API, no pass, no console and no hand-over to them: no other route of the
@@ -82,6 +83,14 @@ sign in today (`apps.signin_member`: an active pass, an admin); if not, no sessi
 Somebody who gets hold of a members session reads the members' pages as that person, and nothing
 else.
 
+**A key instead of a session (NIP-98).** An agent, or any key that may enter, reads the pages by
+signing the request itself: `Authorization: Nostr <base64 of the event>`, kind 27235, `u` = the
+page's URL on this host (a query included when asked), `method` = GET (or HEAD). The key is looked
+up in the passes that carry it (an agent's own key on its agent pass), and `may_enter` decides;
+the answer is the same page a session gets (or the fixed page when the key may not enter). No
+cookie is set and nothing is remembered: every request signs again. A missing or wrong
+authorization is 401.
+
 ## Who gets in
 
 One function, `membersite.may_enter(svc, partner_id)`. The owner's definition is recursive
@@ -134,8 +143,6 @@ admins count. (The host needs the belfry's own sign-in, so in practice its own r
   members' pages: the stored application stays `approved`. Not built.
 - **Old-style approvals** that live only on the relay (a 9021 answered with a 9000) leave no
   record at the belfry: such a guest stays out. Not built.
-- A **member's agent** counts as someone who may enter, but has no way in: the sign-in needs
-  an e-mail address, and the pages cannot be read with a key. Not built.
 - The page's answer for a sign-in is the same for every address, but an observer who can read
   the mailbox of an address of course knows whether a code came.
 - On a belfry whose register is Odoo the wrong-code count of the code step may differ between

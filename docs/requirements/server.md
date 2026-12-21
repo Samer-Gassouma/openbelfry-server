@@ -543,6 +543,8 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   accepted, a card's reader with no e-mail). Someone an admin or a steward removed no longer
   gets in, unless they were let in again; a membership that simply ended still counts. Where
   the register cannot tell, the stricter reading holds (docs/members-site.md lists the cases).
+  An agent reads the pages with its own key (NIP-98), as a person's browser does with its
+  session (built 2026-12-21).
 - **SRV-135** [server] A session of members.<domain> is a session there only, and no other
   host's session is one there (as SRV-85 for the drop boxes). The host carries no API, no pass
   and no way into the console. A former member can still sign in there, and nowhere else: a

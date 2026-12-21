@@ -12,8 +12,10 @@ A host of its own, like the drop boxes' (drops.py). It answers three things and 
   the box (MEMBERS_SITE_DIR, ``current/``), or the default page while there are none;
 - to someone signed in who may not: one fixed page.
 
-Signed out, every path leads to the sign-in page; no content, and nothing of the address asked
-for, is ever shown. The pages carry no API of the belfry, no pass, no console.
+A key may sign the request itself instead of a browser session (NIP-98, ``_signed_key``): an
+agent's own key reads the same pages, with no session made. Signed out, every path leads to
+the sign-in page; no content, and nothing of the address asked for, is ever shown. The pages
+carry no API of the belfry, no pass, no console.
 
 Publishing (``publish``): the whole content, or only some folders of it (``paths``), replaced
 from a set of checked files; the version before is kept as one folder (``previous/``). By the
@@ -1030,6 +1032,41 @@ def _session(request: Request) -> dict[str, Any] | None:
     return None if session_ended(services.settings, claims) else claims
 
 
+def partner_of_key(svc: Services, pubkey: str) -> int:
+    """The contact of PUBKEY when that person may enter the pages, else 0. A key rides the pass
+    that carries it (a member's, an agent's own key on its agent pass, a guest's)."""
+    ids: set[int] = set()
+    for field in ("keycast_pubkey", "own_pubkey"):
+        try:
+            rows = svc.odoo.search_read("belfry.pass", [[field, "=", pubkey]], ["partner_id"])
+        except Exception as exc:  # noqa: BLE001 — the register can't be read: nobody is let in
+            log.warning("members' pages: the register could not be read: %s", type(exc).__name__)
+            return 0
+        ids |= {int(pid) for r in rows if (pid := m2o_id(r.get("partner_id")))}
+    return next((pid for pid in sorted(ids) if may_enter(svc, pid)), 0)
+
+
+def _signed_key(svc: Services, request: Request) -> str:
+    """The key that signed this request with NIP-98, or "" when it is not valid for this method
+    and page. It makes no session: the page is served for that one request."""
+    from .blossom import BlossomAuthError, parse_authorization
+    from .wallet_tokens import AuthError, check_nip98
+
+    base = home(svc.settings)
+    path = request.scope.get("path") or "/"
+    urls = [base + path]
+    if path.endswith("/"):  # a client may sign a folder's address without its ending /
+        urls.append((base + path).rstrip("/"))
+    if request.url.query:
+        urls += [u + "?" + request.url.query for u in list(urls)]
+    try:
+        event = parse_authorization(request.headers.get("authorization"))
+        return check_nip98(event, request.method, urls)
+    except (AuthError, BlossomAuthError) as exc:
+        log.info("members' pages: NIP-98 refused: %s", exc)
+        return ""
+
+
 def _serve(svc: Services, partner: int, path: str) -> Response:
     if not may_enter(svc, partner):
         return not_member_page(svc)
@@ -1114,6 +1151,18 @@ async def handle(request: Request) -> Response | None:
     if request.method not in ("GET", "HEAD") or top.lower() in RESERVED:
         # nothing else of the service answers on this host: no API, no pass, no console
         return PlainTextResponse("Not found", status_code=404, headers=HEADERS)
+    auth = request.headers.get("authorization") or ""
+    if auth[:6].lower() == "nostr ":
+        # an agent (or any key that may enter) instead of a browser session: NIP-98, no session
+        key = await run_in_threadpool(_signed_key, services, request)
+        if not key:
+            return _page(
+                "Sign in",
+                "<h1>Sign in</h1><p>This key may not read this page.</p>",
+                401,
+            )
+        partner = await run_in_threadpool(partner_of_key, services, key)
+        return await run_in_threadpool(_serve, services, partner, path)
     sess = _session(request) if raw else None
     if sess is None:
         # signed out: the sign-in page, whatever was asked for; the path is kept for after it

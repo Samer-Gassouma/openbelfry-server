@@ -152,6 +152,13 @@ def signed_in(hosts, svc, partner):
     return c
 
 
+def with_key(hosts, key: PrivateKey, url: str, method: str = "GET", **over):
+    """A client on the members' host that signs each request with KEY (NIP-98), no session."""
+    c = hosts(MEMBERS)
+    c.headers["authorization"] = nip98(key, url, method, **over)
+    return c
+
+
 def put(svc, files: dict[str, str | bytes], scope=None):
     data = {p: (c.encode() if isinstance(c, str) else c) for p, c in files.items()}
     return membersite.publish(svc.settings, data, scope)
@@ -551,6 +558,52 @@ def test_signed_in_but_no_member_sees_one_fixed_page(rsvc, hosts):
         assert 'href="https://chat.belfry.test/apply"' in r.text
         assert "Secret" not in r.text and "body{}" not in r.text and "<b>x</b>" not in r.text
         assert r.headers["x-robots-tag"] == "noindex"
+
+
+# ── a key instead of a browser session (NIP-98) ────────────────────────────────────────────
+def test_a_member_reads_with_a_key_and_no_session(rsvc, hosts):
+    put(rsvc, {"/rules.md": "# Rules\n\nBe kind."})
+    key = PrivateKey()
+    partner, pub = person(
+        rsvc, "Ana", "ana@example.org", key=key.public_key_xonly.format().hex()
+    )
+    give(rsvc, partner, pub, tier="member")
+    r = with_key(hosts, key, MEMBERS + "/rules.md").get("/rules.md")
+    assert r.status_code == 200 and "Be kind." in r.text
+    assert "set-cookie" not in r.headers  # the key is no session
+
+
+def test_a_members_agent_reads_with_its_own_key(rsvc, hosts):
+    put(rsvc, {"/rules.md": "Agents read too."})
+    member(rsvc)  # a member exists to have accepted it
+    key = PrivateKey()
+    partner, pub = person(
+        rsvc, "Aria", "aria@example.org", key=key.public_key_xonly.format().hex()
+    )
+    give(rsvc, partner, pub, tier="agent")
+    r = with_key(hosts, key, MEMBERS + "/rules.md").get("/rules.md")
+    assert r.status_code == 200 and "Agents read too." in r.text
+
+
+def test_a_key_that_may_not_enter_gets_the_members_page_only(rsvc, hosts):
+    put(rsvc, {"/secret.md": "SECRET"})
+    r = with_key(hosts, PrivateKey(), MEMBERS + "/secret.md").get("/secret.md")
+    assert r.status_code == 403 and "This part is for members of The Orchard." in r.text
+    assert "SECRET" not in r.text
+
+
+def test_a_key_authorization_must_name_this_page_and_method(rsvc, hosts):
+    put(rsvc, {"/rules.md": "Be kind."})
+    key = PrivateKey()
+    assert with_key(hosts, key, MEMBERS + "/elsewhere").get("/rules.md").status_code == 401
+    assert with_key(hosts, key, MEMBERS + "/rules.md", "POST").get("/rules.md").status_code == 401
+    old = with_key(
+        hosts, key, MEMBERS + "/rules.md", created_at=int(time.time()) - 3600
+    ).get("/rules.md")
+    assert old.status_code == 401 and "Be kind." not in old.text
+    # a signed-out browser still goes to the sign-in page, never a 401
+    r = hosts(MEMBERS).get("/rules.md")
+    assert r.status_code == 303 and r.headers["location"] == "/me/login"
 
 
 # ── the pages ───────────────────────────────────────────────────────────────────────────────
