@@ -520,5 +520,8 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   the address is kept for the rule. "For new unknown email addresses, it should indeed only
   send one max per day until it is confirmed or there is an open notification received … clean
   up the 1200 waiting submissions and expire new ones." (owner, 2026-12-21, after a bot used
-  /contact on one belfry to mail about 1,200 strangers in five days.) Not built: lifting the
-  wait when the mail was opened (system mails carry no open picture). → webthreads.may_ask, purge
+  /contact on one belfry to mail about 1,200 strangers in five days.) Built: `webthreads.may_ask`
+  records only a hash of an unknown address and limits it to one confirmation mail per day;
+  `webthreads.purge` removes unconfirmed threads after two days and expired rate-limit notes.
+  Lifting the wait when the mail was opened remains unbuilt (system mails carry no open picture).
+  → webthreads.may_ask, purge
