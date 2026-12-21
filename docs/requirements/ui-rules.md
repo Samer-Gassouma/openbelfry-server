@@ -392,3 +392,6 @@ screen and every review starts from these rules; UI-71 is their first statement.
   column, and so does the column opened beside it. "scrolling down should only scroll the list
   of members and keep the header fixed. Also the Belfry illustration should be fixed … Only
   parts of it are scrollable." (owner, 2026-12-21, relayed by the web agent; Members first.)
+  UI-94, added the same day: rows of the same person, the same kind of activity and the same
+  place within one hour are one row with a count ("Leen added 7 to-dos", "Valley sent 4
+  messages in #Tests"); the widget's five rows count such groups. (owner, 2026-12-21.)
