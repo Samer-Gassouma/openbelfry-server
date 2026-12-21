@@ -301,3 +301,11 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   reactions through the signer once they are in. Owner, 2026-12-15, on how to record which
   agreements an applicant accepted: "that should just be a ok or thumbsup reaction (always reuse
   as much as possible existing kinds / nips)".
+
+- **ONB-100** [apps] Log in takes an e-mail address or a username: "xavier" and
+  xavier@<this belfry's domain> both send the 6-digit code to the address that account uses.
+  After a username the code step never shows that address ("…by e-mail to the address xavier
+  uses here"), and reads the same whether or not the username exists. Anything that is neither
+  shows "Type your e-mail address or your username." and sends nothing. Apply still asks for a
+  real e-mail address. (owner, 2026-12-21, to the web agent; web chat 5434c4b; boards
+  onboarding/login-username, -login-invalid, -login-code-username.)
