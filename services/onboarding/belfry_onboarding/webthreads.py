@@ -386,6 +386,84 @@ def _set_param(svc: Services, key: str, value: str) -> None:
         _pending_mem[key] = value
 
 
+def _del_param(svc: Services, key: str) -> None:
+    if hasattr(svc.odoo, "del_param"):
+        svc.odoo.del_param(key)
+    else:
+        _pending_mem.pop(key, None)
+
+
+def _params_under(svc: Services, prefix: str) -> dict[str, str]:
+    if hasattr(svc.odoo, "params_under"):
+        return svc.odoo.params_under(prefix)
+    return {k: v for k, v in _pending_mem.items() if k.startswith(prefix)}
+
+
+# ── mail to an address nobody has proven (SRV-132) ─────────────────────────────────────────
+ASKED = "belfry.web.asked."
+ASK_AGAIN_SECONDS = 86400
+_purged = {"at": 0.0}
+
+
+def _asked_key(email: str) -> str:
+    return ASKED + hashlib.sha256(email.strip().lower().encode()).hexdigest()[:32]
+
+
+def _known_address(svc: Services, email: str) -> bool:
+    """Somebody here holds this address: an account's own, proven before."""
+    try:
+        rows = svc.odoo.search_read("res.partner", [["email", "=ilike", email]], ["email"], limit=5)
+    except Exception:  # noqa: BLE001 — unknown, so the careful rule applies
+        return False
+    return any((r.get("email") or "").strip().lower() == email for r in rows)
+
+
+def may_ask(svc: Services, email: str) -> bool:
+    """Whether a confirmation mail may go to EMAIL now: an address nobody has proven gets one a
+    day at most, until its link is pressed (the form is public: anyone can type anyone's
+    address). Notes the mail when it says yes."""
+    email = email.strip().lower()
+    if _known_address(svc, email):
+        return True
+    key = _asked_key(email)
+    try:
+        last = float(_param(svc, key) or 0)
+    except ValueError:
+        last = 0.0
+    if time.time() - last < ASK_AGAIN_SECONDS:
+        return False
+    _set_param(svc, key, str(int(time.time())))
+    return True
+
+
+def purge(svc: Services, force: bool = False) -> dict[str, int]:
+    """Forget what nobody confirmed: threads waiting for longer than their link lives, and the
+    one-a-day notes older than a day. At most once an hour unless FORCE."""
+    if not force and time.monotonic() - _purged["at"] < 3600:
+        return {}
+    _purged["at"] = time.monotonic()
+    now, gone, notes = time.time(), 0, 0
+    for key, raw in _params_under(svc, "belfry.web.pending.").items():
+        try:
+            p = json.loads(raw)
+        except ValueError:
+            p = {}
+        if not p.get("posted") and now - float(p.get("at") or 0) > PENDING_SECONDS:
+            _del_param(svc, key)
+            gone += 1
+    for key, raw in _params_under(svc, ASKED).items():
+        try:
+            old = now - float(raw or 0) > ASK_AGAIN_SECONDS
+        except ValueError:
+            old = True
+        if old:
+            _del_param(svc, key)
+            notes += 1
+    if gone or notes:
+        log.info("webthreads: forgot %d unconfirmed threads and %d one-a-day notes", gone, notes)
+    return {"threads": gone, "notes": notes}
+
+
 def _public_base(svc: Services) -> str:
     return (svc.settings.site_url or svc.settings.public_url or "").rstrip("/")
 
@@ -983,7 +1061,7 @@ def submit(
         return list_page(svc, slug, site, "That e-mail address does not look right.", values)
     if start_thread(svc, slug, site, values["title"], values["text"], values["name"], email, ip) is None:
         return list_page(
-            svc, slug, site, "Too many threads in a short time: try again in an hour.", values
+            svc, slug, site, "A link was sent to this address already, or there were too many threads in a short time. Check your mailbox, or try again tomorrow.", values
         )
     return _page(
         "Check your e-mail",
@@ -1015,6 +1093,10 @@ def start_thread(
 
     email = email.strip().lower()
     if mail._limited("web-ip:" + ip, 10, 3600) or mail._limited("web-mail:" + email, 5, 3600):
+        return None
+    purge(svc)
+    if not may_ask(svc, email):
+        log.info("webthreads: no second mail today to an address nobody has confirmed (%s)", slug)
         return None
     token = secrets.token_urlsafe(18)
     pending = {
@@ -1157,6 +1239,7 @@ def confirm(svc: Services, slug: str, token: str, site: dict[str, Any] | None = 
         event = drops.post(svc, p["channel"], text, extra, None, client=TAG)
     owner = event["pubkey"] if event["pubkey"] != _groups_pubkey(svc) else p["email"]
     p["posted"], p["owner"] = event["id"], owner
+    _del_param(svc, _asked_key(p["email"]))  # confirmed: the one-a-day rule no longer holds it
     _set_param(svc, "belfry.web.pending." + token, json.dumps(p))
     k = thread_key(svc, event["id"], owner)
     url = thread_url(svc, slug, site, event["id"], k)

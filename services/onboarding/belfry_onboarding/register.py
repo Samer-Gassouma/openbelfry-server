@@ -372,6 +372,10 @@ class Register(OdooApi):
                 "DELETE FROM mail_opens WHERE created < ?", (int(before),)
             ).rowcount
 
+    def del_param(self, key: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM params WHERE key = ?", (key,))
+
     def params_under(self, prefix: str) -> dict[str, str]:
         """Every param whose key starts with PREFIX (sitenotify.py: who chose what)."""
         with self._lock:

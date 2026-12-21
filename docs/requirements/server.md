@@ -512,3 +512,13 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   not answer says "Updating · This belfry is being updated. Try again in a minute" and reloads by
   itself, instead of an error. Belfry's own page only; a community's own error page is unchanged.
   (Owner, 2026-12-19: "Sure".)
+
+- **SRV-132** [server] A public form never makes the belfry mail a stranger twice: an address
+  nobody has proven here gets at most ONE confirmation mail a day, until its link is pressed
+  (an address an account already holds is not held back). Threads nobody confirmed are deleted
+  when their link's life (2 days) is over, and the one-a-day notes after a day; only a hash of
+  the address is kept for the rule. "For new unknown email addresses, it should indeed only
+  send one max per day until it is confirmed or there is an open notification received … clean
+  up the 1200 waiting submissions and expire new ones." (owner, 2026-12-21, after a bot used
+  /contact on one belfry to mail about 1,200 strangers in five days.) Not built: lifting the
+  wait when the mail was opened (system mails carry no open picture). → webthreads.may_ask, purge

@@ -337,3 +337,12 @@ def seed_paid_invoice(
             invoice_ids=[invoice_id],
         )
     return {"partner": partner_id, "invoice": invoice_id, "transaction": tx_id, **products}
+
+
+@pytest.fixture(autouse=True)
+def _an_unproven_address_may_be_asked_again(monkeypatch):
+    """A confirmation mail goes to an address nobody has proven once a day (webthreads.may_ask);
+    tests send several requests from one address, so the wait is off unless a test sets it."""
+    from belfry_onboarding import webthreads
+
+    monkeypatch.setattr(webthreads, "ASK_AGAIN_SECONDS", 0)

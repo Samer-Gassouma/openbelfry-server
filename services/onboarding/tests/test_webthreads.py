@@ -656,3 +656,33 @@ def test_issues_is_made_only_where_no_channel_has_the_page(world, monkeypatch):
     )
     made = followers.ensure_channels(svc)["made"]
     assert "issues" not in made
+
+
+def test_an_unproven_address_gets_one_mail_a_day_and_old_ones_are_forgotten(world, monkeypatch):
+    svc, relay = world
+    monkeypatch.setattr(webthreads, "ASK_AGAIN_SECONDS", 86400)
+    form = {"title": "Hello", "text": "Hi.", "name": "Test User", "email": "stranger@example.org"}
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        setting(relay, MEMBER, at=11)
+        before = len(mailer.SENT)
+        assert "Check your e-mail" in c.post("/ideas", data=form).text
+        assert len(mailer.SENT) == before + 1
+        # the same address again, from anywhere: no second mail today
+        r = c.post("/ideas", data={**form, "title": "Again"}, headers={"x-forwarded-for": "9.9.9.9"})
+        assert "A link was sent to this address already" in r.text
+        assert len(mailer.SENT) == before + 1
+        # another address is its own count
+        assert "Check your e-mail" in c.post("/ideas", data={**form, "email": "b@example.org"}).text
+        assert len(mailer.SENT) == before + 2
+        # once the link is pressed the address is free again
+        assert c.get(link_in(mailer.SENT[before]), follow_redirects=False).status_code == 303
+        assert "Check your e-mail" in c.post("/ideas", data={**form, "title": "More"}).text
+        # what nobody confirmed is forgotten after its link's life; a posted thread is kept
+        waiting = webthreads._params_under(svc, "belfry.web.pending.")
+        assert len(waiting) == 3
+        monkeypatch.setattr(webthreads, "PENDING_SECONDS", -1)
+        monkeypatch.setattr(webthreads, "ASK_AGAIN_SECONDS", -1)
+        assert webthreads.purge(svc, force=True)["threads"] == 2
+        left = webthreads._params_under(svc, "belfry.web.pending.")
+        assert len(left) == 1 and "posted" in next(iter(left.values()))
+        assert not webthreads._params_under(svc, webthreads.ASKED)
