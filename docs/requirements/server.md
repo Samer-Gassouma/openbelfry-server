@@ -186,11 +186,13 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   decided twice. Kept 24 hours, for the key that signed; an answer that carries a session is
   never kept. → docs/retries.md (lead, 2026-12-05)
 
-- **SRV-70** [server] (Owner, 2026-12-07, relayed; not built) The console offers the belfry's
-  admins, and only them, a way to monitor every e-mail the belfry sends, to debug a mail that
-  did not arrive. To confirm by the owner: what a row shows (time, recipient, kind, the
-  provider's answer, the delivery state where the provider gives one; never a code or the body
-  of a code mail), how long rows are kept, and that the record survives a restart.
+- **SRV-70** [server] (Owner, 2026-12-07, relayed; built 2026-12-21) The console offers the
+  belfry's admins, and only them, a way to monitor every e-mail the belfry sends, to debug a
+  mail that did not arrive. A row shows the time (UTC), the recipient, the kind, the provider,
+  the provider's answer and the state: accepted, refused or unreachable (and the delivery state
+  where the provider gives one); never a code, a link, a subject or the body of a code mail.
+  Rows are kept 30 days, 500 at most, in SETUP_DIR, so the record survives a restart
+  (`docs/mail.md`).
 
 ## Invoices
 
