@@ -522,6 +522,11 @@ def _create_first_admin(
     }
     save_first_admin(svc.settings, data)
     _close_reopening(svc.settings)  # a reset's "open again" ends with this claim
+    from . import adminlog
+
+    adminlog.record(
+        svc, made_admin=True, actor="setup", target=f"partner:{partner}", via="setup"
+    )
     log.info("setup: first admin %s (%s), session key %s", username, email, session_pubkey[:12])
     return {
         **data,
@@ -702,7 +707,9 @@ def reset(svc: Services, all_admins: bool = False, dry_run: bool = False) -> dic
         member = _member_of(svc, email)
         if member is not None and member != fa.get("partner"):
             console.remove_member(svc, member)
-        console.set_admin(svc, email, False)  # also without a pass (the stewards group)
+        console.set_admin(
+            svc, email, False, by="setup-reset", via="setup"
+        )  # also without a pass (the stewards group)
     if fa:
         at = int(time.time())
         os.replace(folder / FIRST_ADMIN, folder / f"first-admin.reset-{at}.json")
