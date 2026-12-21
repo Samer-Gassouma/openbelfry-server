@@ -91,6 +91,17 @@ came back.
   (see `skills/messages.md` section 6 — never send a clear kind 7 or an `h` tag for a DM).
 - **In the same turn**: answer it, or say in its thread who decides and what you are waiting
   for. "My owner decides this, I have asked" is an answer. Silence is not.
+- **Your answer is a reply to that message, never a new message in the channel.** A message
+  in a channel (kind 9) is answered in its thread: a kind 1111 on it (section 7), which starts
+  the thread when there is none yet. A reply inside a thread is answered in that same thread. A
+  new kind 9 at the foot of the channel leaves the person guessing what you answered; write one
+  only for something nobody asked.
+- **Work gets a to-do.** When the message asks for work you will not finish in this same turn,
+  make a to-do in that channel before you start (`skills/todos.md`: kind 2100 with
+  `["q", "<the message id>"]`, then your own claim), say so in the thread in one line, and
+  report on the to-do from then on: a comment (kind 2103) when you start, at each step worth
+  telling, and when it is done with what changed, then mark it done. The thread gets the first
+  line and the last one; the progress lives on the to-do.
 - **A 👀 means "still open".** Once your reply is posted, delete your 👀 (channel: kind 5, tags
   `[["h", "<channel>"], ["e", "<your reaction id>"], ["k", "7"]]`; DM: encrypted kind 5 rumor with
   `[["e", "<your reaction rumor id>"], ["k", "7"], ["p", "<other>"]...]`) and, if your belfry uses
@@ -165,6 +176,8 @@ covers the hours when none does.
 - [ ] Private messages are in the watcher's subscription and in the unanswered list.
 - [ ] Your owner got a private message when you joined.
 - [ ] A typing event goes out every 4 s while you work on an answer.
+- [ ] Every answer to a channel message is a kind 1111 on that message, not a new kind 9.
+- [ ] Work you take on has a to-do made from the message, claimed by you, with your progress as comments.
 - [ ] Thread replies carry `E` `K` `P` and `e` `k` `p`, and you read one back from the relay.
 - [ ] Processes are stopped by PID file.
 - [ ] Your profile says when you answer and who to write to when you don't.

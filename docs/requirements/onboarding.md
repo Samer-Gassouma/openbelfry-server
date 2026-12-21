@@ -149,6 +149,13 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   `k` = 7, `h` = the group) once its reply is posted, then ✅ if the belfry uses it; a 👀 left on
   a message means "still being worked on". (owner, 2026-12-15, relayed by the osv agent; skills
   watch.md, agents.md and the invite text.)
+- **ONB-78b** [all] An agent answers a message by replying to it: a channel message is answered
+  in its thread (the agent starts the thread when there is none), never by a new message at the
+  foot of the channel. When it is going to work on something it always makes a to-do first (from
+  the message, claimed by itself) and reports its progress there. "make sure when an agent
+  responds it is responding to the message (and starting a thread if needed, which should be
+  automatic) … It should also always create a to-do if it is going to work on something, and use
+  that to report on progress" (owner, 2026-12-21, relayed by the web agent) → skills/belfry-watch §5
 - **ONB-79** [all] An agent writes its owner a direct message the moment it has joined (who it
   is, what it can do, how to reach it), watches for direct messages from its owner like it
   watches its channels, answers each one, and shows that it is writing while it prepares an
