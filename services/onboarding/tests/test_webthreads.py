@@ -284,6 +284,125 @@ def reply(relay, root, at, text, by=MEMBER):
     )
 
 
+def test_a_thread_is_a_timeline_with_its_todos_beside_it(world):
+    """CHG-6: only comments are open; a to-do made or done and a close are one line each; the
+    thread's to-dos are listed beside it, open or done."""
+    svc, relay = world
+    setting(relay, MEMBER)
+    relay.events += [
+        {
+            "id": "1" * 64,
+            "kind": 9,
+            "pubkey": MEMBER,
+            "created_at": 100,
+            "content": "Fix things",
+            "tags": [["h", "props"], ["subject", "Fix things"]],
+        },
+        {
+            "id": "2" * 64,
+            "kind": 1111,
+            "pubkey": MEMBER,
+            "created_at": 200,
+            "content": "I can help",
+            "tags": [
+                ["h", "props"],
+                ["E", "1" * 64, "", GK],
+                ["K", "9"],
+                ["e", "1" * 64],
+                ["k", "9"],
+            ],
+        },
+        {
+            "id": "3" * 64,
+            "kind": 1985,
+            "pubkey": MEMBER,
+            "created_at": 300,
+            "content": "",
+            "tags": [
+                ["h", "props"],
+                ["L", "belfry/inbox"],
+                ["l", "closed", "belfry/inbox"],
+                ["e", "1" * 64],
+            ],
+        },
+        {
+            "id": "4" * 64,
+            "kind": 2100,
+            "pubkey": MEMBER,
+            "created_at": 400,
+            "content": "Repaint the door",
+            "tags": [["h", "props"], ["q", "1" * 64]],
+        },
+        {
+            "id": "5" * 64,
+            "kind": 2100,
+            "pubkey": MEMBER,
+            "created_at": 410,
+            "content": "Order paint",
+            "tags": [["h", "props"], ["q", "2" * 64]],  # made from a comment: still this thread's
+        },
+        {
+            "id": "6" * 64,
+            "kind": 2100,
+            "pubkey": MEMBER,
+            "created_at": 420,
+            "content": "Another thread's to-do",
+            "tags": [["h", "props"], ["q", "elsewhere"]],
+        },
+        {
+            "id": "7" * 64,
+            "kind": 2101,
+            "pubkey": MEMBER,
+            "created_at": 500,
+            "content": "",
+            "tags": [["h", "props"], ["e", "4" * 64], ["action", "done"]],
+        },
+    ]
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        page = c.get("/ideas/" + "1" * 64).text
+        assert "I can help" in page and 'class="wt-c"' in page  # a comment stays open
+        # everything else is one folded line
+        assert page.count('<details class="wt-ev">') == 4  # closed, 2 to-dos made, one done
+        for said in ("closed this thread", "made a to-do", "marked it done"):
+            assert said in page
+        assert 'class="wt-side"' in page and "To-dos" in page
+        assert "Repaint the door" in page and "Order paint" in page
+        assert "Another thread's to-do" not in page
+        side = page.split('<aside class="wt-side">', 1)[1]
+        done = side.split(">Done", 1)[1]
+        assert "Repaint the door" in done  # the done one under Done
+        opened = side.split(">Open", 1)[1].split(">Done", 1)[0]
+        assert "Order paint" in opened and "Repaint the door" not in opened
+        # reopened, then the to-do deleted: the lines follow, the side drops it
+        relay.events += [
+            {
+                "id": "8" * 64,
+                "kind": 1985,
+                "pubkey": MEMBER,
+                "created_at": 600,
+                "content": "",
+                "tags": [
+                    ["h", "props"],
+                    ["L", "belfry/inbox"],
+                    ["l", "open", "belfry/inbox"],
+                    ["e", "1" * 64],
+                ],
+            },
+            {
+                "id": "9" * 64,
+                "kind": 2101,
+                "pubkey": MEMBER,
+                "created_at": 700,
+                "content": "",
+                "tags": [["h", "props"], ["e", "4" * 64], ["action", "delete"]],
+            },
+        ]
+        page = c.get("/ideas/" + "1" * 64).text
+        assert "reopened this thread" in page and "deleted it" in page
+        side = page.split('<aside class="wt-side">', 1)[1]
+        assert "Repaint the door" not in side and "Order paint" in side
+
+
 def test_replies_are_gathered_hourly_one_mail_per_address(world):
     """Xavier, 2026-11-11: mail is not real time; gather the replies, one mail at most an hour."""
     svc, relay = world

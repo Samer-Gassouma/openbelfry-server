@@ -684,6 +684,22 @@ STYLE = """<style>
 .wt-ico{width:16px;height:16px;margin-top:3px}.wt-ico.open{color:#16a34a}.wt-ico.closed{color:#7c3aed}
 .wt-n{font-size:13px;color:var(--muted,#71717a);white-space:nowrap;display:inline-flex;gap:4px;align-items:flex-start;padding-top:3px}
 .wt-empty{padding:28px 16px;text-align:center;color:var(--muted,#71717a)}
+.wt-thread{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;margin-top:8px}
+@media (min-width:760px){.wt-thread.has-side{grid-template-columns:minmax(0,1fr) 240px}}
+.wt-ev{border-top:1px solid var(--border,#e4e4e7);padding:9px 0;font-size:14px}
+.wt-ev summary{cursor:pointer;color:var(--muted,#71717a);overflow-wrap:anywhere}
+.wt-ev summary b{color:inherit}.wt-ev summary::marker{color:var(--muted,#71717a)}
+.wt-ev .wt-when{white-space:nowrap}
+.wt-ev[open] summary{color:inherit}
+.wt-in{border:1px solid var(--border,#e4e4e7);border-radius:8px;padding:8px 10px;margin:8px 0 2px;background:var(--surface,#fafafa);overflow-wrap:anywhere}
+.wt-side{border:1px solid var(--border,#e4e4e7);border-radius:10px;padding:12px 14px;align-self:start}
+.wt-side h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px;color:var(--muted,#71717a)}
+.wt-side h3{font-size:13px;margin:12px 0 4px}
+.wt-side h3:first-of-type{margin-top:0}
+.wt-side ul{list-style:none;margin:0;padding:0}
+.wt-side li{padding:7px 0;border-top:1px solid var(--border,#e4e4e7);font-size:14px;overflow-wrap:anywhere}
+.wt-side li:first-child{border-top:0}
+.wt-tick{color:#16a34a}.wt-tick.on{color:#7c3aed}
 @media (prefers-color-scheme:dark){.wt-role.member{background:#14532d;border-color:#166534;color:#dcfce7}.wt-role.admin{background:#fafafa;color:#09090b;border-color:#fafafa}.wt-role.external{background:#78350f;border-color:#92400e;color:#fef3c7}}
 </style>"""
 
@@ -780,6 +796,65 @@ def _labels(svc: Services, channel: str) -> dict[str, list[tuple[int, str, str]]
 def _states(svc: Services, channel: str) -> dict[str, str]:
     """Each thread's state, open or closed: the latest label on it."""
     return {card: labs[-1][1] for card, labs in _labels(svc, channel).items()}
+
+
+# ── the timeline of one thread: comments open, everything else one line ─────────────────────
+TODO = 2100  # a to-do made from a message, `q` = that message (N-21, docs/one-shape.md)
+TODO_ACTION = 2101  # done / undone / edit / delete on a to-do (`e` = it)
+
+
+def _thread_todos(svc: Services, ids: set[str]) -> tuple[list[dict], list[dict]]:
+    """(the to-dos made from the messages IDS, the actions on them), oldest order untouched."""
+    got = _relay(svc)
+    if got is None or not ids:
+        return [], []
+    relay, sign = got
+    try:
+        made = relay.query([{"kinds": [TODO], "#q": sorted(ids), "limit": 500}], sign) or []
+        acts = (
+            relay.query(
+                [{"kinds": [TODO_ACTION], "#e": [e["id"] for e in made], "limit": 1000}], sign
+            )
+            if made
+            else []
+        ) or []
+    except Exception as exc:  # noqa: BLE001
+        from . import retries
+
+        retries.soft(exc)
+        return [], []
+    return made, acts
+
+
+def _todo_states(made: list[dict], acts: list[dict]) -> dict[str, dict[str, Any]]:
+    """Per to-do id: its title and state (open / done / deleted), the latest action winning."""
+    out = {
+        e["id"]: {"title": _title(e), "state": "open", "by": e["pubkey"], "text": _body(e)}
+        for e in made
+    }
+    for a in sorted(acts, key=lambda e: (e["created_at"], e["id"])):
+        todo = out.get(_tag(a, "e"))
+        if todo is None:
+            continue
+        action = _tag(a, "action")
+        if action == "delete":
+            todo["state"] = "deleted"
+        elif action == "done":
+            todo["state"] = "done"
+        elif action == "undone":
+            todo["state"] = "open"
+        elif action == "edit" and (a.get("content") or "").strip():
+            todo["title"] = _title(a)
+    return out
+
+
+def _event_line(who: str, role: str, what: str, at: int, more: str = "") -> str:
+    """One folded line of a thread's timeline; MORE opens under it."""
+    return (
+        f'<details class="wt-ev"><summary><b>{E(who)}</b>{_role(role)} {what}'
+        f' · <span class="wt-when">{_when(at)}</span></summary>'
+        f'{more or ""}</details>'
+    )
 
 
 def _chat_link(svc: Services, channel: str) -> str:
@@ -926,7 +1001,9 @@ def thread_page(
         ),
         key=lambda e: e["created_at"],
     )
-    names, roles = _who(svc, [root, *comments])
+    made, acts = _thread_todos(svc, {root_id, *(c["id"] for c in comments)})
+    todos = _todo_states(made, acts)
+    names, roles = _who(svc, [root, *comments, *made, *acts])
 
     def card(e: dict[str, Any]) -> str:
         who, role = _author(svc, e, names, roles)
@@ -936,19 +1013,104 @@ def thread_page(
             f'<div class="b">{followers.text_html(_body(e))}</div></div>'
         )
 
+    def name_of(key: str) -> tuple[str, str]:
+        return names.get(key) or "Someone", roles.get(key, "")
+
+    # everything that is not a comment: one folded line each (CHG-6)
+    lines: list[tuple[int, int, str]] = []
+    for at, label, who in _labels(svc, site["channel"]).get(root_id, []):
+        if not (mine or public_at(site, at)):
+            continue
+        what = "closed this thread" if label == "closed" else "reopened this thread"
+        more = f'<p class="wt-note">The “{E(label)}” label, {_ago(at)}.</p>'
+        lines.append((at, 0, _event_line(*name_of(who), what, at, more)))
+    for e in made:
+        if not (mine or public_at(site, e["created_at"])):
+            continue
+        todo = todos[e["id"]]
+        more = (
+            f'<div class="wt-in">{followers.text_html(todo["text"])}</div>'
+            if todo["text"].strip()
+            else ""
+        )
+        lines.append(
+            (
+                e["created_at"],
+                1,
+                _event_line(
+                    *name_of(e["pubkey"]),
+                    f"made a to-do: “{E(todo['title'])}”",
+                    e["created_at"],
+                    more,
+                ),
+            )
+        )
+    for a in acts:
+        todo = todos.get(_tag(a, "e"))
+        if todo is None or not (mine or public_at(site, a["created_at"])):
+            continue
+        action = _tag(a, "action")
+        what = {
+            "done": "marked it done",
+            "undone": "reopened it",
+            "delete": "deleted it",
+            "edit": "edited it",
+        }.get(action, "changed it")
+        more = (
+            f'<div class="wt-in">{followers.text_html(a.get("content") or "")}</div>'
+            if (a.get("content") or "").strip()
+            else ""
+        )
+        lines.append(
+            (
+                a["created_at"],
+                2,
+                _event_line(
+                    *name_of(a["pubkey"]),
+                    f"{what}: “{E(todo['title'])}”",
+                    a["created_at"],
+                    more,
+                ),
+            )
+        )
+
+    timeline = [(c["created_at"], 3, card(c)) for c in comments] + lines
+    timeline.sort(key=lambda x: (x[0], x[1]))
+    side = ""
+    shown = [(i, t) for i, t in todos.items() if t["state"] != "deleted"]
+    if shown:
+        rows = ""
+        for state, head in (("open", "Open"), ("done", "Done")):
+            group = sorted(
+                (t for _i, t in shown if t["state"] == state), key=lambda t: t["title"].lower()
+            )
+            if not group:
+                continue
+            rows += f'<h3>{head} <span class="wt-n">{len(group)}</span></h3><ul>'
+            for t in group:
+                who = name_of(t["by"])[0]
+                rows += (
+                    f'<li><span class="wt-tick {"on" if state == "done" else ""}">'
+                    f'{"✓" if state == "done" else "○"}</span> '
+                    f'<b>{E(t["title"])}</b><div class="wt-meta">by {E(who)}</div></li>'
+                )
+            rows += "</ul>"
+        side = f'<aside class="wt-side"><h2>To-dos</h2>{rows}</aside>'
+
     body = (
         f'<p class="wt-note"><a href="/{E(slug)}">← {E(site["name"])}</a></p><h1>{E(_title(root))}</h1>'
         + (f'<p class="notice" role="status">{E(note)}</p>' if note else "")
         + _offer_details(root)
         + card(root)
-        + "".join(card(c) for c in comments)
     )
+    main = "".join(html for _at, _rank, html in timeline)
     if mine:
-        body += f"""<form class="wt-form" method="post" action="/{E(slug)}/{E(root_id)}?k={E(k)}">
+        main += f"""<form class="wt-form" method="post" action="/{E(slug)}/{E(root_id)}?k={E(k)}">
 <label for="x">Add a comment</label><textarea id="x" name="text" rows="4" maxlength="8000" required></textarea>
 <button class="btn" type="submit">Comment</button></form>"""
     else:
-        body += '<p class="wt-note">Members answer in the chat. Opened this thread? Comment through the link we mailed you.</p>'
+        main += '<p class="wt-note">Members answer in the chat. Opened this thread? Comment through the link we mailed you.</p>'
+    body += f'<div class="wt-thread{" has-side" if side else ""}"><div class="wt-main">{main}</div>{side}</div>'
     return _page(_title(root), body)
 
 
