@@ -68,7 +68,12 @@ def test_a_guests_tags_are_kept_on_the_contact(site):
         ]
         row = rsvc.odoo.read_one("res.partner", acct["partner"], ["belfry_tags"])
         assert row["belfry_tags"] == ["solar", "bread-making", "3d"]
-        assert not [e for e in w.comm.events + w.grp.events if e["kind"] == 30078]
+        # the default /issues setting is a 30078 too; no profile event of the guest's
+        assert not [
+            e
+            for e in w.comm.events + w.grp.events
+            if e["kind"] == 30078 and ["d", sitesessions.PROFILE_D] in e["tags"]
+        ]
         r = call(c, kim, "/site/profile", {"tags": ["solar", "bread-making", "3d"]})
         assert r.json() == {"ok": True, "changed": False}
         # with the rest of the profile, in one call
@@ -123,7 +128,12 @@ def test_a_members_tags_are_the_chats_own_event(site, monkeypatch):
             "share": "city",
             "place": place,
         }
-        assert not [e for e in w.grp.events if e["kind"] == 30078]
+        # the default /issues setting is a 30078 too; the member's tags go on the community relay
+        assert not [
+            e
+            for e in w.grp.events
+            if e["kind"] == 30078 and ["d", sitesessions.PROFILE_D] in e["tags"]
+        ]
         assert call(c, bk, "/site/me", method="GET").json()["tags"] == [
             "café",
             "baking",
