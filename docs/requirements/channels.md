@@ -412,3 +412,17 @@ home.
 - **CH-120** [Android] The left menu shows the first five groups or channels of a section, then
   "Show more", as on iOS; each group shows its own name (never a default or an id: UI-30).
   (owner, 2026-12-21.)
+- **CH-121** [apps] In a thread (and anywhere a message shows a face), a tap on the avatar opens
+  that person's profile. (owner, 2026-12-21.)
+- **CH-122** [apps] The Files screen: the title bar's ⋯ holds "New drop box link" (no row for it
+  in the list; existing links stay reachable from ⋯); filter chips All · Images · Files; images are
+  a grid of equal square cells, cropped to fill, edge to edge with a hairline gap, newest first;
+  opening one shows it large and a swipe left or right goes to the next in the same order. (owner,
+  2026-12-21, on iPhone.)
+- **CH-123** [all] A group carries hashtags its stewards set in its Settings (up to 10). Wire: the
+  standard `["t", "<word>"]` tags on its kind 9002 / 39000, as `/group-meta` `tags` for a steward by
+  role (lower case, no `#`, spaces as `-`, 30 characters). The current metadata is what counts. The
+  Groups screen filters with chips like the Messages list: All, Applications (only when there are
+  any), then the other tags in use. Metadata, tags included, can be read by every member of the
+  belfry, a private group's too: the settings say so. An application's group keeps its tags off the
+  wire (EV-94). (owner, 2026-12-21; `t` on the metadata is the lead's choice, to confirm.)

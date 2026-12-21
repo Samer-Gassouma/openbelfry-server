@@ -397,3 +397,8 @@ screen and every review starts from these rules; UI-71 is their first statement.
   messages in #Tests"); the widget's five rows count such groups. (owner, 2026-12-21.)
 - **UI-97** [all] On a profile screen, tapping the picture shows it large (full screen, close by
   tap or swipe down). (owner, 2026-12-21.)
+- **UI-98** [apps] An address written in a message shows without `https://`, `http://` and `www.`,
+  on one line, cut at the end with "…"; the site's name is always what shows first. Tapping opens,
+  and copying copies, the full address. A link with its own words keeps them. (owner, 2026-12-21.)
+- **UI-99** [phones] Back from a screen opened in a channel's or group's pull-down menu returns to
+  that channel, at the same place in the feed, with the menu still open. (owner, 2026-12-21.)
