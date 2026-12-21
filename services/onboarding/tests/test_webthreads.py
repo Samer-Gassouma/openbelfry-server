@@ -100,14 +100,14 @@ def world(services, tmp_path, settings, monkeypatch):
             "pubkey": MEMBER,
             "created_at": 1,
             "tags": [],
-            "content": '{"name":"Mia"}',
+            "content": '{"name":"Mia","nip05":"mia@belfry.test"}',
         },
     ]
     yield services, relay
     webthreads._cache.update(at=0.0, sites={})
 
 
-def setting(relay, by, on=True, slug="ideas", lst="public", at=10, vis=None):
+def setting(relay, by, on=True, slug="ideas", lst="public", at=10, vis=None, posts=None):
     relay.events.append(
         {
             "id": f"s{at}",
@@ -115,7 +115,12 @@ def setting(relay, by, on=True, slug="ideas", lst="public", at=10, vis=None):
             "pubkey": by,
             "created_at": at,
             "content": json.dumps(
-                {"on": on, "slug": slug, **({"visibility": vis} if vis else {"list": lst})}
+                {
+                    "on": on,
+                    "slug": slug,
+                    **({"visibility": vis} if vis else {"list": lst}),
+                    **({"posts": posts} if posts else {}),
+                }
             ),
             "tags": [["d", "belfry:web:props"], ["h", "props"], ["t", "belfry-web"]],
         }
@@ -230,6 +235,63 @@ def test_a_public_page_where_anyone_opens_a_thread(world):
         again = c.get(confirm_link, follow_redirects=False)
         assert again.headers["location"].startswith(f"/ideas/{card['id']}?k=")
         assert len([e for e in relay.events if e["kind"] == 9]) == 1
+
+
+def test_a_named_person_shows_with_an_avatar_that_opens_their_profile(world):
+    """CHG-4: on the issues and proposals pages every named person shows with a small avatar
+    that opens their profile: their picture, else the default drawn from their key; an e-mail
+    sender from outside is named but has no profile to open."""
+    svc, relay = world
+    setting(relay, MEMBER)
+    root = relay.sign(
+        {
+            "kind": 9,
+            "pubkey": MEMBER,
+            "content": "A parklet",
+            "tags": [["h", "props"], ["proposal", "1"]],
+        }
+    )
+    relay.events.append(root)
+    profile = 'href="https://chat.belfry.test/u/mia"'
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        page = c.get("/ideas").text
+        assert profile in page and f'src="https://belfry.test/avatar/{MEMBER}.png"' in page
+        assert "npub1" not in page  # named by username, never a key (UI-30)
+        # the thread page too
+        thread = c.get(f"/ideas/{root['id']}").text
+        assert profile in thread and f'src="https://belfry.test/avatar/{MEMBER}.png"' in thread
+        # their own picture, when their profile has one
+        relay.events.append(
+            {
+                "id": "k1",
+                "kind": 0,
+                "pubkey": MEMBER,
+                "created_at": 2,
+                "tags": [],
+                "content": '{"name":"Mia","nip05":"mia@belfry.test","picture":"https://example.org/mia.png"}',
+            }
+        )
+        assert 'src="https://example.org/mia.png"' in c.get("/ideas").text
+        # an e-mail sender from outside: a named person, but no profile to open
+        relay.events.append(
+            relay.sign(
+                {
+                    "kind": 9,
+                    "pubkey": GK,
+                    "content": "Hello",
+                    "tags": [
+                        ["h", "props"],
+                        ["mail-from", "eve@example.org"],
+                        ["mail-name", "Eve"],
+                    ],
+                }
+            )
+        )
+        page = c.get("/ideas").text
+        assert "Eve" in page and f"/avatar/{GK}.png" not in page
+        # the proposals page is the same template
+        setting(relay, MEMBER, slug="proposals", at=12, posts="proposal")
+        assert profile in c.get("/proposals").text
 
 
 def test_externals_see_only_their_own_thread_when_the_list_is_private(world):
