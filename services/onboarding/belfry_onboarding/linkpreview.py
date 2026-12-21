@@ -626,9 +626,9 @@ def caller_allowed(svc: Services, key: str) -> bool:
 
 
 def _ip(request: Request) -> str:
-    return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-        request.client.host if request.client else "?"
-    )
+    from .clientip import client_ip
+
+    return client_ip(request)
 
 
 def register(app: FastAPI) -> None:

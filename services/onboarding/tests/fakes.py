@@ -776,6 +776,7 @@ class FakeAuthentik:
         self.users: list[dict[str, Any]] = []
         self.connections: list[dict[str, Any]] = []
         self.user_creates = 0
+        self.user_updates = 0
         self.connection_creates = 0
         # authentik 2026.8.5 refuses API-created source connections; set to emulate that.
         self.reject_connections = False
@@ -801,6 +802,12 @@ class FakeAuthentik:
         ).mock(side_effect=self._group_member)
         router.get(f"{base}/api/v3/core/users/").mock(side_effect=self._list_users)
         router.post(f"{base}/api/v3/core/users/").mock(side_effect=self._create_user)
+        router.get(url__regex=rf"{re.escape(base)}/api/v3/core/users/(?P<pk>\d+)/").mock(
+            side_effect=self._get_user
+        )
+        router.patch(url__regex=rf"{re.escape(base)}/api/v3/core/users/(?P<pk>\d+)/").mock(
+            side_effect=self._update_user
+        )
         router.get(f"{base}/api/v3/sources/user_connections/oauth/").mock(
             side_effect=self._list_connections
         )
@@ -867,6 +874,26 @@ class FakeAuthentik:
         self.users.append(user)
         self.user_creates += 1
         return httpx.Response(201, json=user)
+
+    def _get_user(self, request: httpx.Request, pk: str) -> httpx.Response:
+        user = next((u for u in self.users if u["pk"] == int(pk)), None)
+        if user is None:
+            return httpx.Response(404, json={"detail": "Not found."})
+        return httpx.Response(200, json=user)
+
+    def _update_user(self, request: httpx.Request, pk: str) -> httpx.Response:
+        user = next((u for u in self.users if u["pk"] == int(pk)), None)
+        if user is None:
+            return httpx.Response(404, json={"detail": "Not found."})
+        body = json.loads(request.content)
+        if "attributes" in body:
+            # like authentik: PATCH replaces the attributes object wholesale
+            user["attributes"] = body["attributes"]
+        for key in ("name", "email", "username", "is_active", "type", "path"):
+            if key in body:
+                user[key] = body[key]
+        self.user_updates += 1
+        return httpx.Response(200, json=user)
 
     def _list_connections(self, request: httpx.Request) -> httpx.Response:
         params = request.url.params
@@ -1988,6 +2015,7 @@ class RegisterStewards:
         self.groups["belfry-stewards"] = {"pk": "register", "members": set()}
         # what a test of Authentik's side would count: always nothing here
         self.user_creates = 0
+        self.user_updates = 0
         self.connection_creates = 0
         self.connections: list[dict[str, Any]] = []
         self.group_calls: list[tuple[str, str, int]] = []

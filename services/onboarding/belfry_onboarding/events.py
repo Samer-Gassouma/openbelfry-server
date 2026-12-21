@@ -1354,11 +1354,10 @@ _issue_lock = threading.Lock()  # one ticket issued at a time: the count stays r
 
 
 def _limit(request: Request, d: str) -> None:
+    from .clientip import client_ip
     from .holder_invites import ApiError
 
-    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-        request.client.host if request.client else "?"
-    )
+    ip = client_ip(request)
     if not PER_IP.allow("ip:" + ip) or not PER_EVENT.allow("ev:" + d):
         raise ApiError(429, "too_many", "Too many requests for now. Try again in a minute.")
 

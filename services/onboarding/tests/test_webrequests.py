@@ -711,9 +711,10 @@ def test_a_relay_that_is_down_is_a_503(reqs, monkeypatch):
 
 def test_too_many_questions_from_one_place(reqs):
     rsvc, _relay, _ada = reqs
-    with TestClient(create_app(rsvc)) as c:
+    # behind a trusted proxy (loopback): X-Forwarded-For names the real client
+    with TestClient(create_app(rsvc), client=("127.0.0.1", 5000)) as c:
         for _ in range(120):
             assert get(c, "/requests").status_code == 200
         r = get(c, "/requests")
         assert r.status_code == 429 and r.json()["error"] == "too_many"
-        assert get(c, "/requests", **{"X-Forwarded-For": "10.9.9.9"}).status_code == 200
+        assert get(c, "/requests", **{"X-Forwarded-For": "198.51.100.9"}).status_code == 200

@@ -331,14 +331,20 @@ def _ensure_authentik_user(
     users = ak.find_users_by_attribute("belfry_member_number", member_number)
     if not users and email:
         users = ak.find_users_by_email(email)
+    attributes = {"belfry_member_number": member_number, "odoo_partner_id": partner["id"]}
     if users:
         user = users[0]
+        # A user made elsewhere (add_steward makes theirs with only belfry_steward) still needs
+        # the member number and partner id the Keycast scope mapping reads.
+        current = user.get("attributes") or {}
+        if any(current.get(k) != v for k, v in attributes.items()):
+            user = ak.update_user_attributes(int(user["pk"]), attributes)
     else:
         user = ak.create_user(
             username=member_number.lower(),
             name=partner.get("name") or member_number,
             email=email,
-            attributes={"belfry_member_number": member_number, "odoo_partner_id": partner["id"]},
+            attributes=attributes,
             path=svc.settings.authentik_user_path,
         )
     user_pk = int(user["pk"])
@@ -358,6 +364,108 @@ def _ensure_authentik_user(
             exc.response.status_code,
         )
     return user_pk
+
+
+def backfill_steward_attributes(svc: Services, dry_run: bool = False) -> dict[str, Any]:
+    """One-time backfill: give every active member's (and so every steward's) Authentik user
+    the attributes Keycast's scope mapping reads, ``odoo_partner_id`` (int) and
+    ``belfry_member_number`` (str). Skips users whose attributes already match (no PATCH);
+    idempotent. With ``dry_run`` nothing is PATCHed. Returns
+    ``{"checked", "updated", "skipped", "errors"}`` where ``updated`` counts users whose
+    attributes were written (or, with dry_run, would be). A belfry without Authentik reports
+    zero. Never logs e-mail addresses (errors name the member number or partner id)."""
+    summary: dict[str, Any] = {"checked": 0, "updated": 0, "skipped": 0, "errors": []}
+    if stewards.own(svc):
+        return summary
+    ak = svc.authentik
+    try:
+        rows = svc.odoo.search_read(
+            "belfry.pass",
+            [["state", "=", "active"]],
+            pass_fields(svc, "tier", "partner_id", "authentik_user_id"),
+        )
+    except Exception as exc:  # noqa: BLE001 — report, never crash a deploy step
+        summary["errors"].append(f"active passes not readable ({type(exc).__name__})")
+        log.warning("backfill-steward-attributes: active passes not readable: %s", exc)
+        return summary
+    seen_partners: set[int] = set()
+    seen_users: set[int] = set()
+    for row in rows:
+        if (row.get("tier") or "") in ("guest", "agent"):
+            continue
+        partner_id = m2o_id(row.get("partner_id"))
+        if partner_id is None or partner_id in seen_partners:
+            continue
+        seen_partners.add(partner_id)
+        label = f"partner {partner_id}"
+        try:
+            partner = svc.odoo.read_one(
+                "res.partner",
+                partner_id,
+                ["name", "email", "belfry_member_number", "belfry_authentik_user_id"],
+            ) or {"id": partner_id}
+            member_number = partner.get("belfry_member_number")
+            if not member_number:
+                if dry_run:
+                    member_number = member_number_fallback(partner_id)
+                else:
+                    member_number = _ensure_member_number(
+                        svc, {**partner, "id": partner_id}
+                    )
+            member_number = str(member_number)
+            label = f"member {member_number}"
+            user_pk = row.get("authentik_user_id") or partner.get("belfry_authentik_user_id")
+            user: dict[str, Any] | None = None
+            if user_pk:
+                try:
+                    user = ak.get_user(int(user_pk))
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 404:
+                        raise
+            if user is None:
+                users = ak.find_users_by_attribute("belfry_member_number", member_number)
+                if not users and partner.get("email"):
+                    users = ak.find_users_by_email(str(partner["email"]))
+                user = users[0] if users else None
+            if user is None:
+                summary["checked"] += 1
+                summary["errors"].append(f"{label}: no Authentik user")
+                continue
+            pk = int(user["pk"])
+            if pk in seen_users:
+                continue
+            seen_users.add(pk)
+            summary["checked"] += 1
+            current = user.get("attributes") or {}
+            current_partner = current.get("odoo_partner_id")
+            current_number = current.get("belfry_member_number")
+            if (
+                isinstance(current_partner, int)
+                and not isinstance(current_partner, bool)
+                and current_partner == partner_id
+                and isinstance(current_number, str)
+                and current_number == member_number
+            ):
+                summary["skipped"] += 1
+                continue
+            summary["updated"] += 1
+            if not dry_run:
+                ak.update_user_attributes(
+                    pk,
+                    {"odoo_partner_id": int(partner_id), "belfry_member_number": member_number},
+                )
+        except Exception as exc:  # noqa: BLE001 — one member's failure must not stop the rest
+            summary["errors"].append(f"{label}: {type(exc).__name__}")
+            log.warning("backfill-steward-attributes: %s failed: %s", label, exc)
+    log.info(
+        "backfill-steward-attributes: checked=%s updated=%s skipped=%s errors=%s%s",
+        summary["checked"],
+        summary["updated"],
+        summary["skipped"],
+        len(summary["errors"]),
+        " (dry run)" if dry_run else "",
+    )
+    return summary
 
 
 def _set_participant(svc: Services, user_pk: int, member: bool) -> None:

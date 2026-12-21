@@ -204,8 +204,15 @@ def shell(body: str, status: int = 200) -> HTMLResponse:
     )
 
 
-def login_page(request: Request) -> HTMLResponse:
+def login_page(request: Request) -> Response:
     services: Services = request.app.state.services
+    if on_console(request):
+        from fastapi.responses import RedirectResponse
+
+        from . import console
+
+        if console.read_session(services, request.cookies.get(console.COOKIE)) is not None:
+            return RedirectResponse(target(request), status_code=303)
     f = flow_of(request.cookies.get(COOKIE, "")) or new_flow()
     response = shell(page(services, f))
     set_flow(response, services, f)

@@ -423,6 +423,132 @@ def test_existing_authentik_user_found_by_email_is_reused(services, odoo, authen
     assert authentik.connection_creates == 1
     assert authentik.connections[0]["user"] == 7
     assert active_pass(odoo, ids["invoice"])["authentik_user_id"] == 7
+    assert authentik.user_updates == 1
+    assert authentik.users[0]["attributes"] == {
+        "belfry_member_number": "0001",
+        "odoo_partner_id": ids["partner"],
+    }
+
+
+@authentik_only
+def test_existing_authentik_user_attributes_are_merged(services, odoo, authentik):
+    """A user made elsewhere (add_steward: only belfry_steward) gets the Keycast scope's
+    attributes at activation and keeps its own."""
+    authentik.users.append(
+        {
+            "pk": 7,
+            "username": "steward-alice",
+            "email": "alice@example.com",
+            "attributes": {"belfry_steward": True},
+        }
+    )
+    ids = seed_paid_invoice(odoo)
+    assert core.activate_pass(services, ids["invoice"]) == "activated"
+    assert authentik.user_creates == 0
+    assert authentik.user_updates == 1
+    assert authentik.users[0]["attributes"] == {
+        "belfry_steward": True,
+        "belfry_member_number": "0001",
+        "odoo_partner_id": ids["partner"],
+    }
+
+
+@authentik_only
+def test_existing_authentik_user_with_attributes_is_not_rewritten(services, odoo, authentik):
+    authentik.users.append(
+        {
+            "pk": 7,
+            "username": "alice",
+            "email": "alice@example.com",
+            "attributes": {
+                "belfry_steward": True,
+                "belfry_member_number": "0001",
+                "odoo_partner_id": 1,
+            },
+        }
+    )
+    ids = seed_paid_invoice(odoo)
+    assert core.activate_pass(services, ids["invoice"]) == "activated"
+    assert authentik.user_creates == 0
+    assert authentik.user_updates == 0
+    assert authentik.users[0]["attributes"]["belfry_member_number"] == "0001"
+
+
+@authentik_only
+def test_backfill_steward_attributes_fills_missing(services, odoo, authentik):
+    ids = seed_paid_invoice(odoo)
+    assert core.activate_pass(services, ids["invoice"]) == "activated"
+    user = authentik.users[0]
+    user["attributes"] = {"belfry_steward": True}
+    authentik.user_updates = 0
+
+    result = core.backfill_steward_attributes(services)
+
+    assert result == {"checked": 1, "updated": 1, "skipped": 0, "errors": []}
+    assert authentik.user_updates == 1
+    attrs = user["attributes"]
+    assert attrs == {
+        "belfry_steward": True,
+        "belfry_member_number": "0001",
+        "odoo_partner_id": ids["partner"],
+    }
+    assert isinstance(attrs["odoo_partner_id"], int)
+    assert isinstance(attrs["belfry_member_number"], str)
+
+
+@authentik_only
+def test_backfill_steward_attributes_skips_present_attributes(services, odoo, authentik):
+    ids = seed_paid_invoice(odoo)
+    assert core.activate_pass(services, ids["invoice"]) == "activated"
+    authentik.user_updates = 0
+
+    result = core.backfill_steward_attributes(services)
+
+    assert result == {"checked": 1, "updated": 0, "skipped": 1, "errors": []}
+    assert authentik.user_updates == 0
+
+
+@authentik_only
+def test_backfill_steward_attributes_dry_run_and_idempotent(services, odoo, authentik):
+    ids = seed_paid_invoice(odoo)
+    assert core.activate_pass(services, ids["invoice"]) == "activated"
+    user = authentik.users[0]
+    user["attributes"] = {"belfry_steward": True}
+    authentik.user_updates = 0
+
+    dry = core.backfill_steward_attributes(services, dry_run=True)
+    assert dry == {"checked": 1, "updated": 1, "skipped": 0, "errors": []}
+    assert authentik.user_updates == 0
+    assert user["attributes"] == {"belfry_steward": True}
+
+    first = core.backfill_steward_attributes(services)
+    assert first == {"checked": 1, "updated": 1, "skipped": 0, "errors": []}
+    assert authentik.user_updates == 1
+    second = core.backfill_steward_attributes(services)
+    assert second == {"checked": 1, "updated": 0, "skipped": 1, "errors": []}
+    assert authentik.user_updates == 1
+
+
+@authentik_only
+def test_backfill_steward_attributes_cli(services, odoo, authentik, monkeypatch, capsys):
+    from belfry_onboarding import __main__ as cli
+
+    ids = seed_paid_invoice(odoo)
+    assert core.activate_pass(services, ids["invoice"]) == "activated"
+    authentik.users[0]["attributes"] = {"belfry_steward": True}
+    authentik.user_updates = 0
+    monkeypatch.setattr(cli, "Settings", lambda: services.settings)
+    monkeypatch.setattr(cli, "build_services", lambda s: services)
+    monkeypatch.setattr(cli, "configure_logging", lambda level: None)
+
+    assert cli.main(["backfill-steward-attributes", "--dry-run"]) == 0
+    dry = json.loads(capsys.readouterr().out)
+    assert dry["updated"] == 1 and authentik.user_updates == 0
+
+    assert cli.main(["backfill-steward-attributes"]) == 0
+    done = json.loads(capsys.readouterr().out)
+    assert done == {"checked": 1, "updated": 1, "skipped": 0, "errors": []}
+    assert authentik.user_updates == 1
 
 
 def test_keycast_client_sends_tenant_host_header(router):

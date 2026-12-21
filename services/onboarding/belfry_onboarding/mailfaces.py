@@ -231,9 +231,9 @@ def _ask(root: Path, digest: str, held: tuple[str, Path, float] | None) -> tuple
 
 
 def _ip(request: Request) -> str:
-    return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-        request.client.host if request.client else "?"
-    )
+    from .clientip import client_ip
+
+    return client_ip(request)
 
 
 def _none(seconds: int) -> Response:

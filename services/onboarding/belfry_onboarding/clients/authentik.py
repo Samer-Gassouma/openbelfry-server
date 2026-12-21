@@ -29,6 +29,11 @@ class AuthentikClient:
         r.raise_for_status()
         return r.json()
 
+    def _patch(self, path: str, body: dict[str, Any]) -> Any:
+        r = self._client.patch(f"{self.url}{path}", json=body, headers=self._headers)
+        r.raise_for_status()
+        return r.json()
+
     # -- users --------------------------------------------------------------------------------
 
     def find_users_by_attribute(self, key: str, value: Any) -> list[dict[str, Any]]:
@@ -60,6 +65,18 @@ class AuthentikClient:
         if email:
             body["email"] = email
         return self._post("/api/v3/core/users/", body)
+
+    def get_user(self, user_pk: int) -> dict[str, Any]:
+        """One Authentik user by pk (404 raises ``httpx.HTTPStatusError``)."""
+        return self._get(f"/api/v3/core/users/{user_pk}/")
+
+    def update_user_attributes(self, user_pk: int, attributes: dict[str, Any]) -> dict[str, Any]:
+        """Merge ``attributes`` into the user's existing ones and PATCH them back. authentik's
+        PATCH replaces the whole ``attributes`` object, so the other keys (belfry_steward, ...)
+        are read first and carried along. Returns the updated user."""
+        user = self._get(f"/api/v3/core/users/{user_pk}/")
+        merged = {**(user.get("attributes") or {}), **attributes}
+        return self._patch(f"/api/v3/core/users/{user_pk}/", {"attributes": merged})
 
     # -- groups -------------------------------------------------------------------------------
 

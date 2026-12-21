@@ -56,6 +56,10 @@ are separate repositories: [open-belfry/ios](https://github.com/open-belfry/ios)
 - `skills/*/SKILL.md`: instructions for agents, served by every belfry at
   `https://belfry.<domain>/skills/<name>.md`.
 - `infra/DEPLOY.md`: running a belfry on a server.
+- `CONTRIBUTING.md`: repo layout, local setup, test and CLI commands, security invariants,
+  branch/PR workflow and the production deploy checklist.
+- `docs/GUARDRAIL_DEVELOPMENT.md`: the agent guardrail bridge — endpoints, env vars,
+  Cloudflare client-IP handling, register differences and guardrail tests.
 
 When a document and the code disagree, the code is what runs; tell the maintainers so the
 document gets fixed.

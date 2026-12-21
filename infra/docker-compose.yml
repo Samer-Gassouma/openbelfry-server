@@ -778,6 +778,10 @@ services:
       BLOSSOM_PUBLIC_URL: ${BLOSSOM_PUBLIC_URL:-http://localhost:3100}
       # Origins whose pages may call /api/* (comma separated, or *); NIP-98 only, no cookies
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-}
+      # Proxies whose X-Forwarded-For header the onboarding service believes (clientip.py)
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.0/8,::1,172.16.0.0/12,10.0.0.0/8}
+      # Bearer token for GET /api/v1/guardrail/owners/<pubkey>; empty: endpoint disabled (503)
+      GUARDRAIL_OWNER_CHECK_TOKEN: ${GUARDRAIL_OWNER_CHECK_TOKEN:-}
       TEST_RUN_NOTICE: ${TEST_RUN_NOTICE:-}
       # The ticket seller's Odoo (accounting.py); empty URL: Belfry's own invoice is the buyer's
       ACCOUNTING_ODOO_URL: ${ACCOUNTING_ODOO_URL:-}

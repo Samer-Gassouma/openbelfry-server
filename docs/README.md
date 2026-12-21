@@ -7,6 +7,8 @@
 | `../README.md` | what Belfry is, what a participant does, the parts |
 | `../infra/README.md` | the Compose stack: services, ports, scripts, bootstrap, the smoke test |
 | `../infra/DEPLOY.md` | running it on a server: hostnames, proxy, admin network, custody seed, backups |
+| `../CONTRIBUTING.md` | repo layout, local setup, tests, CLI, security invariants, deploy checklist |
+| `GUARDRAIL_DEVELOPMENT.md` | the agent guardrail bridge: architecture, endpoints, env vars, client IP, register differences, tests |
 | `pass-sign-in.md` | signing in with the village pass from an EUDI wallet (the OpenID4VP to OIDC bridge) |
 | `../infra/issuer/README.md` | the pass as an SD-JWT VC: issuer, verifier, keys, status list, door check |
 | `../infra/keycast/README.md` | the signer and Belfry's patches to it |

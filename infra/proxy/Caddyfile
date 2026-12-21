@@ -33,6 +33,9 @@
 	}
 	servers {
 		trusted_proxies static private_ranges
+		# Behind Cloudflare / cloudflared, prefer Cloudflare's CF-Connecting-IP over
+		# X-Forwarded-For (which Cloudflare appends to, preserving a forged client prefix).
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
 	}
 	# Behind the host's nginx (install.sh, docker-compose.nginx.yml): Caddy listens on 8080 and
 	# 8443 on the loopback, and nginx passes TLS through untouched (ssl_preread) with a PROXY
@@ -214,7 +217,9 @@
 	import limit {args[0]}-api 300 1m /api/*
 	# the pages carry their own small inline scripts and the QR codes as data: images
 	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self' https://login.{$BELFRY_DOMAIN}"
-	reverse_proxy onboarding:8100
+	reverse_proxy onboarding:8100 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Registry and billing: invite pages, Odoo payment links, back office. Host shop.<domain>
@@ -225,7 +230,9 @@
 	# participants keep the invite, payment and portal pages (access-token links).
 	import admin_only /odoo /odoo/* /web /web/ /web/login /web/login/* /web/reset_password* /web/signup* /web/database/* /web/session/* /web/become /xmlrpc/* /jsonrpc /json/*
 	import limit odoo-invite 120 1m /belfry/invite/* /belfry/api/*
-	reverse_proxy odoo:8069
+	reverse_proxy odoo:8069 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # The belfry's own page (services/onboarding/belfry_onboarding/console.py): overview, status,
@@ -251,7 +258,9 @@ belfry.{$BELFRY_DOMAIN} {
 	error /internal/* 404
 	# images: the branding's logo may be an https:// image on another host (branding.py)
 	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; form-action 'self'"
-	reverse_proxy onboarding:8100
+	reverse_proxy onboarding:8100 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # www.<domain> is the website's other name: always sent to the apex. Its certificate is only
@@ -270,7 +279,9 @@ preview.{$BELFRY_DOMAIN} {
 	import limit preview 300 1m /*
 	# the services' hand-overs (/internal/*) stay on the Compose network
 	error /internal/* 404
-	reverse_proxy onboarding:8100
+	reverse_proxy onboarding:8100 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # One proposed version of the website per host: <code>.preview.<domain> (SRV-88). The address
@@ -292,7 +303,9 @@ preview.{$BELFRY_DOMAIN} {
 	import errors
 	import limit preview-site 300 1m /*
 	error /internal/* 404
-	reverse_proxy onboarding:8100
+	reverse_proxy onboarding:8100 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Login (Authentik). Keycast's OIDC issuer is https://login.<domain>/application/o/keycast/.
@@ -306,7 +319,9 @@ login.{$BELFRY_DOMAIN} {
 	import admin_only /if/admin /if/admin/* /if/flow/default-authentication-flow /if/flow/default-authentication-flow/* /api/v3/flows/executor/default-authentication-flow /api/v3/flows/executor/default-authentication-flow/* /api/v3/admin/*
 	# Flow steps (e-mail entry, magic links, pass sign-in): bursts from the venue are fine.
 	import limit login-flows 300 1m /api/v3/flows/executor/*
-	reverse_proxy authentik-server:9000
+	reverse_proxy authentik-server:9000 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Community apps / signer (Keycast web app and API, NIP-05 for its usernames).
@@ -345,7 +360,9 @@ apps.{$BELFRY_DOMAIN} {
 	@home path / /brand/* /theme/*
 	handle @home {
 		rewrite / /apps-home
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# A belfry on its own signer (SIGNER=belfry): the apps' sign-in in Keycast's shape is answered
 	# by the onboarding service (appsignin.py); Keycast's own pages (dashboard, account) are gone
@@ -355,13 +372,17 @@ apps.{$BELFRY_DOMAIN} {
 		@appsignin path /api/oauth/* /api/auth/oidc/logout /api/nostr
 		handle @appsignin {
 			import limit apps-signin 600 1m /api/oauth/* /api/auth/oidc/logout /api/nostr
-			reverse_proxy onboarding:8100
+			reverse_proxy onboarding:8100 {
+				header_up X-Forwarded-For {client_ip}
+			}
 		}
 		handle {
 			redir https://belfry.{$BELFRY_DOMAIN}/ 302
 		}
 	}
-	reverse_proxy keycast:3000
+	reverse_proxy keycast:3000 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # NIP-05 on Belfry's own domain: <member>@<domain> resolves through Keycast's nostr.json.
@@ -374,7 +395,9 @@ apps.{$BELFRY_DOMAIN} {
 		query name=_smtp name=_groups
 	}
 	handle @smtpname {
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# A belfry on its own signer (SIGNER=belfry): every name is answered by the onboarding service
 	# (mail.py asks the signer for usernames), with Access-Control-Allow-Origin: *.
@@ -383,13 +406,16 @@ apps.{$BELFRY_DOMAIN} {
 		expression `'{$SIGNER:keycast}' == 'belfry'`
 	}
 	handle @nip05_own {
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	@nip05 path /.well-known/nostr.json
 	handle @nip05 {
 		# Keycast already answers with Access-Control-Allow-Origin: *.
 		# Keycast takes its tenant from the Host header and only knows KEYCAST_TENANT_DOMAIN.
 		reverse_proxy keycast:3000 {
+			header_up X-Forwarded-For {client_ip}
 			header_up Host {$KEYCAST_TENANT_DOMAIN}
 		}
 	}
@@ -430,7 +456,9 @@ apps.{$BELFRY_DOMAIN} {
 # wss://relay.members.<domain> (SRV-78: relay.<domain> is to become the open relay)
 relay.{$BELFRY_DOMAIN}, relay.members.{$BELFRY_DOMAIN} {
 	import security
-	reverse_proxy relay:8080
+	reverse_proxy relay:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # The Open Source Village apps (Coracle chat, calendar, vote, wallet, directory, market, photos,
@@ -481,7 +509,9 @@ push.{$BELFRY_DOMAIN} {
 	}
 	@push path /v1/send /health
 	handle @push {
-		reverse_proxy push-gateway:8200
+		reverse_proxy push-gateway:8200 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle {
 		error "Not found" 404
@@ -496,7 +526,9 @@ blossom.{$BELFRY_DOMAIN} {
 	}
 	# Files uploaded by participants: never run as a page on this origin.
 	header Content-Security-Policy "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"
-	reverse_proxy blossom-gate:80
+	reverse_proxy blossom-gate:80 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Community chat (Coracle, NIP-17): a static build; the browser talks to relay., bunker. and
@@ -510,7 +542,9 @@ chat.{$BELFRY_DOMAIN} {
 		# Coracle's own <meta> policy applies as well (both must allow). Participants may add other
 		# relays and look up NIP-05 names elsewhere, so connections stay open to any https/wss host.
 		import csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https: wss:; worker-src 'self' blob:; frame-src https://open.spotify.com https://embed.tidal.com; manifest-src 'self'; form-action 'self'"
-		reverse_proxy chat:80
+		reverse_proxy chat:80 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# Android App Links: guest links (chat.<domain>/join/<token>) open in Belfry for Android
 	# (sh.belfry.app, release signing certificate of Belfry for Android)
@@ -527,7 +561,9 @@ chat.{$BELFRY_DOMAIN} {
 	}
 	# the community's look (theme folder) for the chat too
 	handle /theme/* {
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle {
 		import csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https://*.{$BELFRY_DOMAIN} wss://*.{$BELFRY_DOMAIN} https://{$BELFRY_DOMAIN}; worker-src 'self'; manifest-src 'self'; form-action 'self'"
@@ -601,7 +637,9 @@ mint.{$BELFRY_DOMAIN} {
 	import wallet-service
 	@closed path /v1/mint/* /v1/melt/*
 	error @closed "Minting and melting are closed: tokens come with the pass." 403
-	reverse_proxy mint:8085
+	reverse_proxy mint:8085 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Village token wallet (cashu.me, static); it talks to mint., apps. (Keycast) and relay. itself.
@@ -610,14 +648,18 @@ wallet.{$BELFRY_DOMAIN} {
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ wallet
 	# one inline script (brand.mjs: the dark background before the app loads)
 	import csp "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://mint.{$BELFRY_DOMAIN} https://apps.{$BELFRY_DOMAIN} https://pass.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN}; worker-src 'self'; manifest-src 'self'; form-action 'self'"
-	reverse_proxy wallet:80
+	reverse_proxy wallet:80 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # The NIP-46 relay for remote signing; wss://bunker.<domain>. Keycast's signer listens on it, or
 # Belfry's own (SIGNER=belfry): same relay, same address (stored bunker URLs name it).
 bunker.{$BELFRY_DOMAIN} {
 	import security
-	reverse_proxy keycast-relay:8080
+	reverse_proxy keycast-relay:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Credential issuer: wallet-facing OpenID4VCI only; the management API stays internal.
@@ -636,31 +678,43 @@ issuer.{$BELFRY_DOMAIN} {
 	@issuermeta path /.well-known/openid-credential-issuer/openid4vci /openid4vci/.well-known/openid-credential-issuer
 	handle @issuermeta {
 		rewrite * /issuer-metadata
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# Issuer2 1.2.0 speaks OpenID4VCI 1.0 only; draft-13 wallets (walt.id's web wallet) need
 	# c_nonce in the token response and send {format, vct, proof}. The onboarding service
 	# translates (clients/issuer.py) and passes 1.0 requests through unchanged.
 	handle /openid4vci/token {
 		rewrite * /issuer-shim/token
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle /openid4vci/credential {
 		rewrite * /issuer-shim/credential
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# Authorization-code flows (the claim page's sign-in offer, DIDroom) only with issuer_state:
 	# without it Issuer2 would issue the profile's placeholder data. The onboarding service
 	# checks and passes the request on.
 	handle /openid4vci/par {
 		rewrite * /issuer-shim/par
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle /openid4vci/authorize {
 		rewrite * /issuer-shim/authorize?{query}
-		reverse_proxy onboarding:8100
+		reverse_proxy onboarding:8100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
-	reverse_proxy issuer:7005
+	reverse_proxy issuer:7005 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Verifier: wallets fetch request objects and post presentations; session management is
@@ -670,7 +724,9 @@ verifier.{$BELFRY_DOMAIN} {
 	import wallet-service
 	@wallet path_regexp ^/verification-session/[^/]+/(request|response)$
 	handle @wallet {
-		reverse_proxy verifier:7004
+		reverse_proxy verifier:7004 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle {
 		error 404
@@ -682,7 +738,9 @@ calendar.{$BELFRY_DOMAIN} {
 	import security
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ calendar
 	import csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://apps.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN} wss://bunker.{$BELFRY_DOMAIN} https://blossom.{$BELFRY_DOMAIN} https://programme.{$BELFRY_DOMAIN}; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'"
-	reverse_proxy calendar:80
+	reverse_proxy calendar:80 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Community app: anonymous polls (services/vote: API and web app in one process).
@@ -691,7 +749,9 @@ vote.{$BELFRY_DOMAIN} {
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ vote
 	# the Semaphore prover runs WebAssembly
 	import csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://apps.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN} wss://bunker.{$BELFRY_DOMAIN}; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'"
-	reverse_proxy vote:8080
+	reverse_proxy vote:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Community apps: the directory, the marketplace, the photos and the programme (services/village,
@@ -700,28 +760,36 @@ people.{$BELFRY_DOMAIN} {
 	import security
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ village
 	import csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://apps.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN} wss://bunker.{$BELFRY_DOMAIN} https://blossom.{$BELFRY_DOMAIN}; worker-src 'self'; manifest-src 'self'; form-action 'self'"
-	reverse_proxy village:8080
+	reverse_proxy village:8080 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 market.{$BELFRY_DOMAIN} {
 	import security
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ village
 	import csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://apps.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN} wss://bunker.{$BELFRY_DOMAIN} https://blossom.{$BELFRY_DOMAIN}; worker-src 'self'; manifest-src 'self'; form-action 'self'"
-	reverse_proxy village:8081
+	reverse_proxy village:8081 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 photos.{$BELFRY_DOMAIN} {
 	import security
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ village
 	import csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://apps.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN} wss://bunker.{$BELFRY_DOMAIN} https://blossom.{$BELFRY_DOMAIN}; worker-src 'self'; manifest-src 'self'; form-action 'self'"
-	reverse_proxy village:8082
+	reverse_proxy village:8082 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 programme.{$BELFRY_DOMAIN} {
 	import security
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ village
 	import csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; connect-src 'self' https://apps.{$BELFRY_DOMAIN} wss://relay.{$BELFRY_DOMAIN} wss://bunker.{$BELFRY_DOMAIN} https://vote.{$BELFRY_DOMAIN} https://pass.{$BELFRY_DOMAIN}; worker-src 'self'; manifest-src 'self'; form-action 'self'"
-	reverse_proxy village:8083
+	reverse_proxy village:8083 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Groups (Flotilla, static) on the groups relay. SvelteKit's boot scripts are allowed by hash in
@@ -731,7 +799,9 @@ groups.{$BELFRY_DOMAIN} {
 	import security
 	import osv-app https://apps.{$BELFRY_DOMAIN}/ groups
 	import csp "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://pass.{$BELFRY_DOMAIN}; font-src 'self' data: https://pass.{$BELFRY_DOMAIN}; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https: wss:; worker-src 'self' blob:; frame-src 'none'; manifest-src 'self'; form-action 'self'"
-	reverse_proxy groups:80
+	reverse_proxy groups:80 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # The groups relay (zooid, NIP-29): members only, after NIP-42 AUTH. Caddy passes the public
@@ -739,7 +809,9 @@ groups.{$BELFRY_DOMAIN} {
 # internal host name (groups-relay:3334), so it cannot be reached through here.
 groups-relay.{$BELFRY_DOMAIN} {
 	import security
-	reverse_proxy groups-relay:3334
+	reverse_proxy groups-relay:3334 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # The git server (ngit-grasp, GRASP-08): its relay (WebSocket) and Git Smart HTTP on one host.
@@ -747,7 +819,9 @@ groups-relay.{$BELFRY_DOMAIN} {
 # the proxy adds nothing; NIP-11, the landing page and NIP-05 stay public by design.
 git.{$BELFRY_DOMAIN} {
 	import security
-	reverse_proxy git:7334
+	reverse_proxy git:7334 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # Participant-facing pages of the onboarding service: claim page, door, pass bridge, status
@@ -773,7 +847,9 @@ dropbox.{$BELFRY_DOMAIN} {
 	error /internal/* 404
 	# as the onboarding pages: their own small inline scripts, the QR code as a data: image
 	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'"
-	reverse_proxy onboarding:8100
+	reverse_proxy onboarding:8100 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 # The belfry's other domains (docs/domains.md): site blocks that redirect every page to this

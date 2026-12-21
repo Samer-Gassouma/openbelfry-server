@@ -188,6 +188,9 @@ relay; that step is reported as a note. Test real mail delivery with a real addr
 - `https://<domain>/.well-known/nostr.json?name=<member>` after the first activation.
 - A test purchase in Stripe test mode: the activation mail arrives with its links, the claim page
   issues to a wallet, the door accepts the pass, the pass signs in.
+- On an existing deployment after updating: run
+  `$C --profile app exec -T onboarding python -m belfry_onboarding backfill-steward-attributes`
+  once (see "Stewards"; `--dry-run` first if you want to see the summary without changes).
 
 Day-to-day operation, scheduled jobs and incidents: `../docs/runbook.md`.
 
@@ -449,6 +452,31 @@ passwordless Authentik user if needed and adds it to the group `belfry-stewards`
 $C --profile app exec -T onboarding python -m belfry_onboarding add-steward <e-mail> "<name>"
 ```
 
+**One-time deploy step: backfill steward attributes.** Stewards created before activation began
+filling every Authentik user's attributes can lack `odoo_partner_id` and `belfry_member_number`,
+which Keycast's OIDC scope mapping reads. Run the idempotent backfill once after deploying (it
+skips users whose attributes already match and makes no PATCH for them):
+
+```bash
+$C --profile app exec -T onboarding python -m belfry_onboarding backfill-steward-attributes --dry-run
+$C --profile app exec -T onboarding python -m belfry_onboarding backfill-steward-attributes
+```
+
+It prints a JSON summary (`checked`, `updated`, `skipped`, `errors`); a second run updates
+nothing. A belfry with its own signer (`SIGNER=belfry`, no Authentik) reports zero.
+
+## Guardrail owner check
+
+The guardrail service asks whether an agent's owning member is still active through
+`GET /api/v1/guardrail/owners/{pubkey}`. Set `GUARDRAIL_OWNER_CHECK_TOKEN` in `infra/.env` to a
+long random value (for example `openssl rand -hex 32`) and give the same value to the guardrail
+service, which sends `Authorization: Bearer <token>`. The endpoint answers `200
+{"pubkey": ..., "active": true|false}` by querying active passes in the register (works with
+`REGISTER=odoo` and `REGISTER=belfry` with no Odoo module change), treating `guest` and `agent`
+tiers as not active. Missing or malformed tokens get 401, a wrong token 403, a bad pubkey 400,
+and a register error 503 (never fail open). With the token unset or empty the endpoint answers
+503 `disabled` and reveals nothing.
+
 ## What the proxy does (`proxy/Caddyfile`)
 
 | Host | Serves | Restricted |
@@ -501,6 +529,42 @@ stay inside the Compose network, so the proxy can deny those paths publicly.
 signer: it reaches Authentik through `https://login.<domain>`, not the Compose network, because
 Authentik derives the issuer's scheme from the request and would announce `http://` to an internal
 caller, which the signer rejects.
+
+## Client IP and per-IP limits
+
+The onboarding service's per-IP limits and audit records read the client's address through
+`clientip.client_ip`, which trusts `X-Forwarded-For` only from a proxy listed in
+`TRUSTED_PROXIES` (comma-separated IPs or CIDRs; in `.env`, default
+`127.0.0.0/8,::1,172.16.0.0/12,10.0.0.0/8`: loopback and Docker's private networks, where the
+Compose proxy connects). A direct peer outside that list is treated as the client and its
+`X-Forwarded-For` header is ignored entirely; from a trusted proxy the header is walked from the
+right, skipping trusted hops, and the first untrusted address is the client. Set
+`TRUSTED_PROXIES` to your proxy's address if it is not on those networks, or leave it empty to
+trust no proxy at all.
+
+**Cloudflare / cloudflared client-IP pass-through.** Behind Cloudflare (or a local cloudflared
+tunnel) the request reaches Caddy from cloudflared, which is on a trusted private range.
+Cloudflare appends the client address to `X-Forwarded-For` but preserves any forged client
+prefix, so the proxy's global `servers { ... }` block sets
+`client_ip_headers CF-Connecting-IP X-Forwarded-For`: Caddy trusts Cloudflare's own
+`CF-Connecting-IP` first (clients cannot forge it) and ignores forged `X-Forwarded-For`
+prefixes. Every `reverse_proxy` block then sets `header_up X-Forwarded-For {client_ip}`, so
+upstreams receive the single resolved client address instead of the raw header chain plus the
+proxy peer. This keeps the onboarding service's per-IP limits, Caddy's rate limits and the
+relay's `real_ip_header` looking at the real visitor, not cloudflared or a forged prefix.
+
+For a browser app on another origin to call the JSON APIs (`/api/*`), list it in
+`API_CORS_ORIGINS` (comma separated, or `*`): the deployed chat origin, for example,
+`https://chat.valleyofthecommons.com`. NIP-98 or the invite token only; no cookies. Empty: no
+cross-origin access (`bootstrap.sh` writes the same value into Odoo for its pass API).
+
+Caddy sets `X-Forwarded-For` by default (nginx with `proxy_set_header X-Forwarded-For
+$proxy_add_x_forwarded_for`). The onboarding service must stay unpublished (the production
+overlay removes its port), so only the proxy can reach it. The limits are held in memory in each
+process and reset on restart: the matching codes for sign-in and applying are 20 per client
+address per hour (`applyverified.PER_IP`), on top of the register's per-address and per-key
+limits; other per-IP limits (events, cards, devices, patrons, sales, link previews) count in the
+same way.
 
 ## Custody seed (recoverable participant keys)
 

@@ -1,7 +1,8 @@
 """CLI for cron: ``python -m belfry_onboarding reconcile``, ``... expire``, ``... sync-relay``,
 ``... sync-participants``; ``... login-link <pass id>`` for a new one-time sign-in link and
 ``... add-steward <e-mail> [name]`` to let someone use the steward pages (/steward) and give them
-their free pass, ``... steward-passes`` for the passes of all stewards;
+their free pass, ``... steward-passes`` for the passes of all stewards, ``... backfill-steward-attributes
+[--dry-run]`` to fill in missing Authentik attributes (idempotent one-time deploy step);
 ``... publish-starter-events`` to backfill profiles, follow and relay lists on the relay;
 ``... sync-programme`` for the programme and room bookings as calendar events (programme.py);
 ``... accounting-check`` for the ticket seller's Odoo and its ids, ``... accounting-book [pass id]``
@@ -44,6 +45,14 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("email")
     add.add_argument("name", nargs="?", default="")
     sub.add_parser("steward-passes", help="give every member of the stewards group their free pass")
+    bsk = sub.add_parser(
+        "backfill-steward-attributes",
+        help="ensure active members' and stewards' Authentik users have odoo_partner_id and "
+        "belfry_member_number attributes (idempotent one-time deploy step)",
+    )
+    bsk.add_argument(
+        "--dry-run", action="store_true", help="report what would change, PATCH nothing"
+    )
     sub.add_parser(
         "import-stewards",
         help="copy Authentik's stewards group into the register (for a belfry leaving Authentik; "
@@ -346,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.command == "steward-passes":
         result = steward.steward_passes(services, steward.activation_via_hook(services))
+    elif args.command == "backfill-steward-attributes":
+        result = core.backfill_steward_attributes(services, dry_run=args.dry_run)
     elif args.command == "sync-programme":
         result = programme.sync(services)
     elif args.command == "restore-keys":

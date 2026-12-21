@@ -1634,9 +1634,9 @@ def install(app: FastAPI) -> None:
                 return await call_next(request)
             q = ("?" + request.url.query) if request.url.query else ""
             return RedirectResponse(f"{home.scheme}://{home.netloc}{request.url.path}{q}", 301)
-        ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-            request.client.host if request.client else ""
-        )
+        from .clientip import client_ip
+
+        ip = client_ip(request)
         m = request.method
         if site.get("page"):
             # the community's website shows this channel itself (docs/requests.md): no HTML

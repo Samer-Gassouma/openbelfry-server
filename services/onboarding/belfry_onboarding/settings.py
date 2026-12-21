@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     relay_extra_pubkeys: str = Field(default="", alias="RELAY_EXTRA_PUBKEYS")
     # the vote service's polls key (its notes on polls and results); whitelisted like the above
     polls_pubkey: str = Field(default="", alias="POLLS_PUBKEY")
+    # Proxies whose X-Forwarded-For header is believed, comma-separated IPs or CIDRs (clientip.py,
+    # for the per-IP limits). Default: loopback and Docker's private networks, where Caddy runs.
+    # A peer outside this list is the client itself; X-Forwarded-For is then ignored.
+    trusted_proxies: str = Field(
+        default="127.0.0.0/8,::1,172.16.0.0/12,10.0.0.0/8", alias="TRUSTED_PROXIES"
+    )
 
     # Validity of the one-time sign-in link mailed at activation (authentik flow token), in days.
     login_link_days: int = Field(default=7, alias="LOGIN_LINK_DAYS")
@@ -434,6 +440,12 @@ class Settings(BaseSettings):
     # GET /admin/partners/<id>/pass. Empty: the endpoint answers 503.
     pass_info_token: str = Field(default="", alias="PASS_INFO_TOKEN")
 
+    # Bearer token for GET /api/v1/guardrail/owners/<pubkey> (guardrails.py), which answers
+    # whether an agent's owning key still holds an active member pass. Empty: the endpoint is
+    # disabled (503) so it never leaks member existence publicly.
+    guardrail_owner_check_token: str = Field(
+        default="", alias="GUARDRAIL_OWNER_CHECK_TOKEN"
+    )
     log_level: str = Field(default="info", alias="LOG_LEVEL")
     reconcile_days: int = Field(default=30, alias="RECONCILE_DAYS")
 

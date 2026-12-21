@@ -199,7 +199,15 @@ def test_add_steward_creates_or_reuses_the_user(services, authentik):
     authentik.groups["belfry-stewards"] = {"pk": "0000-stewards", "members": set()}
     first = steward.add_steward(services, "sam@belfry.test", "Steward Sam")
     assert first["created"] is True
+    # the steward's free pass runs activation, which fills in the attributes the Keycast
+    # scope mapping reads while keeping belfry_steward
+    user = authentik.users[0]
+    assert user["attributes"]["belfry_steward"] is True
+    assert user["attributes"]["belfry_member_number"]
+    assert isinstance(user["attributes"]["odoo_partner_id"], int)
+    assert authentik.user_updates == 1
     again = steward.add_steward(services, "sam@belfry.test")
+    assert authentik.user_updates == 1
     assert again == {
         **first,
         "created": False,

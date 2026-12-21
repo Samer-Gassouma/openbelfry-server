@@ -58,6 +58,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from .clientip import client_ip
 from .core import Services, m2o_id
 
 log = logging.getLogger(__name__)
@@ -1626,13 +1627,6 @@ class Limiter:
 
 
 CODE_CHECKS = Limiter(CODE_CHECKS_PER_HOUR, 3600)
-
-
-def client_ip(request: Request) -> str:
-    """The client's address as Caddy forwards it (as events.py reads it)."""
-    return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-        request.client.host if request.client else "?"
-    )
 
 
 def ip_tag(svc: Services, ip: str) -> str:
