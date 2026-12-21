@@ -238,9 +238,10 @@ class Register(OdooApi):
         """Every record of MODEL. The tests' ghost people (SRV-111: a contact and a pass
         marked ``ghost``, selftests.ghost) are in no list: only GHOSTS=True, or a question
         that names one record (``_names_one``), sees them."""
-        rows = self._db.execute(
-            "SELECT id, data FROM records WHERE model = ? ORDER BY id", (model,)
-        ).fetchall()
+        with self._lock:  # one connection, used from several threads (background jobs, requests)
+            rows = self._db.execute(
+                "SELECT id, data FROM records WHERE model = ? ORDER BY id", (model,)
+            ).fetchall()
         out = [{**json.loads(d), "id": i} for i, d in rows]
         if not ghosts and model in GHOST_MODELS:
             out = [r for r in out if not r.get("ghost")]
