@@ -270,7 +270,7 @@ HERE = "https://belfry.belfry.test"
 @pytest.fixture
 def own_web(web, belfry, monkeypatch):
     """The same belfry signing in with its own page (PASS_SIGNIN=belfry), code "123456"."""
-    from belfry_onboarding import connect
+    from belfry_onboarding import apps, connect
 
     belfry.settings.pass_signin = "belfry"
     belfry.settings.nip05_domain = "belfry.test"
@@ -282,10 +282,15 @@ def own_web(web, belfry, monkeypatch):
         f["pending"] = {"email": email, "partner": row[0]["id"], "pubkey": "b" * 64}
         return {"to": email}
 
+    def may(svc, email):  # the sign-in asks once more, as it ends, who may sign in today
+        row = svc.odoo.search_read("res.partner", [("email", "=", email)], ["id"])
+        return {"email": email, "partner": row[0]["id"], "pubkey": "b" * 64} if row else None
+
     monkeypatch.setattr(connect, "send_code", send)
     monkeypatch.setattr(
         connect, "verify_code", lambda svc, f, code: f["pending"] if code == "123456" else None
     )
+    monkeypatch.setattr(apps, "signin_member", may)
     web.follow_redirects = False
     return web
 

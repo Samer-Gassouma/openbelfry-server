@@ -531,18 +531,25 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   accepted / invited by someone else already a member of the belfry." (owner, 2026-12-21.)
   Signed out, every address there leads to the belfry's own sign-in page (e-mail and 6-digit
   code) and shows nothing else: no content, nothing from the address. `MEMBERS_URL` empty turns
-  it off entirely. → membersite.py, docs/members-site.md
+  it off entirely: the name then answers 404 for everything (and so does `dropbox.<domain>`
+  without the drop boxes' host), never the service's other routes. → membersite.py,
+  docs/members-site.md
 - **SRV-134** [server] Who gets in is one rule in one place (`membersite.may_enter`): the
   belfry's admins; anyone who holds or has held a membership (any pass that is not a guest's,
-  a member's own agent included); a guest invited by someone who gets in, or accepted by an
-  event's host who gets in. Not: accounts nobody accepted (a visitor who wrote on the website or
+  a member's own agent included); a guest invited by someone who is or ever was a member in
+  this sense, or accepted by such an event's host. What happens to the inviter afterwards
+  changes nothing for the guest: only a person's own removal puts them out. Not: accounts nobody accepted (a visitor who wrote on the website or
   opened a request, a ticket taken or bought without a host's decision, an applicant not yet
   accepted, a card's reader with no e-mail). Someone an admin or a steward removed no longer
   gets in, unless they were let in again; a membership that simply ended still counts. Where
   the register cannot tell, the stricter reading holds (docs/members-site.md lists the cases).
 - **SRV-135** [server] A session of members.<domain> is a session there only, and no other
   host's session is one there (as SRV-85 for the drop boxes). The host carries no API, no pass
-  and no way into the console. A former member can still sign in there, and nowhere else.
+  and no way into the console. A former member can still sign in there, and nowhere else: a
+  sign-in flow belongs to the host it was started on and is refused on every other, and a
+  sign-in that ends on any other host asks again who may sign in today. No passkey on that
+  host (it serves published scripts). Its send step answers the same for every address.
+  Signing out ends the session on the server.
 - **SRV-136** [server] Someone signed in who may not enter sees one fixed page ("This part is
   for members of <name>.") with the way to ask to join; never a page's content, name or
   existence.
@@ -552,7 +559,7 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   so, and tells an admin how to publish.
 - **SRV-138** [server] A belfry admin publishes the members' pages: from the server
   (`belfry members-site publish DIR`) or over the API (a zip, at most 20 MB and 2000 files,
-  every path and kind of file checked, optionally only some folders). The version before is
-  kept once. No proposal or approval step yet. Nothing secret belongs there: every member and
+  every path and kind of file checked, 60 MB unpacked, optionally only some folders). A new
+  version replaces the old one in one step for every reader. The version before is kept once. No proposal or approval step yet. Nothing secret belongs there: every member and
   every member's agent can read it (skills/belfry-members-site).
 

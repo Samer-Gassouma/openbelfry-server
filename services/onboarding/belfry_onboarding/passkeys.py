@@ -88,12 +88,12 @@ def origins(svc: Services) -> list[str]:
     dropbox = drops.home(svc.settings)
     if dropbox.startswith("https://") and dropbox.endswith("." + d) and dropbox not in own:
         own.append(dropbox)
+    # never the members' pages (membersite.py), although they have the sign-in page: that host
+    # serves scripts an admin published, as the apex does, so no passkey may be used from it
     from . import membersite
 
-    members = membersite.home(svc.settings)  # the members' pages have the sign-in page as well
-    if members.startswith("https://") and members.endswith("." + d) and members not in own:
-        own.append(members)
-    return own
+    members = membersite.home(svc.settings)
+    return [o for o in own if not members or o != members]
 
 
 def b64url(b: bytes) -> str:

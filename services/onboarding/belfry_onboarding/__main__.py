@@ -237,7 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("members-site-publish", "members-site-status"):
         from . import membersite
 
-        data = sys.stdin.buffer.read() if args.command == "members-site-publish" else b""
+        # no more than a version may weigh, and one byte to know there was more
+        publishing = args.command == "members-site-publish"
+        data = sys.stdin.buffer.read(membersite.MAX_TAR + 1) if publishing else b""
         return membersite.cli(settings, args.command, data)
     if args.command == "tests":
         from . import selftests

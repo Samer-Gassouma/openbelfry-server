@@ -47,19 +47,23 @@ Treat the pages as "every member and every member's agent can read this, today a
 ## 1. Write the pages
 
 A folder of files. Paths use letters, digits, `.`, `_` and `-`; no part starts with a dot; the
-folder `/me` is taken by the sign-in.
+names `/me`, `/static`, `/theme`, `/brand` and `/api` at the top are the belfry's own (a
+publish with a file there is refused).
 
 - `index.md` or `index.html` in a folder is that folder's page (`/`, `/handbook/`).
 - A Markdown file is shown inside the belfry's own page (logo, colours): `rules.md` answers at
   `/rules` and `/rules.md`. The subset: headings (`#`, `##`, `###`), paragraphs, lists, tables,
-  block quotes, `**bold**`, `` `code` `` and `[links](https://…)`. HTML inside Markdown is shown
-  as text, not run.
+  block quotes, `**bold**`, `` `code` `` and links: to another page of the site, written
+  relative (`[rules](rules.md)`, `[vendors](../tech/vendors)`, `[part](#part)`), or to an
+  `https://` address. Any other kind of link stays plain text. HTML inside Markdown is shown
+  as text, not run. Your words are shown as written (`{{name}}` is not a variable).
 - An HTML file is served exactly as you wrote it. Scripts run only from files of the site
   (`<script src="/app.js">`); inline scripts and scripts from other hosts are blocked, and so
   are images, styles and fonts from other hosts. Bring everything with you.
 - Kinds of file taken: `.md .txt .html .htm .css .js .mjs .png .jpg .jpeg .gif .webp .avif .svg
   .ico .pdf`. Anything else stops the whole publish.
-- At most 2000 files. Over the API the zip is at most 20 MB.
+- At most 2000 files, 25 MB a file, 60 MB in all. Over the API the zip is at most 20 MB.
+- A file and a folder cannot share a name (`/a.md` and `/a.md/x.md`): `path_clash`.
 
 Link between pages with paths (`/handbook/`, `/rules`), never with the full address.
 

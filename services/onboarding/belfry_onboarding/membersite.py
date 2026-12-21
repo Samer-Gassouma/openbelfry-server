@@ -28,6 +28,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
+import fcntl
+import html
 import io
 import json
 import logging
@@ -44,7 +47,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
@@ -61,11 +70,12 @@ _SIGN_IN = {  # the sign-in of this host (passlogin.py): its page and the steps 
     "/me/login",
     "/me/login/send",
     "/me/login/verify",
-    "/me/login/passkey/options",
-    "/me/login/passkey/verify",
-}
+}  # no passkey here: the host serves scripts an admin published (passkeys.origins)
 LOGOUT = "/me/logout"
 _LOOK = ("/theme/", "/static/", "/brand/")  # the pages' stylesheets, scripts and logo
+# The names at the top of the host that are the service's own (the sign-in, the look) or kept
+# for it: no published file can live under them.
+RESERVED = frozenset({"me", "static", "theme", "brand", "api"})
 
 # One part of a path: letters, digits, ``.``, ``_`` and ``-``; never empty, never starting with a
 # dot (so no ``.``, ``..``, ``.git``, ``.env``).
@@ -95,9 +105,14 @@ TYPES = {
 }
 MAX_FILES = 2000
 MAX_ZIP = 20 * 1024 * 1024  # the API's upload
-MAX_TOTAL = 200 * 1024 * 1024  # the files of one version, unpacked (also the server's command)
-MAX_FILE = 50 * 1024 * 1024
+MAX_TOTAL = 60 * 1024 * 1024  # the files of one version, unpacked (also the server's command)
+MAX_FILE = 25 * 1024 * 1024
 MAX_SCOPES = 10
+# The API's whole request: the zip in base64 inside a little JSON. Refused from its
+# Content-Length before a byte is read, and the read itself stops there.
+MAX_BODY = MAX_ZIP * 4 // 3 + 64 * 1024
+# The server's command: a tar of the folder (a header and padding per file on top of the files)
+MAX_TAR = MAX_TOTAL + MAX_FILES * 2048 + 1024 * 1024
 
 # As strict as the console's (infra/proxy/Caddyfile), and stricter on scripts: a published page
 # runs scripts from files of this host only, never inline ones.
@@ -193,21 +208,28 @@ def forget() -> None:
     """Nothing kept from before (tests; and after a change that must show at once)."""
     with _cache_lock:
         _cache.clear()
+    with _out_lock:
+        _out.clear()
 
 
 def is_admin(svc: Services, partner_id: int) -> bool:
-    """PARTNER is one of the belfry's admins today."""
-    from . import console, invite
+    """PARTNER, this very contact, is one of the belfry's admins today: the check the console
+    makes (console.viewer). On a belfry with its own signer the register's flag on the contact
+    (stewards.is_steward); with Authentik a member (an active pass) whose address is in the
+    stewards group. Never "any contact that carries an admin's address"."""
+    from . import console, mypass, stewards
 
-    fields = ["email", "belfry_steward"] if invite.own(svc) else ["email"]
     try:
-        row = svc.odoo.read_one("res.partner", int(partner_id), fields) or {}
+        if stewards.own(svc):
+            return stewards.is_steward(svc, int(partner_id))
+        row = mypass.partner_pass(svc, int(partner_id))
+        if not row or row.get("state") != "active" or row.get("tier") == "guest":
+            return False
+        contact = svc.odoo.read_one("res.partner", int(partner_id), ["email"]) or {}
     except Exception as exc:  # noqa: BLE001 — unreadable: not an admin here
         log.warning("members' pages: contact not readable: %s", type(exc).__name__)
         return False
-    if row.get("belfry_steward"):
-        return True
-    email = (row.get("email") or "").strip().lower()
+    email = (contact.get("email") or "").strip().lower()
     return bool(email) and email in console.admin_emails(svc)
 
 
@@ -224,13 +246,18 @@ def may_enter(svc: Services, partner_id: int | None) -> bool:
       ``guest``): a member (invited by a member's link, added by an admin, an application an
       admin accepted, a printed card that brings people in as members, a membership sold by the
       belfry), an admin, a member's own agent (tier ``agent``);
-    - a guest somebody who may enter invited: a guest pass whose ``guest_inviter`` is the key
-      of a person who may enter themselves (a channel's guest link, "add to this channel", a
-      meeting's guest held by a member, an agent invited as a guest, a printed card's guests
-      when the person who started the card may enter);
+    - a guest a member invited: a guest pass whose ``guest_inviter`` is the key of a person
+      who is or ever was a member in this sense (a channel's guest link, "add to this channel",
+      a meeting's guest held by a member, an agent invited as a guest, a printed card's guests
+      when the person who started the card counts);
     - a guest a host accepted: an application to an event recorded at the belfry (the
       ``applications`` table of events.sqlite) for one of the person's keys, in state approved,
-      paid or in, with the host who decided (``decided_by``) someone who may enter.
+      paid or in, with the host who decided (``decided_by``) someone who is or ever was a
+      member in this sense.
+
+    "Ever": what happens to the inviter (or the host) afterwards changes nothing for the people
+    they brought in. An inviter an admin removed later is out themselves; their guests stay.
+    Only a person's OWN removal puts that person out.
 
     A pass counts while it is ``active``, and still once it is ``expired`` or was closed by the
     register's own bookkeeping (ENDED_QUIETLY): "ever" accepted. A ``pending`` pass (nobody
@@ -296,7 +323,13 @@ def _counts(p: dict[str, Any]) -> bool:
     return state == "revoked" and (p.get("revoke_reason") or "") in ENDED_QUIETLY
 
 
-def _enters(svc: Services, pid: int, seen: set[int], depth: int) -> bool:
+def _was_removed(p: dict[str, Any]) -> bool:
+    return p.get("state") == "revoked" and (p.get("revoke_reason") or "") in REMOVED
+
+
+def _enters(svc: Services, pid: int, seen: set[int], depth: int, ever: bool = False) -> bool:
+    """PID may enter today; with EVER: PID is or ever was a member in the owner's sense (asked
+    of an inviter or a host: their own later removal does not undo whom they brought in)."""
     if pid in seen or depth < 0:
         return False  # a circle of invitations lets nobody in by itself
     seen = seen | {pid}
@@ -316,7 +349,9 @@ def _enters(svc: Services, pid: int, seen: set[int], depth: int) -> bool:
     keys = {k for p in rows for k in (p.get("keycast_pubkey"), p.get("own_pubkey")) if k}
     hosted = _approved_by(svc, keys)
     for p in rows:
-        if not _counts(p):
+        # a pass an admin closed had been a pass before: it still says "was accepted once"
+        # when the question is about an inviter, never about the person themselves
+        if not (_counts(p) or (ever and _was_removed(p))):
             continue
         if (p.get("tier") or "member") != "guest":
             accepted.append(p)
@@ -324,15 +359,17 @@ def _enters(svc: Services, pid: int, seen: set[int], depth: int) -> bool:
             invited(h) for h in hosted
         ):
             accepted.append(p)
+    if ever:
+        return bool(accepted)
     if any(p.get("state") == "active" for p in accepted):
         return True
-    if any(p.get("state") == "revoked" and (p.get("revoke_reason") or "") in REMOVED for p in rows):
+    if any(_was_removed(p) for p in rows):
         return False
     return bool(accepted)
 
 
 def _key_enters(svc: Services, pubkey: str, seen: set[int], depth: int) -> bool:
-    """The person who holds (or held) PUBKEY may enter."""
+    """The person who holds (or held) PUBKEY is or ever was a member: an inviter, a host."""
     if not re.fullmatch(r"[0-9a-f]{64}", pubkey or "") or depth < 0:
         return False
     partners = {
@@ -340,7 +377,7 @@ def _key_enters(svc: Services, pubkey: str, seen: set[int], depth: int) -> bool:
         for field in ("keycast_pubkey", "own_pubkey")
         for p in _passes(svc, [[field, "=", pubkey]])
     }
-    return any(_enters(svc, int(p), seen, depth) for p in partners if p)
+    return any(_enters(svc, int(p), seen, depth, ever=True) for p in partners if p)
 
 
 def _approved_by(svc: Services, keys: set[str]) -> set[str]:
@@ -395,6 +432,130 @@ def signin_member(svc: Services, email: str) -> dict[str, Any] | None:
     return None
 
 
+# ── the sign-in of this host: one answer, whoever asks ──────────────────────────────────────
+# The send step says the same thing, at once, for an address nobody has, for somebody who was
+# never accepted and for a former member: who the address belongs to is looked up, and the code
+# mailed, behind the answer. The code step then counts wrong tries the way the register does
+# for a code that was really sent.
+SEND_IN_BACKGROUND = True  # tests look at the mail right after the answer
+SEND_WAIT = 15.0  # how long the code step waits for a send that is still on its way
+_TRIES, _MINUTES = 5, 10  # register.CODE_TRIES, CODE_MINUTES
+
+
+def send_code(svc: Services, f: dict[str, Any], email: str) -> dict[str, Any]:
+    """The send step of the sign-in on this host. Always the same answer."""
+    email = (email or "").strip().lower()[:254]
+    f.pop("pending", None)
+    f["asked"] = {"email": email, "tries": 0, "at": time.time()}
+
+    def work() -> None:
+        from . import sales
+
+        try:
+            member = signin_member(svc, email) or sales.pending_member(svc, email)
+            if member is None:
+                return
+            f["pending"] = member
+            try:
+                svc.odoo.call(
+                    "belfry.key.code",
+                    "belfry_key_code_send",
+                    [member["email"], f["session"], False],
+                )
+            except Exception as exc:  # noqa: BLE001 — not sent: the code step says "expired"
+                log.warning("members' pages: a code was not sent: %s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 — never a different answer for it
+            log.warning("members' pages: sign-in lookup failed: %s", type(exc).__name__)
+
+    if SEND_IN_BACKGROUND:
+        t = threading.Thread(target=work, name="members-code", daemon=True)
+        f["sending"] = t
+        t.start()
+    else:
+        work()
+    return {"to": email}
+
+
+def verify_code(svc: Services, f: dict[str, Any], code: str) -> dict[str, Any]:
+    """The code step on this host: the member the right code signs in, or ConnectError with the
+    words the register's own answers get (connect.verify_code), also when no code was ever
+    sent to the address."""
+    from . import connect
+
+    t = f.get("sending")
+    if isinstance(t, threading.Thread):
+        t.join(SEND_WAIT)
+    asked = f.get("asked")
+    if not asked:
+        raise connect.ConnectError(409, "Type your e-mail address first.")
+    if f.get("pending"):
+        return connect.verify_code(svc, f, code)
+    if asked["tries"] >= _TRIES or time.time() - asked["at"] > _MINUTES * 60:
+        raise connect.ConnectError(410, "That code expired. Send a new one.")
+    asked["tries"] += 1
+    left = _TRIES - asked["tries"]
+    raise connect.ConnectError(
+        422, f"That code is not right ({left} {'try' if left == 1 else 'tries'} left)."
+    )
+
+
+# Sessions of this host that signed out: their ids, until they would have ended anyway. Kept in
+# the pages' folder too, so a restart does not bring a signed-out cookie back.
+_OUT_FILE = ".signed-out.json"
+_out_lock = threading.Lock()
+_out: dict[str, dict[str, int]] = {}  # the folder ("" without one) → {session id: its end}
+
+
+def _signed_out(settings: Any) -> dict[str, int]:
+    base = folder(settings)
+    key = str(base or "")
+    if key not in _out:
+        held: dict[str, int] = {}
+        if base is not None:
+            try:
+                raw = json.loads((base / _OUT_FILE).read_text())
+                held = {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+            except (OSError, ValueError, TypeError):
+                held = {}
+        _out[key] = held
+    return _out[key]
+
+
+def end_session(settings: Any, claims: dict[str, Any] | None) -> None:
+    """This session of the host is over (signed out): its cookie is worth nothing from now."""
+    sid = str((claims or {}).get("sid") or "")
+    if not sid:
+        return
+    now = int(time.time())
+    with _out_lock:
+        held = _signed_out(settings)
+        for k in [k for k, end in held.items() if end < now]:
+            del held[k]
+        held[sid] = int((claims or {}).get("exp") or now + 400 * 86400)
+        base = folder(settings)
+        if base is not None:
+            try:
+                base.mkdir(parents=True, exist_ok=True)
+                tmp = base / f"{_OUT_FILE}.{secrets.token_hex(4)}"
+                tmp.write_text(json.dumps(held))
+                os.replace(tmp, base / _OUT_FILE)
+            except OSError as exc:  # still ended for as long as this process runs
+                log.error("members' pages: a sign-out was not written: %s", type(exc).__name__)
+
+
+def session_ended(settings: Any, claims: dict[str, Any]) -> bool:
+    """A session without an id is none; one that signed out is over."""
+    sid = str(claims.get("sid") or "")
+    if not sid:
+        return True
+    with _out_lock:
+        return sid in _signed_out(settings)
+
+
+def new_session_id() -> str:
+    return secrets.token_urlsafe(12)
+
+
 # ── the content ─────────────────────────────────────────────────────────────────────────────
 class PublishError(Exception):
     """A version that is not published: a fixed code and words for whoever sent it."""
@@ -410,9 +571,27 @@ def folder(settings: Any) -> Path | None:
     return Path(raw) if raw else None
 
 
+VERSIONS = "versions"  # every published version is a folder of its own in there
+
+
 def _current(settings: Any) -> Path | None:
+    """The folder of the version that is live, resolved ONCE: ``current`` is a link to a
+    folder under ``versions/``, switched in one step by a publish, so whoever reads through the
+    answer of this function sees one whole version, never half of two. None when nothing was
+    published (or the link leads anywhere else)."""
     base = folder(settings)
-    return base / "current" if base else None
+    if base is None:
+        return None
+    link = base / "current"
+    try:
+        if not link.is_symlink():
+            return link if link.is_dir() else None  # a folder from before versions: as it is
+        real = Path(os.path.realpath(link))
+        if real.parent == Path(os.path.realpath(base / VERSIONS)) and real.is_dir():
+            return real
+    except OSError:
+        pass
+    return None
 
 
 def clean_path(name: str) -> str:
@@ -438,8 +617,13 @@ def clean_path(name: str) -> str:
             "invalid_type",
             "The members' pages take text, Markdown, HTML, CSS, JavaScript, images and PDF.",
         )
-    if parts[0] == "me":  # this host's own sign-in lives there
-        raise PublishError(422, "invalid_path", "The folder /me is the sign-in's own.")
+    if parts[0].lower() in RESERVED:  # the host hands these to the service itself
+        raise PublishError(
+            422,
+            "invalid_path",
+            "The names /me, /static, /theme, /brand and /api are the belfry's own on this "
+            "host: no page can live there.",
+        )
     return "/" + "/".join(parts)
 
 
@@ -505,6 +689,8 @@ def files_from_tar(data: bytes) -> dict[str, bytes]:
     homepage's command does."""
     import tarfile
 
+    if len(data) > MAX_TAR:
+        raise PublishError(413, "too_large", "The files are too big.")
     files: dict[str, bytes] = {}
     total = 0
     try:
@@ -521,7 +707,10 @@ def files_from_tar(data: bytes) -> dict[str, bytes]:
                     raise PublishError(413, "too_large", "The files are too big.")
                 f = tar.extractfile(member)
                 if f is not None:
-                    files[path] = f.read()
+                    content = f.read(MAX_FILE + 1)
+                    if len(content) > MAX_FILE:
+                        raise PublishError(413, "too_large", "The files are too big.")
+                    files[path] = content
     except tarfile.TarError as exc:
         raise PublishError(422, "invalid_zip", "That is not an archive.") from exc
     if len(files) > MAX_FILES:
@@ -554,14 +743,46 @@ def _tree(root: Path) -> dict[str, Path]:
 _publish_lock = threading.Lock()
 
 
+@contextlib.contextmanager
+def _locked(base: Path) -> Any:
+    """One publish at a time, also between the service and the server's command (another
+    process): a lock on a file of the folder."""
+    with _publish_lock, open(base / ".lock", "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _clash(paths: set[str]) -> bool:
+    """One of PATHS would have to be a file and a folder at once (``/a`` and ``/a/b.md``)."""
+    for path in paths:
+        parts = path.strip("/").split("/")
+        if any("/" + "/".join(parts[:i]) in paths for i in range(1, len(parts))):
+            return True
+    return False
+
+
+def _point(base: Path, name: str, target: Path) -> None:
+    """``base/name`` is a link to TARGET from now, switched in one step."""
+    tmp = base / f".link-{secrets.token_hex(6)}"
+    os.symlink(os.path.relpath(target, base), tmp)
+    os.replace(tmp, base / name)
+
+
 def publish(
     settings: Any, files: dict[str, bytes], scope: list[str] | None = None
 ) -> dict[str, Any]:
     """FILES (checked: files_from_zip / files_from_tar) become the members' pages. With SCOPE
     only those folders and files change: there, the new files replace what was (a file that is
-    no longer sent goes away); everything else stays. The version before is kept as
-    ``previous/``, the one before that is dropped. Returns {files, added, changed, removed,
-    paths}. PublishError ``no_storage`` when the belfry has no folder for them."""
+    no longer sent goes away); everything else stays. The version before is kept (``previous``),
+    the one before that is dropped. Returns {files, added, changed, removed, paths}.
+
+    The new version is written whole into a folder of its own under ``versions/``; then the
+    link ``current`` is switched to it in one step (os.replace), so a reader sees the old
+    version or the new one, never a mix and never nothing. PublishError ``no_storage`` when the
+    belfry has no folder for them, ``path_clash`` when a file would sit where a folder is."""
     base = folder(settings)
     if base is None:
         raise PublishError(409, "no_storage", "This belfry has no folder for members' pages.")
@@ -569,23 +790,37 @@ def publish(
         if clean_path(path.lstrip("/")) != path:
             raise PublishError(422, "invalid_path", "A file's path is not valid.")
     new = {p: c for p, c in files.items() if _in_scope(p, scope)}
-    with _publish_lock:
-        try:
-            base.mkdir(parents=True, exist_ok=True)
-            current = base / "current"
-            live = _tree(current)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        with _locked(base):
+            versions = base / VERSIONS
+            versions.mkdir(exist_ok=True)
+            link = base / "current"
+            if link.is_dir() and not link.is_symlink():  # a folder from before versions
+                legacy = versions / f"v-{int(time.time())}-{secrets.token_hex(4)}-before"
+                link.rename(legacy)
+                _point(base, "current", legacy)
+            current = _current(settings)
+            live = _tree(current) if current else {}
             kept = (
                 {} if scope is None else {p: f for p, f in live.items() if not _in_scope(p, scope)}
             )
             if len(kept) + len(new) > MAX_FILES:
                 raise PublishError(413, "too_many", f"At most {MAX_FILES} files.")
+            if _clash(set(kept) | set(new)):
+                raise PublishError(
+                    422,
+                    "path_clash",
+                    "A file and a folder would have the same name. Rename one of them, or "
+                    "publish the whole site.",
+                )
             old = {p: f for p, f in live.items() if _in_scope(p, scope)}
             added = sorted(set(new) - set(old))
             removed = sorted(set(old) - set(new))
             changed = sorted(p for p in new if p in old and old[p].read_bytes() != new[p])
-            for stale in base.glob(".new-*"):  # a publish that was cut short
+            for stale in versions.glob(".new-*"):  # a publish that was cut short
                 shutil.rmtree(stale, ignore_errors=True)
-            fresh = base / f".new-{secrets.token_hex(6)}"
+            fresh = versions / f".new-{secrets.token_hex(6)}"
             fresh.mkdir()
             for path, src in kept.items():
                 dest = fresh / path.lstrip("/")
@@ -595,17 +830,21 @@ def publish(
                 dest = fresh / path.lstrip("/")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(content)
-            previous = base / "previous"
-            if current.exists():
-                shutil.rmtree(previous, ignore_errors=True)
-                current.rename(previous)
-            fresh.rename(current)
-            (base / "published.json").write_text(
-                json.dumps({"at": int(time.time()), "files": len(kept) + len(new)})
-            )
-        except OSError as exc:
-            log.error("members' pages: not written: %s", type(exc).__name__)
-            raise PublishError(500, "not_written", "The files could not be written.") from exc
+            final = versions / f"v-{int(time.time())}-{secrets.token_hex(6)}"
+            fresh.rename(final)
+            if current is not None:
+                _point(base, "previous", current)
+            _point(base, "current", final)  # the one step every reader sees
+            keep = {final.name, current.name if current is not None else ""}
+            for other in versions.iterdir():  # one version back, no more
+                if other.name not in keep:
+                    shutil.rmtree(other, ignore_errors=True)
+            tmp = base / f".published-{secrets.token_hex(4)}"
+            tmp.write_text(json.dumps({"at": int(time.time()), "files": len(kept) + len(new)}))
+            os.replace(tmp, base / "published.json")
+    except OSError as exc:
+        log.error("members' pages: not written: %s", type(exc).__name__)
+        raise PublishError(500, "not_written", "The files could not be written.") from exc
     return {
         "files": len(kept) + len(new),
         "added": len(added),
@@ -639,9 +878,15 @@ def find(settings: Any, path: str) -> tuple[str, Path | str | None]:
     """What PATH of the host is: ("file", its Path) served as it is, ("markdown", its Path)
     rendered in the belfry's page, ("folder", the path with its /) to go to, ("empty", None)
     the front page of a site with nothing published, or ("none", None)."""
-    root = _current(settings)
-    parts = [p for p in path.split("/") if p]
-    if len(path) > MAX_PATH or "\\" in path or not all(SEGMENT.fullmatch(p) for p in parts):
+    root = _current(settings)  # resolved once: one whole version for this request
+    # the parts as they were asked: no empty one (``//x``, ``/a//b``), so nothing built from
+    # them can ever be read as another host's address
+    if not path.startswith("/") or len(path) > MAX_PATH or "\\" in path:
+        return "none", None
+    parts = path[1:].split("/")
+    if parts and parts[-1] == "":  # ``/`` and ``/folder/``
+        parts = parts[:-1]
+    if not all(SEGMENT.fullmatch(p) for p in parts):
         return "none", None
     has_files = bool(root) and root.is_dir() and any(root.iterdir())
     if not has_files:
@@ -667,7 +912,7 @@ def find(settings: Any, path: str) -> tuple[str, Path | str | None]:
             return "none", None
         return ("markdown" if ext == ".md" else "file"), target
     if target.is_dir() and not target.is_symlink():
-        return "folder", path + "/"
+        return "folder", "/" + "/".join(parts) + "/"
     md = target.with_name(target.name + ".md")
     if inside(md):
         return "markdown", md
@@ -690,18 +935,20 @@ _SIGN_OUT = (
 
 
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    """TITLE (plain words) and BODY (HTML) in the belfry's own page. Both are put in after the
+    frame is made: the frame's renaming of the first belfry's name (theme.renamed) is for the
+    service's own texts, and never runs over what somebody published."""
     from . import pages, theme
 
-    return HTMLResponse(
-        theme.frame(title, f'<div class="card prose">{body}</div>{pages.PAGE_STYLE}{_SIGN_OUT}'),
-        status_code=status,
-        headers=HEADERS,
+    t_mark, b_mark = f"belfrytitle{secrets.token_hex(8)}", f"belfrybody{secrets.token_hex(8)}"
+    page = theme.frame(
+        t_mark, f'<div class="card prose">{b_mark}</div>{pages.PAGE_STYLE}{_SIGN_OUT}'
     )
+    page = page.replace(t_mark, html.escape(title)).replace(b_mark, body)
+    return HTMLResponse(page, status_code=status, headers=HEADERS)
 
 
 def default_page(svc: Services, admin: bool) -> HTMLResponse:
-    import html
-
     name = html.escape(_name())
     how = ""
     if admin:
@@ -725,8 +972,6 @@ def default_page(svc: Services, admin: bool) -> HTMLResponse:
 
 
 def not_member_page(svc: Services) -> HTMLResponse:
-    import html
-
     domain = svc.settings.nip05_domain
     return _page(
         "For members",
@@ -745,26 +990,44 @@ def not_found_page() -> HTMLResponse:
     )
 
 
+# A link of a published page that becomes a link: another page or file of this site, written
+# relative (``rules.md``, ``../tech/vendors``, ``/handbook/``, ``#part``), or an https:// address.
+# Nothing with a scheme of its own (javascript:, data:, mailto:), no other host without https.
+_SITE_LINK = re.compile(r"^(?!//)[A-Za-z0-9._~/%-]*(#[A-Za-z0-9._~%-]*)?$")
+_WEB_LINK = re.compile(r"^https://[^\s<>\"'\\]+$")
+
+
+def page_link(url: str) -> str | None:
+    """What a Markdown link's address becomes (pages.render ``links``): itself, or None."""
+    if not url or len(url) > 2000:
+        return None
+    return url if _SITE_LINK.match(url) or _WEB_LINK.match(url) else None
+
+
 def _markdown(file: Path) -> HTMLResponse:
     from . import pages
 
-    title, body = pages.render(file.read_text(encoding="utf-8", errors="replace"))
+    title, body = pages.render(
+        file.read_text(encoding="utf-8", errors="replace"), links=page_link, published=True
+    )
     return _page(title or "Members' pages", body)
 
 
 def _file(file: Path) -> Response:
+    """The file, sent in pieces as it is read: never a whole file in memory."""
     kind = TYPES.get(file.suffix.lower()) or mimetypes.guess_type(file.name)[0]
-    return Response(
-        file.read_bytes(), media_type=kind or "application/octet-stream", headers=HEADERS
-    )
+    return FileResponse(file, media_type=kind or "application/octet-stream", headers=HEADERS)
 
 
 def _session(request: Request) -> dict[str, Any] | None:
     """The session of this host on this request: one made here (HOST_CLAIM), else None."""
     from .mypass import SESSION_COOKIE, _verify
 
-    claims = _verify(request.app.state.services, request.cookies.get(SESSION_COOKIE), "session")
-    return claims if claims and claims.get("host") == HOST_CLAIM else None
+    services = request.app.state.services
+    claims = _verify(services, request.cookies.get(SESSION_COOKIE), "session")
+    if not claims or claims.get("host") != HOST_CLAIM:
+        return None
+    return None if session_ended(services.settings, claims) else claims
 
 
 def _serve(svc: Services, partner: int, path: str) -> Response:
@@ -782,6 +1045,31 @@ def _serve(svc: Services, partner: int, path: str) -> Response:
     return not_found_page()
 
 
+def named(settings: Any, request: Request, label: str) -> bool:
+    """The request asked for ``<label>.<one of the belfry's domains>`` (the name the proxy
+    serves whatever the settings say): by its Host, or by the host the proxy's shim for an
+    older domain passed on (X-Forwarded-Host)."""
+    from . import domains
+
+    try:
+        own = {d for d in domains.names(settings) if d}
+    except Exception:  # noqa: BLE001 — the domains can't be read: the domain of the names
+        own = set()
+    own.add(str(getattr(settings, "nip05_domain", "") or "").strip().lower())
+    own.discard("")
+    asked = [
+        request.headers.get("host", ""),
+        (request.headers.get("x-forwarded-host") or "").split(",")[0],
+    ]
+    for host in asked:
+        host = host.strip().lower().rstrip(".")
+        if host.count(":") == 1:
+            host = host.rsplit(":", 1)[0]
+        if any(host == f"{label}.{d}" for d in own):
+            return True
+    return False
+
+
 async def handle(request: Request) -> Response | None:
     """The first thing every request meets (app.py). On the members' host: the answer, or None
     for what the routes serve there (the sign-in and the look). On every other host: None, after
@@ -795,6 +1083,10 @@ async def handle(request: Request) -> Response | None:
     here = bool(base) and (
         request.headers.get("host", "").lower() == urllib.parse.urlsplit(base).netloc.lower()
     )
+    if not base and named(services.settings, request, "members"):
+        # the feature is off and the proxy still knows the name: the host answers nothing,
+        # before any route of the service (it must never be one more door to them)
+        return PlainTextResponse("Not found", status_code=404)
     raw = request.cookies.get(SESSION_COOKIE)
     if raw:
         claims = _verify(services, raw, "session")
@@ -812,10 +1104,15 @@ async def handle(request: Request) -> Response | None:
         origin = request.headers.get("origin")
         if origin and origin != base:
             return PlainTextResponse("Wrong origin.", status_code=403, headers=HEADERS)
+        if raw:  # over on the server as well: the cookie is worth nothing from now
+            claims = _verify(services, raw, "session")
+            await run_in_threadpool(end_session, services.settings, claims)
         out = RedirectResponse("/", status_code=303, headers=HEADERS)
         out.delete_cookie(SESSION_COOKIE, path="/")
         return out
-    if request.method not in ("GET", "HEAD"):
+    top = path.split("/", 2)[1] if path.startswith("/") else ""
+    if request.method not in ("GET", "HEAD") or top.lower() in RESERVED:
+        # nothing else of the service answers on this host: no API, no pass, no console
         return PlainTextResponse("Not found", status_code=404, headers=HEADERS)
     sess = _session(request) if raw else None
     if sess is None:
@@ -835,8 +1132,6 @@ async def handle(request: Request) -> Response | None:
         else:
             out.delete_cookie(passlogin.NEXT, path="/me")
         return out
-    if path.startswith("/me/") or path == "/me":
-        return not_found_page()
     return await run_in_threadpool(_serve, services, int(sess["partner"]), path)
 
 
@@ -855,28 +1150,50 @@ def register(app: FastAPI) -> None:
         s: Services = request.app.state.services
         if not home(s.settings) or on_host(request):
             raise ApiError(404, "not_found", "This belfry has no members' pages.")
-        body = await request.body()
-        caller = authenticate(
-            s, request.app.state.api_seen, request.headers.get("authorization"), "POST", API, body
+        # the size first, from what the request says about itself, before a byte is read and
+        # before any work on who sent it; then the read itself stops at the same line
+        declared = request.headers.get("content-length") or ""
+        if declared and (not declared.isdigit() or int(declared) > MAX_BODY):
+            raise ApiError(413, "too_large", "The zip is at most 20 MB.")
+        chunks, size = [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_BODY:
+                raise ApiError(413, "too_large", "The zip is at most 20 MB.")
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        del chunks
+        caller = await run_in_threadpool(
+            authenticate,
+            s,
+            request.app.state.api_seen,
+            request.headers.get("authorization"),
+            "POST",
+            API,
+            body,
         )
         admins = await run_in_threadpool(apps.admin_pubkeys, s)
         if caller not in admins:
             raise ApiError(403, "not_admin", "Only the belfry's admins publish members' pages.")
-        try:
-            data: Any = json.loads(body or b"{}")
-        except ValueError:
-            data = None
+
+        def parse() -> Any:
+            try:
+                return json.loads(body or b"{}")
+            except ValueError:
+                return None
+
+        data = await run_in_threadpool(parse)  # 27 MB of JSON: never on the event loop
         await retries.begin(request, caller, data)  # a repeat is answered (docs/retries.md)
         if not isinstance(data, dict) or not isinstance(data.get("zip"), str):
             raise ApiError(400, "invalid_json", 'Send {"zip": "<base64 of a zip file>"}.')
         if len(data["zip"]) > MAX_ZIP * 4 // 3 + 1024:
             raise ApiError(413, "too_large", "The zip is at most 20 MB.")
-        try:
-            raw = base64.b64decode(data["zip"], validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise ApiError(422, "invalid_zip", "zip: the file in base64.") from exc
 
         def work() -> dict[str, Any]:
+            try:
+                raw = base64.b64decode(data["zip"], validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise PublishError(422, "invalid_zip", "zip: the file in base64.") from exc
             scope = clean_scope(data.get("paths"))
             return publish(s.settings, files_from_zip(raw), scope)
 
@@ -939,9 +1256,13 @@ __all__ = [
     "home",
     "is_admin",
     "may_enter",
+    "named",
     "on_host",
+    "page_link",
     "publish",
     "register",
+    "send_code",
     "signin_member",
     "status",
+    "verify_code",
 ]
