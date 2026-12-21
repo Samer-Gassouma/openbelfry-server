@@ -1551,7 +1551,13 @@ def report(res: Result) -> str:
     head = f"**{SAID[res.status]}** in {res.seconds:.1f} s · run by {res.by}"
     if res.status == PASSED and skipped:
         head += f" · {skipped} step{'s' if skipped != 1 else ''} skipped"
-    lines = [head, ""]
+    # the first line tells the result; the rest folds behind "Show more" (MSG-111). A run
+    # that failed keeps its failed steps above the fold
+    lines = [head]
+    for st in res.steps:
+        if st.status == FAILED:
+            lines.append(f"{MARK[st.status]} {st.title}" + (f": {st.words}" if st.words else ""))
+    lines += ["", "---", ""]
     if res.said:
         lines += [res.said, ""]
     for s in res.steps:
