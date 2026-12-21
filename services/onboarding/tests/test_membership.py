@@ -69,6 +69,25 @@ def test_settings_default_to_admins_and_only_admins_change_them(world):
         assert call(c, bob, "/membership", method="GET").json()["may_invite_members"] is True
 
 
+def test_belfry_json_says_how_membership_works(world):
+    """The app's belfry card reads belfry.json `membership` (SERVER-NEEDS 13): how requests
+    are accepted and the question its Ask to join form asks."""
+    rsvc, _p, _k, ada, _ada_id, _s = world
+    with TestClient(create_app(rsvc)) as c:
+        doc = c.get("/.well-known/belfry.json").json()
+        assert doc["membership"] == {
+            "accept": "admins",
+            "question": "Why would you like to join?",
+        }
+        # the form and the card ask the same question
+        assert "Why would you like to join?" in c.get("/apply").text
+        call(c, ada, "/membership", {"accept": "vouches", "vouches": 3})
+        assert c.get("/.well-known/belfry.json").json()["membership"] == {
+            "accept": "vouches",
+            "question": "Why would you like to join?",
+        }
+
+
 def test_member_links_follow_the_setting(world):
     rsvc, _p, _k, ada, _ada_id, _s = world
     bob, _ = person(rsvc, "bob@belfry.test", "Bob")
@@ -283,3 +302,4 @@ def test_the_members_directory(world):
         assert got.status_code == 200, got.text
         keys = [m["pubkey"] for m in got.json()["members"]]
         assert pk(bob) in keys and pk(ada) in keys
+

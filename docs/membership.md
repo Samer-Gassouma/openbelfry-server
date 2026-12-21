@@ -118,6 +118,21 @@ they got; "" when they sent none). The older ways keep their invite: the form on
 the person later proves that address (`/apply/verify` or `/login/verify`), the request that waits
 becomes a verified one.
 
+## Asking to join from an app (SERVER-NEEDS 13)
+
+`POST /api/v1/apply` (also `/api/apply`; no sign-in, the checks and limits of the chat's form)
+takes JSON: `{"name", "email", "answer", "agreed"?: [<2100 id>…], "website"?}`. `answer` is
+the motivation (`motivation`, the chat's older name, is taken too); `agreed` holds the
+charter's ticked ids and every agreement is required when there is a charter; `website` is
+the hidden field (a filled one is dropped, as on the web form). It answers `{"ok": true}`, or
+400 `bad_request` (not a JSON object), `missing`, `unticked`, `refused` (the register's own
+words for a bad address).
+
+belfry.json carries `membership`: `{"accept": "admins" | "vouches", "question": "<the
+question the form asks>"}` (defaults `admins` and "Why would you like to join?"), so an app's
+belfry card can say how one gets in and ask the same question. The accept rule is the one
+under Membership settings; `question` is what the form at `/apply` asks.
+
 ## A name and a username (2026-11-19)
 
 The username is the person's address here, `<username>@<domain>`: they log in with it, people

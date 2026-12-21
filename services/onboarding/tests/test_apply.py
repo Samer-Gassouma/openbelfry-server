@@ -77,3 +77,24 @@ def test_apply_api_for_the_chat(web, odoo):  # noqa: F811
     r = web.post("/api/apply", json={"email": "a@b.c", "motivation": "x", "website": "x"})
     assert r.status_code == 200 and len(odoo.tables["belfry.application"]) == 1
     assert web.post("/api/apply", content=b"[]").status_code == 400
+
+
+def test_apply_api_v1_for_the_apps(web, odoo):  # noqa: F811
+    """The app's Ask to join (SERVER-NEEDS 13): the same form at /api/v1/apply, with the answer
+    under `answer`; no sign-in, the name as sent, both names of the question taken."""
+    body = {"name": "Eli Baker", "email": "eli@example.org", "answer": "I bake for the street."}
+    r = web.post("/api/v1/apply", json=body)
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    row = next(iter(odoo.tables["belfry.application"].values()))
+    want = ("Eli Baker", "eli@example.org", "I bake for the street.")
+    assert (row["name"], row["email"], row["motivation"]) == want
+    # the chat's name of the answer still works; an empty one is missing
+    r = web.post("/api/v1/apply", json={**body, "email": "mo@example.org", "motivation": "Hi"})
+    assert r.status_code == 200
+    assert web.post("/api/v1/apply", json={**body, "answer": " "}).json()["error"] == "missing"
+    assert web.post("/api/v1/apply", json={"email": "x@example.org"}).json()["error"] == "missing"
+    # the honeypot is dropped like the web form's
+    n = len(odoo.tables["belfry.application"])
+    r = web.post("/api/v1/apply", json={**body, "website": "x"})
+    assert r.status_code == 200 and len(odoo.tables["belfry.application"]) == n
+    assert web.post("/api/v1/apply", content=b"[]").status_code == 400

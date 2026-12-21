@@ -630,6 +630,16 @@ def register(app: FastAPI) -> None:
                 doc["charter"] = has
         except Exception as exc:  # noqa: BLE001
             log.warning("belfry.json: charter unknown: %s", exc)
+        # how membership works (membership.py, apply.py): the accept rule and the question
+        # the apply form asks, so an app's "Ask to join" card says how one gets in
+        try:
+            from . import apply as apply_mod
+            from . import membership
+
+            conf = await run_in_threadpool(membership.settings, services)
+            doc["membership"] = {"accept": conf["accept"], "question": apply_mod.QUESTION}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("belfry.json: membership unknown: %s", exc)
         # members' own agents (agents.py): agent key → its member's key
         owners = getattr(services.odoo, "agent_owners", None)
         if owners is not None:

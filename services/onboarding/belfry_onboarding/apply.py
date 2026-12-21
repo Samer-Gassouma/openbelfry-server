@@ -80,7 +80,7 @@ say yes.</p>
 <form method="post" action="/apply" class="fb">
 <label>Your name <input type="text" name="name" maxlength="200" required value="{E(v.get("name", ""))}"></label>
 <label>Your e-mail <input type="email" name="email" maxlength="200" required value="{E(v.get("email", ""))}"></label>
-<label>Why would you like to join? <textarea name="motivation" rows="6" maxlength="4000" required>{E(v.get("motivation", ""))}</textarea></label>
+<label>{E(QUESTION)} <textarea name="motivation" rows="6" maxlength="4000" required>{E(v.get("motivation", ""))}</textarea></label>
 {shifts}
 {charter}
 <label class="hp" aria-hidden="true">Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
@@ -160,6 +160,10 @@ def _ctx(svc: Services, agreements: list[dict[str, Any]] | None = None) -> dict[
 MISSING = "Please fill in your name, e-mail and motivation."
 MISSING_API = "Please give your e-mail and a few words on why you would like to join."
 API = "/api/apply"
+# The question the form asks (belfry.json `membership.question` says it too, so an app's
+# "Ask to join" card asks the same). `answer` is the app's name for it, `motivation` the chat's.
+QUESTION = "Why would you like to join?"
+API_V1 = "/api/v1/apply"
 UNTICKED = "Please tick each agreement of the charter: joining means agreeing to them."
 
 
@@ -211,10 +215,12 @@ def register(app: FastAPI) -> None:
         return HTMLResponse(thanks_page())
 
     @app.post(API)
+    @app.post(API_V1)
     @retries.repeatable
     async def apply_api(request: Request) -> JSONResponse:
-        """The chat's own form (chat.<domain>/apply; Xavier, 2026-11-18): e-mail, why, the
-        charter's ticks. The name is optional: the part of the address before the @ otherwise."""
+        """The chat's and the apps' own form (chat.<domain>/apply; Xavier, 2026-11-18): e-mail,
+        why, the charter's ticks. The name is optional: the part of the address before the @
+        otherwise. ``answer`` is the apps' name for ``motivation`` (docs/membership.md)."""
         from . import invite
 
         def no(error: str, message: str, status: int = 400) -> JSONResponse:
@@ -230,9 +236,11 @@ def register(app: FastAPI) -> None:
             body = None
         if not isinstance(body, dict):
             return no("bad_request", "Send JSON.")
-        text = {
-            k: str(body.get(k) or "").strip() for k in ("name", "email", "motivation", "website")
-        }
+        text = {k: str(body.get(k) or "").strip() for k in ("name", "email", "website")}
+        answer = body.get("answer")
+        text["motivation"] = str(
+            (answer if answer is not None else body.get("motivation")) or ""
+        ).strip()
         raw = body.get("agreed")
         ticked = [str(v) for v in raw][:100] if isinstance(raw, list) else []
         # nobody signs this call: a repeat is one of the same address with the same client_id
