@@ -401,6 +401,11 @@ home.
   counts for that person only; it is done for the place when everyone who read the place at the
   time has done it, and "Mark as done for everyone" is not offered. Unassign / a later `assign`
   with a `p` ends it. (owner, 2026-12-21; the reuse of `each` is the lead's choice, to confirm.)
+  As built (shared cases: belfry-ios `vectors/todo-everybody.json`, sha256 fc493a81…c18b2): while
+  it is everybody's it has no assignee; only a person's own `done` / `undone` marks or unmarks
+  them; it ends with an `assign` with a `p`, a `claim` (on the claimer), or an `unassign` with
+  `["each","1"]` and no `p` (on nobody), and every mark is dropped; giving a done to-do to
+  everybody opens it again with no marks. Channels and groups only (not a conversation's to-dos).
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
