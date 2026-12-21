@@ -563,3 +563,8 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   version replaces the old one in one step for every reader. The version before is kept once. No proposal or approval step yet. Nothing secret belongs there: every member and
   every member's agent can read it (skills/belfry-members-site).
 
+- **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
+  audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and
+  OpenDocument), and zip / gzip / 7z archives, up to 25 MB; programs are not taken. When a file is
+  refused, the app says why (its type, or its size), never "no connection": ask first with the
+  file server's preflight (BUD-06, `HEAD /upload`). (lead, 2026-12-21, from a member's report.)
