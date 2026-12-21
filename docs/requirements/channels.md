@@ -382,3 +382,28 @@ home.
   channel or group open beside Today, else the town square; the list is Recent (places I was
   last active in), then Just me, then every other place. Replaces CH-102's "Just me by
   default". (owner, 2026-12-21, to the web agent; web chat 0f6f55d; boards branding/wide-today-pick*.)
+- **CH-115** [apps] Assigning shows at once: the to-do's sub-line changes to the new person the
+  moment it is picked (local record first, UI-71), dimmed until the event has reached the
+  belfry, then normal. Same for Unassign and Everybody. (owner, 2026-12-21.)
+- **CH-116** [phones] An open to-do: the top bar reads "To-do: <beginning of the title>", left
+  aligned with everything under it; the assign actions (Assign to me, Give to someone…, Put it
+  back to Nobody, Start / Stop working on it, Mark as done, Open it again) live in the ⋯ menu on
+  the right, not in a menu behind a tap on the header. Replaces CH-113's "a tap offers" on
+  phones. (owner, 2026-12-21, iOS and Android.)
+- **CH-117** [all] The assign sheet: left-aligned top bar; first Unassigned, then Everybody,
+  then Me, then everyone else, each with "<done> of <assigned> done": the to-dos of this place
+  given to them and how many of those they finished (worked out on the device). (owner,
+  2026-12-21.)
+- **CH-118** [all] Everybody: a to-do given to everybody shows in the list of every person of the
+  place until that person marks it done for themselves; opening it, the timeline shows who did
+  it and when. Wire (no new tag: the charter's `each`, docs/charter.md): kind 2101
+  `["action","assign"]` with `["each","1"]` and no `p`; a person's own 2101 `done` / `undone`
+  counts for that person only; it is done for the place when everyone who read the place at the
+  time has done it, and "Mark as done for everyone" is not offered. Unassign / a later `assign`
+  with a `p` ends it. (owner, 2026-12-21; the reuse of `each` is the lead's choice, to confirm.)
+- **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
+  assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
+  2026-12-21.)
+- **CH-120** [Android] The left menu shows the first five groups or channels of a section, then
+  "Show more", as on iOS; each group shows its own name (never a default or an id: UI-30).
+  (owner, 2026-12-21.)

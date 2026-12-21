@@ -395,3 +395,5 @@ screen and every review starts from these rules; UI-71 is their first statement.
   UI-94, added the same day: rows of the same person, the same kind of activity and the same
   place within one hour are one row with a count ("Leen added 7 to-dos", "Valley sent 4
   messages in #Tests"); the widget's five rows count such groups. (owner, 2026-12-21.)
+- **UI-97** [all] On a profile screen, tapping the picture shows it large (full screen, close by
+  tap or swipe down). (owner, 2026-12-21.)
