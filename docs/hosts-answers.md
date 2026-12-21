@@ -1,20 +1,7 @@
 # Answers for the hosts only (EV-66, EV-67)
 
-Status: **proposal** (2026-12-09). Server built 2026-12-21: `hosts_key` in
-`GET /events/<link>`, a ticket's `question` tags in its `questions` (the `prompt` tag read as
-one question for all), the `sealed` shape checked on a join request (9021) and on a website
-application at a belfry without threads — the signer signs the tag as given, the belfry never
-opens it — and the sealed tag shown to the hosts in `earlier`
-(`GET /events/<link>/applications`, `sealed.py`: `seal_hosts_answers` / `open_hosts_answers`).
-Rules: `docs/requirements/events.md` EV-66, EV-67. Encryption: `docs/encrypted.md`
-(format 3), which this reuses without changing it.
-
-Where this lands on a belfry with threads (`docs/event-applications.md`, EV-78 … EV-91, the
-later contract): answers go in the participant's encrypted thread with the hosts instead of
-in a 9021 in the event's group, the hosts' group is `pod-hosts-…` with its group key served
-by `GET /groups/<group>/key`, and `/apply` refuses `sealed` as `private_answers`. The
-`hosts_key` tag, the ticket questions and the sealed shape above are the join-request path,
-which a belfry without threads (Odoo, format 1) still runs.
+Status: **proposal** (2026-12-09), nothing built. Rules: `docs/requirements/events.md` EV-66,
+EV-67. Encryption: `docs/encrypted.md` (format 3), which this reuses without changing it.
 
 First use: the Open Source Kids Village family registration on opensourcevillage.org. Parents
 must be able to give the number of kids, their ages and photo consent without anyone but the
