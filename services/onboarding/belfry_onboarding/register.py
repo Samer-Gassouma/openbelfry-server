@@ -238,33 +238,39 @@ class Register(OdooApi):
         """Every record of MODEL. The tests' ghost people (SRV-111: a contact and a pass
         marked ``ghost``, selftests.ghost) are in no list: only GHOSTS=True, or a question
         that names one record (``_names_one``), sees them."""
-        rows = self._db.execute(
-            "SELECT id, data FROM records WHERE model = ? ORDER BY id", (model,)
-        ).fetchall()
+        with self._lock:  # one connection, used from several threads (background jobs, requests)
+            rows = self._db.execute(
+                "SELECT id, data FROM records WHERE model = ? ORDER BY id", (model,)
+            ).fetchall()
         out = [{**json.loads(d), "id": i} for i, d in rows]
         if not ghosts and model in GHOST_MODELS:
             out = [r for r in out if not r.get("ghost")]
         return out
 
     def _get(self, model: str, rec_id: int) -> dict[str, Any] | None:
-        row = self._db.execute(
-            "SELECT data FROM records WHERE model = ? AND id = ?", (model, int(rec_id))
-        ).fetchone()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT data FROM records WHERE model = ? AND id = ?", (model, int(rec_id))
+            ).fetchone()
         return {**json.loads(row[0]), "id": int(rec_id)} if row else None
 
     def _put(self, model: str, rec: dict[str, Any]) -> None:
         data = {k: v for k, v in rec.items() if k != "id"}
-        self._db.execute(
-            "INSERT OR REPLACE INTO records (model, id, data) VALUES (?, ?, ?)",
-            (model, rec["id"], json.dumps(data, default=str)),
-        )
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO records (model, id, data) VALUES (?, ?, ?)",
+                (model, rec["id"], json.dumps(data, default=str)),
+            )
 
     def _next(self, name: str, start: int = 0) -> int:
-        row = self._db.execute("SELECT value FROM sequences WHERE name = ?", (name,)).fetchone()
-        value = max(row[0] if row else 0, start) + 1
-        self._db.execute(
-            "INSERT OR REPLACE INTO sequences (name, value) VALUES (?, ?)", (name, value)
-        )
+        with self._lock:
+            row = self._db.execute(
+                "SELECT value FROM sequences WHERE name = ?", (name,)
+            ).fetchone()
+            value = max(row[0] if row else 0, start) + 1
+            self._db.execute(
+                "INSERT OR REPLACE INTO sequences (name, value) VALUES (?, ?)", (name, value)
+            )
         return value
 
     def param(self, key: str, default: str = "") -> str:
