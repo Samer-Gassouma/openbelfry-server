@@ -675,7 +675,7 @@ def _requests(svc: Services, acct: dict[str, Any]) -> tuple[list[dict], list[dic
                     "url": _request_url(svc, snap, t),
                 }
             )
-        for c in webrequests._comments(snap, t, mine):
+        for c in webrequests._comments(snap, t, mine, acct["pubkey"]):
             if c["pubkey"] == acct["pubkey"]:
                 comments.append(
                     {

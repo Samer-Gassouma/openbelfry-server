@@ -289,6 +289,8 @@ def test_replies_are_gathered_hourly_one_mail_per_address(world):
     svc, relay = world
     setting(relay, MEMBER, vis="members")  # the channel's visibility, the newer form
     assert webthreads.sites(svc, fresh=True)["ideas"]["list"] == "own"
+    # what the public page hides leaves the belfry's own addresses (PRIV-53)
+    assert domains.primary(svc.settings) in webthreads.sites(svc)["ideas"]["domains"]
     with TestClient(create_app(svc), base_url="https://belfry.test") as c:
         cards = []
         for title in ("First", "Second"):

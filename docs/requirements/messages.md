@@ -292,3 +292,7 @@ Encryption rules are in encryption.md.
 - **MSG-112** [apps] Back goes where you came from: a conversation opened from someone's profile
   ("Send a message") goes back to that profile, not to the Messages list. (owner, 2026-12-21,
   seen on iOS.)
+- **MSG-113** [apps] A message's action buttons (Approve, Decline, Close, Approve and publish…)
+  show only when the message is opened, never in the channel's feed. Tapping anywhere on the
+  message opens it, to answer or to act. Reactions and links in the feed work as before. (owner,
+  2026-12-22: "to avoid overwhelming the interface".)

@@ -61,6 +61,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from . import publictext
 from .core import Services
 
 log = logging.getLogger(__name__)
@@ -169,7 +170,7 @@ def sites(svc: Services, fresh: bool = False) -> dict[str, dict[str, Any]]:
 
 
 def _read_sites(svc: Services, relay: Any, sign: Any) -> dict[str, dict[str, Any]]:
-    from . import apps
+    from . import apps, domains
 
     events = relay.query([{"kinds": [30078], "#t": [TAG], "limit": 500}], sign) or []
     latest: dict[str, dict[str, Any]] = {}
@@ -253,6 +254,8 @@ def _read_sites(svc: Services, relay: Any, sign: Any) -> dict[str, dict[str, Any
             "posts": conf["posts"],
             "name": name,
             "about": about,
+            # addresses at any of the belfry's domains are its own
+            "domains": [*domains.names(svc.settings), *domains.redirects(svc.settings)],
         }
     return out
 
@@ -548,15 +551,31 @@ def edited(
     edits: dict[str, list[dict]],
     site: dict[str, Any] | None = None,
     mine: bool = True,
+    hide: bool = True,
 ) -> dict[str, Any]:
     """E as its author's latest edit says it (``edited_at`` set), or E itself. For anyone but
     the author (MINE false) only the edits made while the channel was public count, as for
-    everything else on the page."""
+    everything else on the page, and the e-mail addresses and phone numbers in it are hidden
+    (PRIV-53; HIDE false: for the one who wrote E in someone else's thread)."""
     out = e
     for x in edits.get(e["id"], []):
         if mine or site is None or public_at(site, x["created_at"]):
             out = _apply(out, x)
-    return out
+    return out if mine or site is None or not hide else hidden(out, site)
+
+
+# the tags whose words a page or an answer shows
+SHOWN_TAGS = ("subject", "offer-lead", "mail-name")
+
+
+def hidden(e: dict[str, Any], site: dict[str, Any]) -> dict[str, Any]:
+    """E as the public reads it (publictext.hide). The event kept in the snapshot is untouched."""
+    own = site.get("domains") or []
+    tags = [
+        [t[0], publictext.hide(t[1], own), *t[2:]] if len(t) > 1 and t[0] in SHOWN_TAGS else t
+        for t in e.get("tags", [])
+    ]
+    return {**e, "content": publictext.hide(e.get("content") or "", own), "tags": tags}
 
 
 def _root_of(e: dict[str, Any]) -> str:

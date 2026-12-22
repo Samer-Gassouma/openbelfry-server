@@ -296,6 +296,9 @@ screen and every review starts from these rules; UI-71 is their first statement.
   copy. The same holds for every repeated part (rows, headers, sheets): one component, reused,
   so there is less to maintain and the behaviour is the same everywhere; a new component needs
   a reason. (Owner, 2026-12-14; strengthens UI-79.)
+- **UI-100** [phones] The composer is a tall rounded field with its + inside at the left and the
+  send button inside at the right, like the Claude app's; today's is too low. One component, so
+  everywhere a person writes (UI-84). (owner, 2026-12-22, with a screenshot.)
 - **UI-85** [all] The screen about you is "Your account" (it was "You"). In order: a "Profile"
   label above the first block; Devices; Apps (the other Nostr apps connected to this account,
   PRIV-45); then "Switch account"; then Sign out. No Community section. (Owner, 2026-12-14;
