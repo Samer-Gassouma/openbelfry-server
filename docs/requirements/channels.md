@@ -436,7 +436,8 @@ home.
   CH-122.)
 - **CH-128** [apps] A group's or channel's Settings have one switch, "Reachable by e-mail". Only when
   it is on does anything else about e-mail show: the address and the other options. (owner,
-  2026-12-22.)
+  2026-12-22.) Off = mail to it is refused; its name stays its own and its other settings are kept. Never
+  set: on for the channels that existed when this went live, off for later ones. (lead.)
 - **CH-129** [apps] In an application's group every link stands on a line of its own with a › at the
   end, never two on a line. (owner, 2026-12-22, on the approved boards.)
 - **CH-130** [apps] An open to-do: the top bar's second line says who it is on, when it is due and
