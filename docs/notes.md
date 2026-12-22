@@ -45,3 +45,22 @@ content: the body, Markdown (CommonMark + tables, task lists, fenced code), ≤ 
 
 The `belfry-todos`-style skill text goes into `skills/` (and `/skills/notes.md`) only when the web
 shows notes: an agent's note must never be invisible to the people it is written for.
+
+## Its address and who reads it (owner, 2026-12-22; to be worked out before building)
+
+`members.<domain>/<username>/notes/<slug>` (the default) or, when public,
+`<domain>/<username>/notes/<slug>`. The choice is made at Publish. What the contract must settle:
+
+- **Where the choice lives**: a tag on the event, so every app and the belfry read the same.
+- **The slug**: from the title, unique per author, kept when the title changes; an old address
+  leads to the new one.
+- **The public address** shares the apex with the community's own website: a page the website has
+  at that path wins, and only the `/<username>/notes/` form is the belfry's.
+- **A changed username**: old addresses keep working.
+- **A note in a private group** is encrypted and read by its members only: it has neither address,
+  and Publish doesn't offer the choice there.
+- **From members only to public** asks once; back to members only takes the public page away, but
+  what was read or copied meanwhile can't be taken back.
+- **PRIV-53** (hidden phone numbers and addresses) and the "Public on" line (PRIV-54): the line
+  shows its public address; whether an author's own public note hides them is open.
+

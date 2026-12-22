@@ -237,6 +237,10 @@ home.
   so that agents know how to add a note with markdown. The note should have a small preview and
   then on click we should see it directly in a nice reading focus mode." (owner, 2026-11-30)
   → docs/notes.md, the Notes canvas
+  A note has an address of its own: `members.<domain>/<username>/notes/<slug>`, or
+  `<domain>/<username>/notes/<slug>` when it is public. Publishing offers the two: **Members
+  only** (the default) or **Public**. (owner, 2026-12-22, on the Notes canvas: "When publishing
+  the note there should be the option to publish for members only (default) or make it public.")
 - **CH-98** [apps] (Owner, 2026-12-07; changes CH-94's Delete question) Swipes on an e-mail
   thread: a label never wraps; Delete asks no question and the row slides out to the left;
   Close changes the status in place and the list does not move; the person stays on the same
