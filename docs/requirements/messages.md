@@ -294,5 +294,6 @@ Encryption rules are in encryption.md.
   seen on iOS.)
 - **MSG-113** [apps] A message's action buttons (Approve, Decline, Close, Approve and publish…)
   show only when the message is opened, never in the channel's feed. Tapping anywhere on the
-  message opens it, to answer or to act. Reactions and links in the feed work as before. (owner,
+  message opens it, to answer or to act. That holds for every message of a channel or group,
+  with buttons or not; in direct messages and Notes only for one with buttons (lead, same day). Reactions and links in the feed work as before. (owner,
   2026-12-22: "to avoid overwhelming the interface".)
