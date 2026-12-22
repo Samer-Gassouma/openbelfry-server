@@ -299,6 +299,17 @@ screen and every review starts from these rules; UI-71 is their first statement.
 - **UI-100** [phones] The composer is a tall rounded field with its + inside at the left and the
   send button inside at the right, like the Claude app's; today's is too low. One component, so
   everywhere a person writes (UI-84). (owner, 2026-12-22, with a screenshot.)
+- **UI-101** [web first; the phones when the owner says so] In focus the composer's lower row is:
+  +, a chip, then at the right a microphone and send. The chip says what will be posted and
+  where: the type in full strength (Message, To-do, Note), the place dimmed ("#requests",
+  "Garden crew", "Ana"). A tap on it changes the type. (owner, 2026-12-22, with a screenshot of
+  the Claude app: "Instead of model name, show where the message will be posted (use that chip to
+  reflect the current type between message/todo/note and then the place".) Note is offered once
+  notes exist (CH-93).
+- **UI-102** [web first] The microphone records a voice message to post quickly: a tap starts, the
+  row shows the time and the level, with cancel and send; send posts it. What was recorded is
+  never lost (the recorder keeps it on the device until it is posted). The same audio attachment
+  as today's recordings, no new wire. (owner, 2026-12-22.)
 - **UI-85** [all] The screen about you is "Your account" (it was "You"). In order: a "Profile"
   label above the first block; Devices; Apps (the other Nostr apps connected to this account,
   PRIV-45); then "Switch account"; then Sign out. No Community section. (Owner, 2026-12-14;
