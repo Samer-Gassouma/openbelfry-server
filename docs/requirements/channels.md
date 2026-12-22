@@ -420,6 +420,10 @@ home.
   stronger signal. It holds inside each section (working on now, up next, done today); within
   each half the usual order stays. Everywhere such a list shows: a place's To-dos, My to-dos,
   Today, a profile. (owner, 2026-12-22.)
+  Details (lead, same day): an open Everybody to-do sits in "Up next", after the person's own;
+  "Open" holds only nobody's. A face stays in the row when that person's only to-do here is given
+  to everybody: the row holds me, whoever has a to-do here by name, and whoever had one by name
+  among the to-dos shown. The assign sheet's "x of y done" (CH-117) counts to-dos given by name.
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
