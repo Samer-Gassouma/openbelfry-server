@@ -58,7 +58,8 @@ content: the body, Markdown, up to 60 000 characters, not empty
   `h`. Pinning: the existing label with `["a", "30023:<author>:<d>"]` and `["e", <newest id>]`; a note's
   pin is keyed by its `a`.
 - **Links**: `https://chat.<domain>/#/c/<channel>/note/<username>/<d>` (the author's npub when
-  there is no username). Both web addresses of this belfry open in the chat as well and show as a
+  there is no username), or without the channel: `https://chat.<domain>/#/note/<username>/<d>`; the
+  web pages use this one, because a group's id carries its name. Both web addresses of this belfry open in the chat as well and show as a
   preview box: title and author, never the address.
 - **Posts setting**: notes are allowed unless the channel's settings say `"notes": false`, a key of
   its own next to `accepts` (docs/one-shape.md). Not a fifth value of `accepts`: a list written

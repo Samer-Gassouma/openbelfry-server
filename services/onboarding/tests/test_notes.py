@@ -158,7 +158,7 @@ def test_a_public_note_is_read_by_anyone(hosts, groups, ada):
     assert 'property="og:description" content="How we cook"' in r.text
     assert 'name="description" content="How we cook"' in r.text
     assert 'property="og:url" content="https://belfry.test/ada/notes/soup"' in r.text
-    chat = "https://chat.belfry.test/#/c/kitchen/note/ada/soup"
+    chat = "https://chat.belfry.test/#/note/ada/soup"
     assert r.text.count(f'href="{chat}"') == 2 and r.text.count("Open in the chat") == 2
     csp = r.headers["content-security-policy"]
     assert "default-src 'none'" in csp and "script" not in csp and "<script" not in r.text
@@ -256,6 +256,20 @@ def test_the_members_host_shows_public_notes_too_and_the_same_groups(hosts, rsvc
     r = get(hosts, "/ada/notes/closed-public")
     assert r.status_code == 200 and "Club" not in r.text  # a closed group is not named in public
     assert get(hosts, "/ada/notes/closed").status_code == 404
+
+
+def test_a_public_note_never_names_its_closed_group(hosts, rsvc, groups, ada):
+    """A group's id carries its name: neither is anywhere in the page, head and links included."""
+    key, partner = ada
+    groups.group("pod-garden-crew-ab12", "Garden crew", "closed")
+    note(groups, key, PUBLIC, h="pod-garden-crew-ab12")
+    r = get(hosts)
+    assert r.status_code == 200
+    said = (r.text + str(dict(r.headers))).lower()
+    assert not re.search(r"pod-|garden|crew|ab12", said)
+    # nor in the members' page's links (it does name the channel at its foot)
+    text = signed_in(hosts, rsvc, partner).get("/ada/notes/soup").text
+    assert "pod-garden" not in text and "Written in #Garden crew" in text
 
 
 # ── which copy counts ───────────────────────────────────────────────────────────────────────

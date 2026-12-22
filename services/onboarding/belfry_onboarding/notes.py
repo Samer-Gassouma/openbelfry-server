@@ -440,7 +440,7 @@ def _on_the_web(svc: Services, group: str) -> bool:
 
 def page(svc: Services, note: dict[str, Any], key: str, username: str, slug: str, public: bool):
     """The note as a whole page (HTML). PUBLIC: the apex's, for anyone."""
-    from . import theme, webthreads
+    from . import theme
 
     own = _own_domains(svc)
 
@@ -476,7 +476,8 @@ def page(svc: Services, note: dict[str, Any], key: str, username: str, slug: str
 
         home = urlsplit(membersite.home(svc.settings)).netloc
         where = f"{_LOCK}<span>Members only · {E(home + path)}</span>"
-    link = f"{webthreads._chat_link(svc, note['group'])}/note/{username}/{slug}"
+    # without the channel: a group's id carries its name, and it may be a closed one
+    link = f"{chat}/#/note/{username}/{slug}"
     edited = " · edited" if note["at"] - note["published"] > 60 else ""
     channel = note["channel"]
     if public and channel and not _on_the_web(svc, note["group"]):
