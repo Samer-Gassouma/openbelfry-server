@@ -310,6 +310,13 @@ screen and every review starts from these rules; UI-71 is their first statement.
   row shows the time and the level, with cancel and send; send posts it. What was recorded is
   never lost (the recorder keeps it on the device until it is posted). The same audio attachment
   as today's recordings, no new wire. (owner, 2026-12-22.)
+- **UI-103** [apps] One full-screen picture viewer for the whole app: messages, Files, to-dos, events,
+  notes, direct messages. Swipe to the next and the previous; at the bottom left who posted it and
+  when, with a link to the original post; a button to save the picture. (owner, 2026-12-22: "Make
+  sure you reuse a common component for showing a full screen carousel of pictures".)
+- **UI-104** [apps] In every list with times (groups, messages, channels) the times are aligned in
+  one column at the right, whether or not there is something new; the number of new messages stands
+  below the time, never beside it. (owner, 2026-12-22.)
 - **UI-85** [all] The screen about you is "Your account" (it was "You"). In order: a "Profile"
   label above the first block; Devices; Apps (the other Nostr apps connected to this account,
   PRIV-45); then "Switch account"; then Sign out. No Community section. (Owner, 2026-12-14;

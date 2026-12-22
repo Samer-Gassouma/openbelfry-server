@@ -431,6 +431,19 @@ home.
   "Open" holds only nobody's. A face stays in the row when that person's only to-do here is given
   to everybody: the row holds me, whoever has a to-do here by name, and whoever had one by name
   among the to-dos shown. The assign sheet's "x of y done" (CH-117) counts to-dos given by name.
+- **CH-127** [apps] The Files screen shows either **Images** or **Files**; there is no All. A drop
+  box link is made from ⋯; the app keeps no list of earlier ones. (owner, 2026-12-22; changes
+  CH-122.)
+- **CH-128** [apps] A group's or channel's Settings have one switch, "Reachable by e-mail". Only when
+  it is on does anything else about e-mail show: the address and the other options. (owner,
+  2026-12-22.)
+- **CH-129** [apps] In an application's group every link stands on a line of its own with a › at the
+  end, never two on a line. (owner, 2026-12-22, on the approved boards.)
+- **CH-130** [apps] An open to-do: the top bar's second line says who it is on, when it is due and
+  where it is; the due date is not repeated under the title. When it is on me, its next steps are
+  buttons on the screen: Start, or Pause and Done while I work on it; they are not only in ⋯. The
+  field at the foot takes a comment, a picture, a file or a note. (owner, 2026-12-22; changes
+  CH-116 and CH-125 on these points.)
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
