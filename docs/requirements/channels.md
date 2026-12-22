@@ -415,6 +415,11 @@ home.
   them; it ends with an `assign` with a `p`, a `claim` (on the claimer), or an `unassign` with
   `["each","1"]` and no `p` (on nobody), and every mark is dropped; giving a done to-do to
   everybody opens it again with no marks. Channels and groups only (not a conversation's to-dos).
+- **CH-126** [all] In one person's to-dos (mine, or the face picked), the ones given to that
+  person by name come first, then the ones given to everybody: "this one is for you" is the
+  stronger signal. It holds inside each section (working on now, up next, done today); within
+  each half the usual order stays. Everywhere such a list shows: a place's To-dos, My to-dos,
+  Today, a profile. (owner, 2026-12-22.)
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
