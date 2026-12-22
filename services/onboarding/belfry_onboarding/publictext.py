@@ -41,8 +41,9 @@ _PHONE = re.compile(
 )
 
 # a Markdown link whose address was hidden: its words stay
+# (possessive: what stands between two brackets is read once, however long the text is)
 _EMPTY_LINK = re.compile(
-    r"\[([^\[\]]*(?:\[[^\[\]]*\])?[^\[\]]*)\]\(\[(?:e-mail|phone number) hidden\]\)"
+    r"\[([^\[\]]*+(?:\[[^\[\]]*+\])?+[^\[\]]*+)\]\(\[(?:e-mail|phone number) hidden\]\)"
 )
 
 
