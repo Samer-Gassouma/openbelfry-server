@@ -241,6 +241,9 @@ home.
   `<domain>/<username>/notes/<slug>` when it is public. Publishing offers the two: **Members
   only** (the default) or **Public**. (owner, 2026-12-22, on the Notes canvas: "When publishing
   the note there should be the option to publish for members only (default) or make it public.")
+  The editor's title names the audience, and on a phone a tap on it changes it: "New note in
+  #kitchen" (members only) or "New public note". (owner, same day: "New note in #channel or New
+  public note (with a way to change visibility)".)
 - **CH-98** [apps] (Owner, 2026-12-07; changes CH-94's Delete question) Swipes on an e-mail
   thread: a label never wraps; Delete asks no question and the row slides out to the left;
   Close changes the status in place and the list does not move; the person stays on the same
