@@ -451,7 +451,9 @@ home.
   "groups should only be in the groups screen. Not on the left. They should only show up in a
   channel whenever they are shared or created from that channel.") The count on Groups (bottom bar;
   the laptop's left column) is how many of my groups have something unread, not the sum of their
-  messages. (lead, same day.)
+  messages. (lead, same day.) A guest, who has no Groups screen, keeps the groups they were let
+  into in their menu. "Shared" is the group's card posted in the channel (its `pod` tag); a pasted
+  link shows its box in the conversation only. (lead, same day.)
 - **CH-125** [apps] An open to-do on a phone is one scrolling screen, no drawer and no levels. The
   top bar's second line says who is on it, the place it is in and how many pictures and files it
   has; none of these is repeated under the title. An Everybody to-do reads "Everybody · 2 of 4
