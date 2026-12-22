@@ -95,6 +95,7 @@ from . import (
     mentions,
     moderation,
     mypass,
+    notes,
     outside,
     pages,
     passkeys,
@@ -609,6 +610,8 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     # a channel's public page (<domain>/<slug>, webthreads.py): before the homepage takes the path
     webthreads.install(app)
+    # a public note (<domain>/<username>/notes/<slug>, notes.py), where the website has no file
+    notes.install(app)
 
     @app.middleware("http")
     async def dropbox_host(request: Request, call_next):

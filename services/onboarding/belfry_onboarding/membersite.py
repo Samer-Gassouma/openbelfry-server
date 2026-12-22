@@ -1042,7 +1042,10 @@ def _serve(svc: Services, partner: int, path: str) -> Response:
         return RedirectResponse(str(what), status_code=302, headers=HEADERS)
     if kind == "empty":
         return default_page(svc, is_admin(svc, partner))
-    return not_found_page()
+    from . import notes
+
+    # a member's note (docs/notes.md), where nothing is published; checked above: may enter
+    return notes.members_page(svc, partner, path) or not_found_page()
 
 
 def named(settings: Any, request: Request, label: str) -> bool:
