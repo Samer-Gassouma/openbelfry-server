@@ -38,7 +38,8 @@ content: the body, Markdown, up to 60 000 characters, not empty
   who may delete a message there, through `POST /api/v1/message-delete` with the newest copy's id.
   Copies dated up to the deletion are gone; the author may not reuse the slug.
 - `published_at` more than 5 minutes after the event's `created_at`, or unreadable: `created_at` of
-  the oldest copy known is used.
+  the oldest copy known is used (the relay keeps only the newest, checked on 22 December: that is
+  usually the newest copy's own date).
 
 ## In the chat
 

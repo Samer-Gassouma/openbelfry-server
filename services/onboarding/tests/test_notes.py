@@ -728,13 +728,13 @@ def test_the_authors_picture_is_only_shown_from_our_own_file_server(hosts, rsvc,
     assert f'src="{BLOSSOM}/{SHA}.jpg"' in r.text  # members see it
 
 
-def test_the_skill_is_served_and_not_announced_yet(hosts):
+def test_the_skill_is_served_and_announced(hosts):
     c = hosts("https://belfry.belfry.test")
     text = c.get("/skills/notes.md").text
     assert "30023" in text and '["note", "1"]' in text and '["public"]' in text
     assert "<domain>" not in text
     listed = hosts(APEX).get("/.well-known/belfry.json").json()["skills"]
-    assert "notes" not in listed
+    assert listed["notes"].endswith("/skills/notes.md")
 
 
 def test_an_account_that_becomes_a_member_keeps_its_addresses(rsvc, groups, ada, keycast):

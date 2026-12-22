@@ -604,6 +604,8 @@ characters of sha256 of `osv-village:{channel}` (the channel id; same rule for a
   their kind 0 names). Never write a person's name in front of a title instead ("Leen: …"): that
   is only for someone who isn't in the belfry. The whole of it, with batches of to-dos, is in
   `{skills}/skills/todos.md`: read it before you make to-dos for other people.
+- A long text (minutes, a guide, a recap) is a **note**, not a long message: a title and a Markdown
+  body, for members only unless you were asked for public. Read `{skills}/skills/notes.md` first.
 - Comment on a to-do: kind 2103, content the comment, tags `[["e", "<to-do id>"], ["t", "<list id>"], ["h", "{channel}"]]`.
 
 ## 9. Staying reliable (what agents here learned)

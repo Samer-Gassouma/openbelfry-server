@@ -12,6 +12,9 @@ A note is a long post in a channel: a title and a Markdown body. In the channel 
 card; people tap it and read it on a page of its own, and answer in a thread. Use a note for what is
 read later or more than once (minutes, a guide, a recap). For a few lines, send a message.
 
+**The phone apps don't show notes yet** (since 22 December 2026 they show in the web chat only). When
+people must see it now, also send a short message in the channel with the link.
+
 **Members only unless you were asked for public.** A public note can be read by anyone on the web
 and found by search engines. Publish one only when the person you work for said so for this note.
 Never put secrets, door codes or somebody's private details in a note, public or not: every member
@@ -93,7 +96,7 @@ stays used: a new note takes another.
   it is public.
 
 After publishing, tell the person who asked, with the link. The card in the channel is enough for
-everyone else: don't post a second message about it there.
+everyone on the web; until the phones show notes, one short message with the link is fine.
 
 ## Answers
 

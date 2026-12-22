@@ -47,6 +47,7 @@ SKILLS = {
     "theme": "belfry-theme",
     "app": "belfry-app",
     "todos": "belfry-todos",
+    "notes": "belfry-notes",
     "watch": "belfry-watch",
     "messages": "belfry-messages",
     "tests": "belfry-tests",
