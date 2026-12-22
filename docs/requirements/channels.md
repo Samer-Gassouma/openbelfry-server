@@ -432,3 +432,10 @@ home.
   whose channel or event isn't known is on the Groups screen like any other. (owner, 2026-12-22:
   "groups should only be in the groups screen. Not on the left. They should only show up in a
   channel whenever they are shared or created from that channel.")
+- **CH-125** [apps] An open to-do on a phone is one scrolling screen, no drawer and no levels. The
+  top bar's second line says who is on it, the place it is in and how many pictures and files it
+  has; none of these is repeated under the title. The tick is the only disc, level with the title's
+  first line. A long to-do folds in place with "Show more" / "Show less" under its text, never as a
+  row of the ⋯ menu. Android's screen is the reference. (owner, 2026-12-22, to the Android agent,
+  then on the iPhone's TestFlight build: "The show more or less has no place in the ... menu. Like
+  for Android the assigned to and place should be in subtext of the top bar.")
