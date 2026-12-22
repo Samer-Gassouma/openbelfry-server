@@ -295,5 +295,11 @@ Encryption rules are in encryption.md.
 - **MSG-113** [apps] A message's action buttons (Approve, Decline, Close, Approve and publish…)
   show only when the message is opened, never in the channel's feed. Tapping anywhere on the
   message opens it, to answer or to act. That holds for every message of a channel or group,
-  with buttons or not; in direct messages and Notes only for one with buttons (lead, same day). Reactions and links in the feed work as before. (owner,
+  with buttons or not; in direct messages and Notes only for one with buttons (lead, same day).
+  A message that still needs someone to act says so in the feed, to everyone, in small grey:
+  "Waiting for a decision" with an information icon. The icon explains who can decide, by role and
+  by name ("A steward of <community> can approve or decline this: …"). A request with nothing but
+  Close says "Open" the same way ("… can close this"). It goes when the closing answer comes.
+  (owner, 2026-12-22: "For everyone with info where it explains who can approve"; "Open" is the
+  lead's.) Reactions and links in the feed work as before. (owner,
   2026-12-22: "to avoid overwhelming the interface".)
