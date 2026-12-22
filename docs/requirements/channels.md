@@ -365,6 +365,9 @@ home.
   pulled further, the people to-dos were given to recently, and always **Other…**, which opens
   the list of everyone. A quick way to give any to-do to me or the most likely people, and
   still to anybody. "Recently" is worked out on the device from the 2101 assignments it holds.
+  **Everybody** counts as one of the recent choices, in its place by time like a person: once a
+  to-do was given to everybody, the next swipe offers it (channels and groups only, CH-118; not
+  on a to-do that is everybody's already). (owner, 2026-12-22.)
 - **CH-113** [all] An open to-do (owner, 2026-12-20): one feed where the timeline (made, taken,
   given, done, moved) and the discussion are interleaved by time; no separate sections. No big
   header and no big "Assign to me" / "Reassign" buttons under the top bar: the top bar already
