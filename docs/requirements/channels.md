@@ -385,6 +385,12 @@ home.
 - **CH-115** [apps] Assigning shows at once: the to-do's sub-line changes to the new person the
   moment it is picked (local record first, UI-71), dimmed until the event has reached the
   belfry, then normal. Same for Unassign and Everybody. (owner, 2026-12-21.)
+  The same change shows in the same moment everywhere the to-do is shown: its row, the list it
+  is in, its own screen, its card in the conversation, and the counts under the faces. One given
+  to everybody counts under every face until that person has done it, so each number goes up at
+  once. This holds for any change to a to-do (title, description, who, done) and never waits for
+  the belfry. (owner, 2026-12-22: "as soon as I assign one to everybody, I should immediately see
+  at the top, below each avatar, the number going up.")
 - **CH-116** [phones] An open to-do: the top bar reads "To-do: <beginning of the title>", left
   aligned with everything under it; the assign actions (Assign to me, Give to someone…, Put it
   back to Nobody, Start / Stop working on it, Mark as done, Open it again) live in the ⋯ menu on
