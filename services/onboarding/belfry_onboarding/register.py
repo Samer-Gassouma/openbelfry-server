@@ -278,6 +278,10 @@ class Register(OdooApi):
                 "INSERT OR REPLACE INTO params (key, value) VALUES (?, ?)", (key, value)
             )
 
+    def drop_param(self, key: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM params WHERE key = ?", (key,))
+
     # the device a chat session named for itself (sessionnames.py), by its client key
     def session_names(self, clients: list[str]) -> dict[str, str]:
         clients = [c for c in clients if c][:500]

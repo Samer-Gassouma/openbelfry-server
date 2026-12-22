@@ -90,6 +90,7 @@ from . import (
     mailfaces,
     mailforward,
     mailopened,
+    mailswitch,
     meetingguests,
     membership,
     mentions,
@@ -315,6 +316,8 @@ def create_app(services: Services | None = None) -> FastAPI:
             # background thread starts (dbcheck.py: a store opened later took a just-freed fd)
             await run_in_threadpool(dbcheck.check, app.state.services)
             await run_in_threadpool(dbcheck.open_early, app.state.services)
+        # before any channel is made (followers.running): later ones take no mail by default
+        await run_in_threadpool(mailswitch.start, app.state.services)
         # Bring the relay whitelist and the Authentik participants group up to date with Odoo
         # on every start (best effort).
         await run_in_threadpool(core.sync_relay_whitelist, app.state.services)

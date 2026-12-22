@@ -50,6 +50,14 @@ def _no_dmarc_dns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_channel_creations():
+    """mailswitch.py keeps when a channel was made: not from one test to the next."""
+    from belfry_onboarding import mailswitch
+
+    mailswitch.forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_outside_relays(monkeypatch):
     """No test dials a public relay: the outside-messages hub (outside.py), where a test starts
     it, finds nobody there. Its own tests give it fake relays."""

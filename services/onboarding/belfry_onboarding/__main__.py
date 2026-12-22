@@ -273,6 +273,13 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(f"{args.channel}: e-mails from anyone {'on' if on else 'off'}")
+        from . import mailswitch
+
+        if on and not mailswitch.is_on(services, args.channel):
+            print(
+                "but the channel is not reachable by e-mail: turn that on in its settings first",
+                file=sys.stderr,
+            )
         if args.state and on != (args.state == "on"):
             print(
                 "the relay did not take it as expected (is the groups key in the channel's "
