@@ -26,6 +26,7 @@ OWN = ["belfry.test", "old.test"]
     [
         ("text me on whatsapp +43 660 5550199", f"text me on whatsapp {P}"),
         ("0043 660 5550199.", f"{P}."),
+        ("+43 660 5550199data, 0043 660 5550199x", f"{P}data, {P}x"),
         ("(+32) 470 12 34 56 ok", f"{P} ok"),
         ("+43(0)660 5550199", P),
         ("0470/12.34.56, thanks", f"{P}, thanks"),
