@@ -32,7 +32,8 @@ content: the body, Markdown, up to 60 000 characters, not empty
 - **Editing**: the author publishes the same `d` again, same `published_at`, `created_at` at least
   one second after the last copy. Only the author's copies count; newest wins, then lowest id. It
   keeps its place in the feed and reads "edited" when the newest copy is more than a minute after
-  `published_at`. Only the author edits. The `h` never changes: a copy with another `h` is ignored.
+  `published_at`. Only the author edits. The newest copy decides everything, its `h` included (the relay
+  keeps only that one, so every device must read the same); apps never change the `h`.
 - **Deleting**: the author's kind 5 with `["a", "30023:<author>:<d>"]` and `["k", "30023"]`; those
   who may delete a message there, through `POST /api/v1/message-delete` with the newest copy's id.
   Copies dated up to the deletion are gone; the author may not reuse the slug.
@@ -45,7 +46,8 @@ content: the body, Markdown, up to 60 000 characters, not empty
   names the audience: "New note in #kitchen", or "New public note"; next to Publish the choice
   Members only (default) / Public, each with its address. In a private group there is no choice:
   "Only the people of <group>". An event's group and an account without a username have no web
-  address either: no choice, the chat link only.
+  address either: no choice, the chat link only. In a **closed** group (people ask to join) the two
+  choices are "Only <group>" (default, no web address) and Public.
 - **From Members only to Public** asks once: "Anyone on the web will be able to read it at
   <address>." Back to members only takes the public page away.
 - A draft is kept on the device until published or discarded.
@@ -53,18 +55,25 @@ content: the body, Markdown, up to 60 000 characters, not empty
   author. A tap opens the reading view. A globe on a public one.
 - **Replies**: a thread, kind 1111 with `["A"/"a", "30023:<author>:<d>"]`, `["K"/"k", "30023"]`,
   `["P"/"p", <author>]`, `["h", ...]`. Reactions: kind 7 with `a`, `e` = the copy seen, `p`, `k`,
-  `h`. Pinning: the existing pin, on the newest copy's `a`.
+  `h`. Pinning: the existing label with `["a", "30023:<author>:<d>"]` and `["e", <newest id>]`; a note's
+  pin is keyed by its `a`.
 - **Links**: `https://chat.<domain>/#/c/<channel>/note/<username>/<d>` (the author's npub when
   there is no username). Both web addresses of this belfry open in the chat as well and show as a
   preview box: title and author, never the address.
-- **Posts setting**: `note` joins `accepts`; absent = allowed.
+- **Posts setting**: notes are allowed unless the channel's settings say `"notes": false`, a key of
+  its own next to `accepts` (docs/one-shape.md). Not a fifth value of `accepts`: a list written
+  before notes existed couldn't be told from one that turns them off. The old `posts` ignores notes.
+- **In a private group** the author's delete is a kind 5 inside the 8572; a steward deletes as for any
+  message there. A note of a private group one has left can't be seen when a slug is chosen: accepted.
+- **Username**: from the author's `nip05` when it is `<name>@<a domain of this belfry>` and the
+  belfry's `/.well-known/nostr.json?name=` gives the same key; otherwise no web address.
 - Direct messages and Notes to myself: not in this version.
 
 ## On the web
 
 | Address | Who | What |
 |---|---|---|
-| `https://members.<domain>/<username>/notes/<slug>` | whoever may enter the members' pages | every note that isn't in a private or event group, public ones too |
+| `https://members.<domain>/<username>/notes/<slug>` | whoever may enter the members' pages | every note of an open channel or group, and the public ones of a closed group; never one of a private or event group |
 | `https://<domain>/<username>/notes/<slug>` | anyone | only a note with `["public"]` |
 
 - On the apex a file the community's website has at that path wins. The belfry answers only this
