@@ -14,6 +14,7 @@ from belfry_onboarding import (
     apps,
     community,
     core,
+    domains,
     followers,
     guests,
     mail,
@@ -670,7 +671,9 @@ def test_an_unproven_address_gets_one_mail_a_day_and_old_ones_are_forgotten(worl
         assert "Check your e-mail" in c.post("/ideas", data=form).text
         assert len(mailer.SENT) == before + 1
         # the same address again, from anywhere: no second mail today
-        r = c.post("/ideas", data={**form, "title": "Again"}, headers={"x-forwarded-for": "9.9.9.9"})
+        r = c.post(
+            "/ideas", data={**form, "title": "Again"}, headers={"x-forwarded-for": "9.9.9.9"}
+        )
         assert "A link was sent to this address already" in r.text
         assert len(mailer.SENT) == before + 1
         # another address is its own count
