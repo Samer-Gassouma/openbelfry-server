@@ -434,7 +434,9 @@ home.
   channel whenever they are shared or created from that channel.")
 - **CH-125** [apps] An open to-do on a phone is one scrolling screen, no drawer and no levels. The
   top bar's second line says who is on it, the place it is in and how many pictures and files it
-  has; none of these is repeated under the title. The tick is the only disc, level with the title's
+  has; none of these is repeated under the title. An Everybody to-do reads "Everybody · 2 of 4
+  done · in #garden" there (CH-118's count; "2 done" in an open channel); whether I did it is what
+  the tick says, not the line. The tick is the only disc, level with the title's
   first line. "Show more" / "Show less" sits under the to-do's text and files, never in the ⋯
   menu: it opens in place the rest of a long text, "Add a picture or a file", the message it came
   from, "Edit the to-do" and "Change the due date". The due date is the line under the title. Android's screen is the reference. (owner, 2026-12-22, to the Android agent,
