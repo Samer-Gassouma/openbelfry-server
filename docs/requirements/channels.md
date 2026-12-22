@@ -411,7 +411,7 @@ home.
   2026-12-21.)
 - **CH-120** [Android] The left menu shows the first five groups or channels of a section, then
   "Show more", as on iOS; each group shows its own name (never a default or an id: UI-30).
-  (owner, 2026-12-21.)
+  (owner, 2026-12-21; for groups replaced by CH-124.)
 - **CH-121** [apps] In a thread (and anywhere a message shows a face), a tap on the avatar opens
   that person's profile. (owner, 2026-12-21.)
 - **CH-122** [apps] The Files screen: the title bar's ⋯ holds "New drop box link" (no row for it
@@ -426,3 +426,9 @@ home.
   any), then the other tags in use. Metadata, tags included, can be read by every member of the
   belfry, a private group's too: the settings say so. An application's group keeps its tags off the
   wire (EV-94). (owner, 2026-12-21; `t` on the metadata is the lead's choice, to confirm.)
+- **CH-124** [all] Groups are listed on the Groups screen only, never in the left menu (nested,
+  loose or at its end). Inside a channel a group shows only when it was created from that channel
+  or shared in it: its card in the conversation, and the channel's own list of groups. A group
+  whose channel or event isn't known is on the Groups screen like any other. (owner, 2026-12-22:
+  "groups should only be in the groups screen. Not on the left. They should only show up in a
+  channel whenever they are shared or created from that channel.")
