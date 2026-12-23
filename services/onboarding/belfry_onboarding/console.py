@@ -1043,6 +1043,8 @@ def frame(
     page_cls = "page"
     if layout == "cols":
         page_cls = "page kcols" + (" open" if 'class="rcol"' in body else "")
+    elif panels and 'class="lscroll"' in body:
+        page_cls = "page klist"  # its header stays, the rest scrolls (UI-96, UI-105)
     style = STYLE + HOME_STYLE + SHELL_STYLE + consoleui.STYLE + consoleui.brand_style()
     t = theme.current()
     links = "".join(f'<a href="{E(h)}">{E(text)}</a>' for h, text in t.links)
