@@ -478,6 +478,16 @@ home.
   start stays until Pause or Done (CH-130); an agent's still needs its heartbeat. My own row and
   screen show only my own status (Start, Pause or Resume, beside Done); others' steps show in the
   timeline, with who it was.
+- **CH-133** [apps] A channel's, a group's and a conversation's top bar works as an open to-do's (CH-131):
+  a caret at its right end and nothing else there; a tap on the bar or the caret brings the menu down
+  from under it, another tap closes it. No drawer: no handle to pull, no levels in between. Search
+  and Notifications leave the bar and are rows of the menu (Notifications says the choice:
+  Everything, For me, Nothing; it opens the sheet of CH-60). The menu starts with the description and
+  who can read it. While it is open nothing under the bar repeats what a row says. "Learn from the
+  todos interface. Drop this drawer idea from the top. Just use a down caret and move the search and
+  notifications to the menu." (owner, 2026-12-23; replaces CH-61's bell and the pull handle of
+  CH-100.) An event's page and an e-mail thread keep their own opened header until he says
+  otherwise.
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
