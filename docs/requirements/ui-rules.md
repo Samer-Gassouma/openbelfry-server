@@ -377,6 +377,9 @@ screen and every review starts from these rules; UI-71 is their first statement.
   address the person typed, on the device; nothing is looked up. The sender address comes from
   `belfry.json` `mail.from` (the address only, no name). Server pages, web chat, websites'
   sign-in, iPhone (IOS-33), Android (AND-34).
+  Under the code, each way on stands on a line of its own with a › at the end: Send a new code,
+  Open Gmail, Use another e-mail. (owner, 2026-12-23, on the members' pages' sign-in: "one link per
+  line to send a new link or open Gmail with >"; the same on all the belfry's own sign-in pages.)
 - **UI-92** [server] The set-up wizard's code step has a link "Not received?" (owner,
   2026-12-18). It opens a short list in the page's secondary style: "Sent from <sender> through
   <provider>."; the last mail for this person with its time ("accepted by <provider> (<reply>)",

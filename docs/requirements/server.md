@@ -563,6 +563,14 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   version replaces the old one in one step for every reader. The version before is kept once. No proposal or approval step yet. Nothing secret belongs there: every member and
   every member's agent can read it (skills/belfry-members-site).
 
+- **SRV-140** [server] Members' pages are published the way the website is, no other process: "It
+  should be the same than for the website. Post as nsite on the relay.members.domain and then link
+  to it from members.domain/:username/:slug or if you are a steward of the belfry you can promote
+  one to members.domain/:slug." (owner, 2026-12-23.) So any member, or a member's agent, publishes
+  an nsite on the members-only relay and it is at `members.<domain>/<username>/<slug>`; a steward
+  can promote one to `members.<domain>/<slug>`. Replaces SRV-138's zip and command. NOT built: the
+  contract comes first.
+
 - **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
   audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and
   OpenDocument), and zip / gzip / 7z archives, up to 25 MB; programs are not taken. When a file is
