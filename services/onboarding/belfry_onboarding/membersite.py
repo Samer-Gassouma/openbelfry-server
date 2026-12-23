@@ -30,7 +30,6 @@ import base64
 import binascii
 import contextlib
 import fcntl
-import hashlib
 import html
 import io
 import json
@@ -786,17 +785,6 @@ def live_id(settings: Any) -> str:
     return current.name if current else ""
 
 
-def files(settings: Any) -> dict[str, Path]:
-    """The live version's files: path in the site → where it is."""
-    current = _current(settings)
-    return _tree(current) if current else {}
-
-
-def hashes(settings: Any) -> dict[str, str]:
-    """The live version's files: path → sha256."""
-    return {p: hashlib.sha256(f.read_bytes()).hexdigest() for p, f in files(settings).items()}
-
-
 def kept_versions(settings: Any) -> list[dict[str, Any]]:
     """The live version and the one kept from before it: [{at, files, previous}] (``at`` None
     when its folder's name does not say)."""
@@ -846,10 +834,7 @@ def go_back(settings: Any, expect: str) -> dict[str, Any]:
 
 
 def publish(
-    settings: Any,
-    files: dict[str, bytes],
-    scope: list[str] | None = None,
-    expect: str | None = None,
+    settings: Any, files: dict[str, bytes], scope: list[str] | None = None
 ) -> dict[str, Any]:
     """FILES (checked: files_from_zip / files_from_tar) become the members' pages. With SCOPE
     only those folders and files change: there, the new files replace what was (a file that is
@@ -859,8 +844,7 @@ def publish(
     The new version is written whole into a folder of its own under ``versions/``; then the
     link ``current`` is switched to it in one step (os.replace), so a reader sees the old
     version or the new one, never a mix and never nothing. PublishError ``no_storage`` when the
-    belfry has no folder for them, ``path_clash`` when a file would sit where a folder is,
-    ``changed`` when another version than EXPECT (``live_id``) is live by now."""
+    belfry has no folder for them, ``path_clash`` when a file would sit where a folder is."""
     base = folder(settings)
     if base is None:
         raise PublishError(409, "no_storage", "This belfry has no folder for members' pages.")
@@ -879,8 +863,6 @@ def publish(
                 link.rename(legacy)
                 _point(base, "current", legacy)
             current = _current(settings)
-            if expect is not None and expect != (current.name if current else ""):
-                raise _moved()
             live = _tree(current) if current else {}
             kept = (
                 {} if scope is None else {p: f for p, f in live.items() if not _in_scope(p, scope)}

@@ -14,11 +14,15 @@ import pytest
 from coincurve import PrivateKey
 
 from belfry_onboarding import (
+    actions,
+    apps,
     community,
     followers,
     homepage,
     membersite,
+    nostr,
     selftests,
+    siteproposals,
     siteshots,
     siteversions,
     testbrowser,
@@ -28,7 +32,7 @@ from belfry_onboarding import (
 from belfry_onboarding.nip46check import sign_event
 from belfry_onboarding.settings import Settings
 
-from .fakes import flash_of
+from .fakes import FakeRelay, flash_of
 from .test_console import CONSOLE, belfry, make_admin, member, sign_in, web  # noqa: F401 — fixtures
 
 NOW = int(time.time())
@@ -123,6 +127,8 @@ def test_the_setting_as_docker_passes_it(monkeypatch, text, on):
 def site(web, belfry, relay, router, odoo, authentik, monkeypatch):  # noqa: F811
     """A belfry whose website had three versions; Alice is an admin, signed in."""
     siteversions.forget()
+    siteproposals.forget()
+    websitepage._looked.clear()
     s = belfry.settings
     s.homepage, s.website_versions, s.relay_url = "nsite", True, "ws://relay.test"
     s.nip05_domain = "belfry.test"
@@ -196,48 +202,75 @@ def snaps(site):
     return [e for e in site.relay.events if e["kind"] == 5128]
 
 
-def test_the_page_lists_the_versions_with_what_each_changed(site):
-    text = page(site)
-    assert text.count('<article class="wcard') == 3
-    now, second, first = vs(site)
-    assert text.index(now.code) < text.index(second.code) < text.index(first.code)
-    assert "On the website now" in text and text.count("Go back to this version") == 2
-    assert f'href="/website/back/{now.code}"' not in text
-    assert "Published by Ada1, Bo’s version" in text
-    # the second: what it changed, by place, against the first
-    card = text.split('<article class="wcard')[2]
-    assert "<b>/tickets/</b><span>2 files added</span>" in card and "/tickets/a.css" in card
-    assert (
-        f'href="https://{second.code}.preview.belfry.test/" target="_blank" rel="noopener"' in card
+def rows(text: str) -> list[str]:
+    """Each line of the list, the opened one with what is under it on a phone."""
+    return (
+        text.split('<div class="wlist">')[1]
+        .split('<div class="wside')[0]
+        .split('<div class="witem')[1:]
     )
-    assert 'wshots">' not in text  # no picture: no empty frame
+
+
+def side(text: str) -> str:
+    return text.split('<div class="wside')[1]
+
+
+def opened(site, v) -> str:
+    r = site.web.get(f"/website?v={v if isinstance(v, str) else v.code}", headers=CONSOLE)
+    assert r.status_code == 200
+    return side(r.text)
+
+
+def test_one_line_per_version_and_one_opened_beside(site, monkeypatch):
+    monkeypatch.setattr(siteversions, "want", lambda *a: False)  # not worked out yet
+    text = page(site)
+    now, second, first = vs(site)
+    got = rows(text)
+    assert [v.code in r for v, r in zip((now, second, first), got, strict=True)] == [True] * 3
+    assert "Online now" in got[0] and "Roll back" not in got[0]
+    assert all(">Roll back</a>" in r and "Proposed by Bo" in r for r in got[1:])
+    # a line and its button open the version; only the button in there leads to the question
+    assert got[1].count(f'href="/website?v={second.code}"') == 2 and "/back/" not in got[1]
+    assert f"/back/{now.code}" not in text and "/back/" not in side(text)  # the live one is open
+    text = opened(site, second)
+    assert f'href="/website/back/{second.code}">Roll back</a>' in text
+    assert "Proposed by Bo, " in text and "put online by Ada1" in text
+    assert "2 files added" in text and "/tickets/a.css" in text
+    assert (
+        f'href="https://{second.code}.preview.belfry.test/" target="_blank" rel="noopener"' in text
+    )
+    assert "No pictures." in text and "<img" not in text
     for e in snaps(site):
         assert e["id"] not in text
+    # an address nobody made: the first line is open
+    for odd in ("nothere", "<b>evil", second.code + "x"):
+        r = site.web.get("/website", params={"v": odd, "p": "99"}, headers=CONSOLE)
+        assert "evil" not in r.text and "Online now" in rows(r.text)[0]
 
 
 def test_off_or_not_an_admin_the_page_is_the_one_from_before(site, odoo, authentik):
     site.svc.settings.website_versions = False
     text = page(site)
-    assert "How it gets updated" in text and "Go back" not in text
+    assert "How it gets updated" in text and "Roll back" not in text
     code = siteversions.code_of(snaps(site)[0]["id"])
     for path in (f"/website/back/{code}", "/website/members-back"):
         assert "Only admins" in flash_of(
             site.web.get(path, headers=CONSOLE, follow_redirects=False)
         )
-    for path in (f"/website/back/{code}", "/website/check", "/website/publish"):
+    for path in (f"/website/back/{code}", "/website/deploy/aaaaaaaa", "/website/propose"):
         assert "Only admins" in flash_of(post(site, path, ref="x", live=live(site)["id"]))
     host = {"Host": f"{code}.preview.belfry.test"}
     assert site.web.get("/", headers=host).status_code == 404
     # on, for a member who is no admin: the same as before too
     site.svc.settings.website_versions = True
     site.csrf = sign_in(site.web, site.svc, member(odoo, "Mia"))
-    assert "How it gets updated" in page(site) and "Go back" not in page(site)
+    assert "How it gets updated" in page(site) and "Roll back" not in page(site)
     ask = site.web.get(f"/website/back/{code}", headers=CONSOLE, follow_redirects=False)
     assert "Only admins" in flash_of(ask)
     for path in (
         f"/website/back/{code}",
-        "/website/check",
-        "/website/publish",
+        "/website/deploy/aaaaaaaa",
+        "/website/propose",
         "/website/members-back",
     ):
         assert "Only admins" in flash_of(post(site, path, ref="x", live=live(site)["id"]))
@@ -247,7 +280,7 @@ def test_off_or_not_an_admin_the_page_is_the_one_from_before(site, odoo, authent
 def test_a_wrong_token_does_nothing(site):
     first = vs(site)[-1]
     site.csrf = "x" * 16
-    for path in (f"/website/back/{first.code}", "/website/check", "/website/publish"):
+    for path in (f"/website/back/{first.code}", "/website/deploy/aaaaaaaa", "/website/propose"):
         assert "Only admins" in flash_of(post(site, path, ref="x", live=live(site)["id"]))
     assert len(snaps(site)) == 3
 
@@ -304,10 +337,10 @@ def test_unknown_codes_do_not_make_the_relay_work(site):
     site.relay.query = lambda f, sign: asked.append(f) or real(f, sign)
     for code in ("aaaaaaab", "aaaaaaac", "aaaaaaad"):
         assert siteversions.by_code(site.svc, code) is None
-    assert asked == []
+    assert not [f for f in asked if f[0].get("kinds") == [5128]]  # others read there too
 
 
-def test_going_back_asks_first_then_publishes_a_new_version(site, monkeypatch):
+def test_rolling_back_asks_first_then_publishes_a_new_version(site, monkeypatch):
     ran = []
 
     async def tests(app, version):
@@ -316,11 +349,10 @@ def test_going_back_asks_first_then_publishes_a_new_version(site, monkeypatch):
     monkeypatch.setattr(websitepage, "test_after", tests)
     first = vs(site)[-1]
     before = live(site)
-    ask = site.web.get(f"/website/back/{first.code}", headers=CONSOLE)
-    assert "Go back to this version?" in ask.text and before["id"] in ask.text
-    assert "→" in ask.text
-    assert "<b>/ (front page)</b><span>changed</span>" in ask.text
-    assert "<b>/tickets/</b><span>removed</span>" in ask.text
+    ask = site.web.get(f"/website/back/{first.code}", headers=CONSOLE).text
+    assert "Put the version of today " in ask or "Put the version of " in ask
+    assert "back online?" in ask and "Yes, roll back" in ask and before["id"] in ask
+    assert "<span>/ (front page)</span>" in ask and "/tickets/ · removed" in ask
     assert len(snaps(site)) == 3  # asking changes nothing
     r = post(site, f"/website/back/{first.code}", live=before["id"])
     assert "Done" in flash_of(r), flash_of(r)
@@ -331,15 +363,15 @@ def test_going_back_asks_first_then_publishes_a_new_version(site, monkeypatch):
     got = vs(site)
     assert len(got) == 4 and [v.current for v in got] == [True, False, False, False]
     assert ran == [got[0].id]
-    text = page(site)
-    assert "Published by Alice" in text and "Back to the version of" in text
-    assert "Same as now" in text  # the first one: nothing to go back to
+    lines = rows(page(site))
+    assert "Rolled back by Alice" in lines[0] and "Back to the version of" in lines[0]
+    assert "Same as now" in lines[3] and "Roll back" not in lines[3]
     # the same form again (two people, or two taps): the live site moved since
     r = post(site, f"/website/back/{first.code}", live=before["id"])
     assert "changed since this page was opened" in flash_of(r) and len(snaps(site)) == 4
     r = post(site, f"/website/back/{first.code}", live=now["id"])
     assert "is the website now" in flash_of(r) and len(snaps(site)) == 4
-    # and going back is itself undone the same way
+    # and rolling back is itself undone the same way
     third = got[1]
     r = post(site, f"/website/back/{third.code}", live=now["id"])
     assert "Done" in flash_of(r) and homepage.manifest_paths(live(site)) == shas(THREE)
@@ -348,11 +380,13 @@ def test_going_back_asks_first_then_publishes_a_new_version(site, monkeypatch):
 def test_a_version_with_a_file_gone_is_shown_without_the_way_back(site):
     first = vs(site)[-1]
     del site.blobs[h(ONE["/index.html"])]  # the first two versions' front page
-    text = page(site)
-    assert text.count("Some files of this version are gone.") == 2
-    assert "Go back to this version" not in text and f"{first.code}.preview" in text
+    lines = rows(page(site))
+    assert all("Files gone" in x and "Roll back" not in x for x in lines[1:])
+    text = opened(site, first)
+    assert "Some files of this version are gone." in text and "/back/" not in text
+    assert f"{first.code}.preview" in text
     r = site.web.get(f"/website/back/{first.code}", headers=CONSOLE, follow_redirects=False)
-    assert "can't go back" in flash_of(r)
+    assert "can't be rolled back" in flash_of(r)
     r = post(site, f"/website/back/{first.code}", live=live(site)["id"])
     assert "gone from the file server" in flash_of(r) and len(snaps(site)) == 3
 
@@ -360,9 +394,9 @@ def test_a_version_with_a_file_gone_is_shown_without_the_way_back(site):
 def test_ten_at_first_then_more(site, monkeypatch):
     monkeypatch.setattr(siteversions, "PAGE", 2)
     text = page(site)
-    assert text.count('<article class="wcard') == 2 and 'href="/website?n=4"' in text
+    assert len(rows(text)) == 2 and 'href="/website?n=4"' in text
     more = site.web.get("/website?n=4", headers=CONSOLE).text
-    assert more.count('<article class="wcard') == 3 and "Show more" not in more
+    assert len(rows(more)) == 3 and "Show more" not in more and "&amp;n=4" in rows(more)[1]
     odd = site.web.get("/website?n=<b>&msg=evil", headers=CONSOLE)
     assert odd.status_code == 200 and "evil" not in odd.text
 
@@ -391,14 +425,14 @@ def test_what_an_older_version_lacks_comes_from_its_message_in_website(site, mon
     assert got[first.id].summary == "a <b>new</b> look"
     assert got[first.id].shots[0]["url"] == shot
     assert got[second.id].summary == "" and got[second.id].shots == []  # too long after
-    text = page(site)
+    text = opened(site, first)
     assert "A &lt;b&gt;new&lt;/b&gt; look" in text and f'src="{shot}"' in text
     # a message of somebody else that looks like the belfry's
     notes[:] = [note(first.at + 3, "Ada0", "fake", PrivateKey())]
     assert siteversions.details(site.svc, vs(site))[first.id].summary == ""
 
 
-def test_the_tests_run_after_going_back_and_never_stop_it(site, monkeypatch):
+def test_the_tests_run_after_rolling_back_and_never_stop_it(site, monkeypatch):
     import asyncio
 
     now = vs(site)[0]
@@ -413,8 +447,7 @@ def test_the_tests_run_after_going_back_and_never_stop_it(site, monkeypatch):
     monkeypatch.setattr(selftests, "run", run)
     asyncio.run(websitepage.test_after(app, now.id))
     assert states == ["running"]
-    text = page(site)
-    assert "tests failed: Follow &lt;by&gt; mail" in text
+    assert "tests failed: Follow &lt;by&gt; mail" in page(site)
     # about another version than the live one: said no more
     asyncio.run(websitepage.test_after(app, vs(site)[1].id))
     assert "tests failed" not in page(site)
@@ -450,53 +483,153 @@ def bo(site, monkeypatch):
     monkeypatch.setattr(
         community, "names_for", lambda svc, keys: {k: "Bo" if k == pub else "x" for k in keys}
     )
-    from belfry_onboarding import nostr
-
     return SimpleNamespace(ref=f"{nostr.hex_to_npub(pub)}/web", put=put, files=files, pub=pub)
 
 
-def fields(text: str) -> dict[str, str]:
-    """The hidden fields of the Publish form."""
-    form = text.split('action="/website/publish"')[1].split("</form>")[0]
-    return dict(re.findall(r'name="(\w+)" value="([^"]*)"', form))
+@pytest.fixture
+def room(site, monkeypatch):
+    """#website: the groups relay, and the belfry's groups key in it."""
+    key = PrivateKey()
+    relay = FakeRelay()
+
+    def sign(e):
+        return e if "sig" in e else sign_event(key.secret, e)
+
+    def publish(e, sign_):
+        # the service's own rounds (its other channels) write there too: not what is looked at
+        if any(t[0] == "h" and t[1] in ("website", "prop-x") for t in e["tags"]):
+            relay.events.append(e)
+
+    relay.publish = publish
+    site.svc.groups = SimpleNamespace(key=key)
+    monkeypatch.setattr(followers, "_relay", lambda svc: (relay, sign))
+    monkeypatch.setattr(website, "ensure_channel", lambda svc: {})
+    pub = key.public_key_xonly.format().hex()
+    monkeypatch.setattr(actions, "trusted_keys", lambda svc: {pub})
+    return SimpleNamespace(relay=relay, key=key, pub=pub, sign=sign)
 
 
-def test_publish_a_part_after_a_check(site, bo):
-    assert '<details class="wnew" id="new"><summary>' in page(site)  # folded
-    r = post(site, "/website/check", where="site", path="/tickets/", ref=bo.ref, summary="Prices")
-    text = r.text
-    assert '<details class="wnew" id="new" open>' in text
-    assert "This changes only /tickets/.</h3>" in text
-    assert "<b>/tickets/</b><span>changed</span>" in text and "1 technical file<" in text
-    assert "Bo’s version" in text and "Publish on belfry.test" in text and ">Open ↗" in text
-    assert len(snaps(site)) == 3
-    f = fields(text)
-    r = post(site, "/website/publish", **{k: v for k, v in f.items() if k != "csrf"})
-    assert "Published: 2 files" in flash_of(r), flash_of(r)
+ME = "c" * 64
+
+
+@pytest.fixture
+def me(site, bo, monkeypatch):
+    """Alice's key, and her name on it."""
+    real = apps.signin_member
+    monkeypatch.setattr(
+        apps, "signin_member", lambda svc, email: {**(real(svc, email) or {}), "pubkey": ME}
+    )
+    names = {ME: "Alice", bo.pub: "Bo"}
+    monkeypatch.setattr(
+        community, "names_for", lambda svc, keys: {k: names.get(k, "Somebody") for k in keys}
+    )
+
+
+def ask(site, code) -> dict[str, str]:
+    """The hidden fields of the question before Deploy."""
+    r = site.web.get(f"/website/deploy/{code}", headers=CONSOLE, follow_redirects=False)
+    assert r.status_code == 200, flash_of(r)
+    form = r.text.split(f'action="/website/deploy/{code}"')[1].split("</form>")[0]
+    return {k: v for k, v in re.findall(r'name="(\w+)" value="([^"]*)"', form) if k != "csrf"}
+
+
+def proposed(site, r) -> str:
+    assert r.status_code == 303 and "Proposed. Deploy it" in flash_of(r), r.text[-3000:]
+    return r.headers["location"].split("?v=")[1]
+
+
+def test_the_form_asks_where_then_the_path_then_the_url(site):
+    assert 'aria-label="Propose' not in page(site) and "Propose a new version</a>" in page(site)
+    text = side(site.web.get("/website?new=1", headers=CONSOLE).text)
+    order = ["Public website", ">Path<", ">URL of the preview to deploy<", ">Propose</button>"]
+    assert [text.index(x) for x in order] == sorted(text.index(x) for x in order)
+    assert "This version will be at belfry.test and replace the whole site." in text
+    assert "Its pages are copied when you propose it" in text
+    assert "Vercel" not in text and "Members only" not in text
+
+
+def test_proposing_copies_it_and_says_so_in_website_and_deploys_that_copy(site, bo, room, me):
+    # /tickets is the page a visitor knows by that address
+    r = post(site, "/website/propose", path="/tickets", ref=bo.ref)
+    code = proposed(site, r)
+    assert len(snaps(site)) == 3 and homepage.manifest_paths(live(site)) == shas(THREE)
+    (message,) = room.relay.events
+    belfry_ = homepage.belfry_pubkey(site.svc.settings)
+    tags = message["tags"]
+    a = next(t[1] for t in tags if t[0] == "a")
+    assert re.fullmatch(rf"35128:{belfry_}:prop-[a-z2-7]{{8}}", a)
+    assert ["by", ME] in tags and ["path", "/tickets/"] in tags and ["h", "website"] in tags
+    assert ["button", "publish", "Approve and publish", "primary", siteproposals.PUBLISH] in tags
+    assert message["content"].startswith("**New version of the website proposed** by Alice\n---\n")
+    assert "For /tickets/. /tickets/ changed." in message["content"]
+    # the page: that one on top, open, named by what it changes
+    r = site.web.get(f"/website?v={code}", headers=CONSOLE)
+    assert "<b>/tickets/ changed</b>" in rows(r.text)[0] and "Proposed by Alice" in rows(r.text)[0]
+    assert "Proposed. Deploy it when you are ready." in side(r.text)
+    assert "<span>/tickets/</span>" in side(r.text) and "1 technical file<" in side(r.text)
+    assert f'href="/website/deploy/{code}">Deploy</a>' in side(r.text)
+    # the belfry's own copy is no version and not the website
+    assert len(vs(site)) == 3 and vs(site)[0].current
+    # its preview: that part, and the live site around it
+    url = f"https://preview.belfry.test/p/{nostr.hex_to_npub(belfry_)}@"
+    assert url in side(r.text)
+    # Bo's site moves on, even away: what is deployed is what was proposed
+    bo.put({"/tickets/index.html": b"something else"}, at=NOW)
+    f = ask(site, code)
+    r = post(site, f"/website/deploy/{code}", **f)
+    assert "Done: it is online." in flash_of(r), flash_of(r)
     got = homepage.manifest_paths(live(site))
+    assert got["/tickets/index.html"] == h(b"new tickets") and got["/tickets/new.png"] == h(b"png")
     assert got["/index.html"] == h(THREE["/index.html"])  # outside the path: as it was
-    assert got["/tickets/new.png"] == h(b"png")
-    text = page(site)
-    assert "Prices" in text and "Published by Alice, Bo’s version" in text
-    # the same form again: the website moved
-    r = post(site, "/website/publish", **{k: v for k, v in f.items() if k != "csrf"})
-    assert "changed since this page was opened" in flash_of(r) and len(snaps(site)) == 4
+    # …and #website shows it as done: the button is finished for everyone
+    answer = room.relay.events[-1]
+    assert answer["pubkey"] == room.pub and ["closed", "1"] in answer["tags"]
+    assert ["e", message["id"]] in answer["tags"]
+    assert answer["content"] == "Published by Alice: only /tickets/."
+    lines = rows(page(site))
+    assert "Online now" in lines[0] and "Proposed by Alice" in lines[0]
+    assert "Deploy" not in page(site)
+    assert "isn't waiting any more" in flash_of(post(site, f"/website/deploy/{code}", **f))
 
 
-def test_what_was_checked_is_what_is_published(site, bo):
-    f = fields(post(site, "/website/check", where="site", path="", ref=bo.ref).text)
-    f.pop("csrf")
-    bo.put({**bo.files, "/index.html": b"something else"}, at=NOW - 10)
-    r = post(site, "/website/publish", **f)
-    assert "changed since you checked it" in flash_of(r) and len(snaps(site)) == 3
+def test_two_taps_make_one_and_there_is_an_end_to_them(site, bo, room, me, monkeypatch):
+    first = proposed(site, post(site, "/website/propose", path="/tickets/", ref=bo.ref))
+    again = proposed(site, post(site, "/website/propose", path="/tickets", ref=bo.ref))
+    assert first == again and len(room.relay.events) == 1
+    whole = proposed(site, post(site, "/website/propose", path="/", ref=bo.ref))
+    assert whole != first and len(room.relay.events) == 2
+    monkeypatch.setattr(siteproposals, "MOST_WAITING", 2)
+    bo.put({**bo.files, "/index.html": b"third"}, at=NOW)
+    r = post(site, "/website/propose", path="/", ref=bo.ref)
+    assert "proposed versions waiting already" in r.text and len(room.relay.events) == 2
 
 
-def test_a_tampered_file_is_not_published(site, bo):
-    f = fields(post(site, "/website/check", where="site", path="/tickets/", ref=bo.ref).text)
-    f.pop("csrf")
-    site.blobs[h(b"new tickets")] = b"evil"
-    r = post(site, "/website/publish", **f)
-    assert "not found" in flash_of(r) and len(snaps(site)) == 3
+def test_when_the_live_version_moves_the_words_are_worked_out_again(site, bo, room, me):
+    code = proposed(site, post(site, "/website/propose", path="/tickets/", ref=bo.ref))
+    f = ask(site, code)
+    # meanwhile the same tickets page went online another way
+    key = homepage.belfry_key(site.svc.settings)
+    files = {**THREE, "/tickets/index.html": b"new tickets"}
+    tags = [["path", p, x] for p, x in shas(files).items()]
+    site.relay.events.append(
+        sign_event(key.secret, {"kind": 15128, "created_at": NOW - 5, "content": "", "tags": tags})
+    )
+    assert "changed since this page was opened" in flash_of(
+        post(site, f"/website/deploy/{code}", **f)
+    )
+    assert "<b>A new build</b>" in rows(page(site))[0] and "<span>/tickets/</span>" not in side(
+        page(site)
+    )
+
+
+def test_files_that_are_missing_or_tampered_with_are_not_proposed(site, bo, room, me):
+    before = len(site.relay.events)
+    good = site.blobs.pop(h(b"new tickets"))
+    r = post(site, "/website/propose", path="/tickets/", ref=bo.ref)
+    assert "could not be found on its file servers" in side(r.text)
+    assert room.relay.events == [] and len(site.relay.events) == before
+    site.blobs[h(b"new tickets")] = good
+    proposed(site, post(site, "/website/propose", path="/tickets/", ref=bo.ref))
 
 
 @pytest.mark.parametrize(
@@ -504,27 +637,268 @@ def test_a_tampered_file_is_not_published(site, bo):
     [
         ({"path": "/../x/"}, "The path starts with /"),
         ({"path": "/.well-known/x.json"}, "The path starts with /"),
-        ({"path": "tickets"}, "The path starts with /"),
+        ({"path": "tickets/"}, "The path starts with /"),
         ({"path": "/docs/"}, "no files in /docs/"),
-        ({"ref": "https://example.org/"}, "not a version this belfry can read"),
-        ({"ref": "<script>alert(1)</script>"}, "not a version this belfry can read"),
-        ({"where": "proxy"}, "Pick where"),
-        ({"where": "members"}, "Pick where"),  # this belfry has no members' pages
+        ({"ref": "https://example.org/"}, "Only a preview link or an nsite for now."),
+        ({"ref": "https://my-site.vercel.app"}, "Only a preview link or an nsite for now."),
+        ({"ref": "<script>alert(1)</script>"}, "Only a preview link or an nsite for now."),
     ],
 )
-def test_a_check_that_fails_says_why_and_offers_nothing(site, bo, data, words):
-    r = post(site, "/website/check", **{"where": "site", "path": "", "ref": bo.ref, **data})
-    assert words in r.text and 'action="/website/publish"' not in r.text
+def test_a_form_that_is_wrong_says_why_and_makes_nothing(site, bo, room, me, data, words):
+    before = len(site.relay.events)
+    r = post(site, "/website/propose", **{"path": "", "ref": bo.ref, **data})
+    assert r.status_code == 200 and words in side(r.text) and "ferr" in side(r.text)
     assert "<script>alert" not in r.text
-    data = {"where": "site", "path": "", "ref": bo.ref, "live": "", "files": "", **data}
-    assert words.split("/docs/")[0] in flash_of(post(site, "/website/publish", **data))
-    assert len(snaps(site)) == 3
+    assert room.relay.events == [] and len(site.relay.events) == before
 
 
-def test_an_earlier_versions_address_is_not_published_from_the_form(site, bo):
+def test_both_forms_of_a_preview_link_and_an_nsite(site, bo, room, me):
+    npub, name = bo.ref.split("/")
+    code = website.short_code(site.svc, bo.pub, name)
+    for ref in (
+        bo.ref,
+        f"nsite:{bo.ref}",
+        f"https://preview.belfry.test/p/{npub}@{name}/tickets/",
+        f"https://{code}.preview.belfry.test/",
+    ):
+        assert websitepage.read_ref(site.svc, ref) == (bo.pub, name)
     first = vs(site)[-1]
-    r = post(site, "/website/check", ref=siteversions.url(site.svc, first))
-    assert "That is an earlier version" in r.text and 'action="/website/publish"' not in r.text
+    r = post(site, "/website/propose", path="/", ref=siteversions.url(site.svc, first))
+    assert "That is an earlier version" in r.text and room.relay.events == []
+    r = post(site, "/website/propose", path="/tickets/", ref=bo.ref)
+    proposed(site, r)
+
+
+def test_what_the_path_means():
+    files = {"/kids/index.html": "a", "/kids.html": "b", "/map.html": "c"}
+    for typed, scope in (
+        ("", None),
+        (" / ", None),
+        ("/kids", ["/kids/", "/kids.html"]),
+        ("/map", ["/map.html"]),
+        ("/none", ["/none/"]),
+        ("/kids/", ["/kids/"]),
+        ("/a.pdf", ["/a.pdf"]),
+    ):
+        assert websitepage._paths(typed, files) == scope
+
+
+# ── what others proposed in #website ────────────────────────────────────────────────────────
+def offer(room, bo, at, *tags, key=None, text="A new version") -> dict:
+    """A message by Bo's agent with the button."""
+    e = sign_event(
+        (key or PrivateKey()).secret,
+        {
+            "kind": 9,
+            "created_at": at,
+            "content": text,
+            "tags": [
+                ["h", "website"],
+                ["a", f"35128:{bo.pub}:web"],
+                ["button", "publish", "Approve and publish", "primary", siteproposals.PUBLISH],
+                *map(list, tags),
+            ],
+        },
+    )
+    room.relay.events.append(e)
+    return e
+
+
+def waiting(site):
+    siteproposals.forget()
+    return siteproposals.read(site.svc, vs(site)[0].at).waiting
+
+
+def test_messages_with_the_button_since_the_last_publish_one_per_author(site, bo, room, me):
+    since, bot = vs(site)[0].at, PrivateKey()
+    offer(room, bo, since - 5, ["summary", "before what is online"])
+    offer(room, bo, since + 5, ["summary", "first try"], key=bot)
+    second = offer(
+        room, bo, since + 9, ["summary", "<b>second</b>"], ["path", "/tickets/"], key=bot
+    )
+    other = offer(room, bo, since + 7, ["summary", "of somebody else"])
+    got = waiting(site)
+    assert [p.event["id"] for p in got] == [second["id"], other["id"]]
+    assert got[0].scope == ["/tickets/"] and got[0].way == "button"
+    text = page(site)
+    assert "&lt;b&gt;second&lt;/b&gt;" in rows(text)[0] and "first try" not in text
+
+    # answered in the chat: gone. An answer of anybody else, or one that failed, is none
+    def answer(e, key, *tags):
+        room.relay.events.append(
+            sign_event(
+                key.secret,
+                {
+                    "kind": 1985,
+                    "created_at": NOW,
+                    "content": "",
+                    "tags": [["L", actions.RESULT_NS], ["e", e["id"]], *map(list, tags)],
+                },
+            )
+        )
+
+    answer(second, PrivateKey(), ["closed", "1"])
+    answer(second, room.key, ["code", "failed"])
+    assert len(waiting(site)) == 2
+    answer(second, room.key, ["closed", "1"])
+    assert [p.event["id"] for p in waiting(site)] == [other["id"]]  # not "first try" again
+    # a path that isn't valid is said, and can't be deployed
+    odd = offer(room, bo, since + 20, ["path", "/../etc/"])
+    code = siteversions.code_of(odd["id"])
+    siteproposals.forget()
+    text = opened(site, code)
+    assert "path that isn&#x27;t valid" in text and "/deploy/" not in text
+    r = site.web.get(f"/website/deploy/{code}", headers=CONSOLE, follow_redirects=False)
+    assert "isn't valid" in flash_of(r)
+
+
+def test_deploying_an_agents_message_answers_its_button(site, bo, room, me):
+    e = offer(room, bo, NOW - 20, ["summary", "New tickets"], ["path", "/tickets/"])
+    code = siteversions.code_of(e["id"])
+    f = ask(site, code)
+    # their site moved on since the question: refused, and the button stays
+    bo.put({**bo.files, "/tickets/index.html": b"moved"}, at=NOW - 3)
+    r = post(site, f"/website/deploy/{code}", **f)
+    assert "changed since you checked it" in flash_of(r) and len(room.relay.events) == 1
+    r = post(site, f"/website/deploy/{code}", **ask(site, code))
+    assert "Done" in flash_of(r), flash_of(r)
+    assert ["e", e["id"]] in room.relay.events[-1]["tags"]
+    assert "<b>New tickets</b>" in rows(page(site))[0]
+    assert "Proposed by Bo" in rows(page(site))[0]
+
+
+def proposal(site, room, bo, at, vid="1", *tags):
+    """A 30023 proposal of the website, with its card in #website."""
+    key = PrivateKey()
+    pub = key.public_key_xonly.format().hex()
+    e = sign_event(
+        key.secret,
+        {
+            "kind": 30023,
+            "created_at": at,
+            "content": "text",
+            "tags": [
+                ["d", "proposal-x"],
+                ["t", "website"],
+                ["title", "Website: a better tickets page"],
+                ["website", f"nsite:{bo.ref}"],
+                ["path", "/tickets/"],
+                ["h", "prop-x"],
+            ],
+        },
+    )
+    site.relay.events.append(e)
+    coord = f"30023:{pub}:proposal-x"
+    room.relay.events.append(
+        sign_event(
+            key.secret,
+            {
+                "kind": 9,
+                "created_at": at,
+                "content": "card",
+                "tags": [["h", "website"], ["proposal", "prop-x"], ["a", coord]],
+            },
+        )
+    )
+    return e, coord
+
+
+def test_deploying_a_proposal_marks_it_passed_by_the_admin_and_once(
+    site, bo, room, me, monkeypatch
+):
+    e, coord = proposal(site, room, bo, NOW - 20)
+    code = siteversions.code_of(e["id"])
+    assert "A better tickets page" in rows(page(site))[0]
+    # an admin whose key isn't here can't sign for themselves
+    monkeypatch.setattr(community, "member_signer", lambda svc, p: None)
+    r = post(site, f"/website/deploy/{code}", **ask(site, code))
+    assert "Passed in #website" in flash_of(r) and len(snaps(site)) == 3
+    alice = PrivateKey()
+    pub = alice.public_key_xonly.format().hex()
+    monkeypatch.setattr(
+        community, "member_signer", lambda svc, p: (pub, lambda t: sign_event(alice.secret, t))
+    )
+    monkeypatch.setattr(apps, "admin_pubkeys", lambda svc: {pub})
+    r = post(site, f"/website/deploy/{code}", **ask(site, code))
+    assert "Done" in flash_of(r), flash_of(r)
+    label = next(x for x in room.relay.events if x["kind"] == 1985)
+    assert label["pubkey"] == pub and ["a", coord] in label["tags"]
+    assert ["l", "passed", website.PROPOSAL_NS] in label["tags"]
+    assert room.relay.events[-1]["content"].startswith("✅ Live now at https://belfry.test")
+    # the watcher sees a passed proposal, already published
+    monkeypatch.setattr(
+        website,
+        "proposal_versions",
+        lambda svc: (
+            [
+                {
+                    "coord": coord,
+                    "version": e,
+                    "group": "prop-x",
+                    "ref": (bo.pub, "web"),
+                    "scope": ["/tickets/"],
+                    "bad_paths": False,
+                    "title": "",
+                }
+            ],
+            (room.relay, room.sign),
+        ),
+    )
+    assert website.passed_proposals(site.svc) == []
+
+
+@pytest.mark.parametrize("status", ["passed", "rejected", "closed", "voting"])
+def test_a_proposal_that_was_decided_is_not_listed(site, bo, room, me, monkeypatch, status):
+    e, coord = proposal(site, room, bo, NOW - 20)
+    boss = PrivateKey()
+    pub = boss.public_key_xonly.format().hex()
+    monkeypatch.setattr(apps, "admin_pubkeys", lambda svc: {pub})
+
+    def label(key):
+        room.relay.events.append(
+            sign_event(
+                key.secret,
+                {
+                    "kind": 1985,
+                    "created_at": NOW,
+                    "content": "",
+                    "tags": [
+                        ["L", website.PROPOSAL_NS],
+                        ["l", status, website.PROPOSAL_NS],
+                        ["a", coord],
+                        ["h", "prop-x"],
+                    ],
+                },
+            )
+        )
+
+    label(PrivateKey())  # somebody else's word counts for nothing
+    assert len(waiting(site)) == 1
+    label(boss)
+    assert len(waiting(site)) == (1 if status == "voting" else 0)
+
+
+def test_when_website_cannot_be_read_the_versions_are_there(site, room, monkeypatch):
+    room.relay.query = lambda f, sign: (_ for _ in ()).throw(RuntimeError("down"))
+    siteproposals.forget()
+    text = page(site)
+    assert "could not be read just now" in text and len(rows(text)) == 3
+
+
+def test_the_tip_about_a_website_agent(site, bo, room, me, monkeypatch):
+    def tip():
+        siteproposals.forget()
+        return (
+            "Pro tip: add a website agent." in site.web.get("/website?new=1", headers=CONSOLE).text
+        )
+
+    bot = PrivateKey()
+    monkeypatch.setattr(siteproposals, "_agents", lambda svc: {bot.public_key_xonly.format().hex()})
+    assert tip()  # an agent is here, and never offered a version
+    offer(room, bo, NOW - 90000)  # a person did
+    assert tip()
+    offer(room, bo, NOW - 90000, key=bot)  # long ago, published since
+    assert not tip()
 
 
 @pytest.fixture
@@ -534,57 +908,31 @@ def members(site, monkeypatch, tmp_path):
     return site
 
 
-def test_publish_for_members_only_and_go_back(members, bo):
+def test_roll_back_the_members_only_website(members):
     site, s = members, members.svc.settings
+    assert "Members only website" not in page(site)  # nothing there
+    membersite.publish(s, {"/index.md": b"# Hello"})
     membersite.publish(s, {"/index.md": b"# Hello", "/rules.md": b"# Rules"})
-    data = {"where": "members", "path": "/tickets/", "ref": bo.ref}
-    text = post(site, "/website/check", **data).text
-    assert "This changes only /tickets/: 2 files added." in text
-    assert "Publish on members.belfry.test" in text
-    f = fields(text)
-    f.pop("csrf")
-    r = post(site, "/website/publish", **f)
-    assert "Published on the members' pages: 4 files" in flash_of(r), flash_of(r)
-    assert set(membersite.hashes(s)) == {
-        "/index.md",
-        "/rules.md",
-        "/tickets/index.html",
-        "/tickets/new.png",
-    }
-    assert len(snaps(site)) == 3  # nothing of it is public
-    assert "changed since" in flash_of(post(site, "/website/publish", **f))
-    # the version kept from before, and back again
     assert 'href="/website/members-back"' in page(site)
-    ask = site.web.get("/website/members-back", headers=CONSOLE).text
+    ask_ = site.web.get("/website/members-back", headers=CONSOLE).text
     was = membersite.live_id(s)
-    assert was in ask and "4 files now → 2 files after" in ask
+    assert was in ask_ and "2 files now → 1 file after" in ask_
     assert "Done" in flash_of(post(site, "/website/members-back", live=was))
-    assert set(membersite.hashes(s)) == {"/index.md", "/rules.md"}
+    assert membersite.status(s)["files"] == 1
     assert "changed since" in flash_of(post(site, "/website/members-back", live=was))
     r = post(site, "/website/members-back", live=membersite.live_id(s))
-    assert "Done" in flash_of(r) and len(membersite.hashes(s)) == 4
-
-
-def test_members_pages_keep_their_own_rules(members, bo):
-    site = members
-    bo.put({"/index.html": b"x", "/me/index.html": b"x"}, at=NOW - 20)
-    text = post(site, "/website/check", where="members", ref=bo.ref).text
-    assert "the belfry&#x27;s own on this host" in text or "belfry's own" in text
-    bo.put({"/index.html": b"x", "/run.exe": b"x"}, at=NOW - 10)
-    text = post(site, "/website/check", where="members", ref=bo.ref).text
-    assert "The members" in text and 'action="/website/publish"' not in text
+    assert "Done" in flash_of(r) and membersite.status(s)["files"] == 2
 
 
 # ── what a visitor sees differently ─────────────────────────────────────────────────────────
-def test_two_builds_of_a_generator_say_what_a_visitor_sees(site, bo):
+def test_two_builds_of_a_generator_say_what_a_visitor_sees(site, bo, room, me):
     from .test_sitediff import NEW, OLD, build
 
     def publish(files, at):
         bo.put(files, at=NOW - 40 + at)
-        f = fields(post(site, "/website/check", where="site", path="", ref=bo.ref).text)
-        f.pop("csrf")
-        r = post(site, "/website/publish", **f)
-        assert "Published" in flash_of(r), flash_of(r)
+        code = proposed(site, post(site, "/website/propose", path="/", ref=bo.ref))
+        r = post(site, f"/website/deploy/{code}", **ask(site, code))
+        assert "Done" in flash_of(r), flash_of(r)
         time.sleep(1.05)  # versions are a second apart
 
     publish(build(OLD, 0), 1)
@@ -593,26 +941,29 @@ def test_two_builds_of_a_generator_say_what_a_visitor_sees(site, bo):
     assert "\n---\nNothing visible changed (a new build).\n" in text and " files: " in text
     publish(build(OLD, 0, price="€300"), 3)
     assert "\n---\n/tickets/ changed.\n" in site.logged[-1][0]
-    got = page(site).split('<article class="wcard')
-    assert "<h3>/tickets/ changed</h3>" in got[1]
-    assert "<b>/tickets/</b><span>changed</span>" in got[1]
-    assert "technical files<" in got[1] and "/_next/" in got[1]
-    assert "<h3>A new build</h3>" in got[2]
-    assert "Nothing visible changed (a new build)." in got[2]
-    # going back to it says the same way what changes
-    ask = site.web.get(f"/website/back/{vs(site)[1].code}", headers=CONSOLE).text
-    assert "<b>/tickets/</b><span>changed</span>" in ask and "technical files<" in ask
+    text = page(site)
+    assert "<b>/tickets/ changed</b>" in rows(text)[0] and "<b>A new build</b>" in rows(text)[1]
+    assert "<span>/tickets/</span>" in side(text)
+    assert "technical files<" in side(text) and "/_next/" in side(text)
+    build_ = vs(site)[1].code
+    text = opened(site, build_)
+    assert "Nothing visible changed (a new build)." in text
+    assert "No pictures: nothing visible changed." in text
+    # rolling back to it says the same way what changes
+    text = site.web.get(f"/website/back/{build_}", headers=CONSOLE).text
+    assert "<span>/tickets/</span>" in text and "technical files<" in text
 
 
 def test_it_is_worked_out_once_behind_the_page(site, monkeypatch):
     calls = []
     real = siteversions.see
-    monkeypatch.setattr(siteversions, "see", lambda *a: calls.append(1) or real(*a))
-    text = page(site)
-    assert "<b>/tickets/</b><span>2 files added</span>" in text  # the files until then
+    monkeypatch.setattr(siteversions, "see", lambda *a, **k: calls.append(1) or real(*a, **k))
+    second = vs(site)[1]
+    text = opened(site, second)  # the files until then
+    assert "2 files added." in text
     settled()
-    text = page(site)
-    assert len(calls) == 3 and "/tickets/ added" in text and "1 technical file<" in text
+    text = opened(site, second)
+    assert len(calls) == 3 and "/tickets/ · new" in text and "1 technical file<" in text
     settled()
     assert len(calls) == 3
     # a file that is gone: the files are listed, and it is not tried for ever
@@ -620,7 +971,7 @@ def test_it_is_worked_out_once_behind_the_page(site, monkeypatch):
     del site.blobs[h(THREE["/index.html"])]
     for _ in range(6):
         siteversions._not_before[0] = 0.0
-        assert "<b>/ (front page)</b><span>1 file changed</span>" in page(site)
+        assert "1 file changed, 1 removed." in side(page(site))
         settled()
     assert len(calls) == 3 + siteversions.TRIES
 
@@ -632,7 +983,7 @@ def test_with_the_setting_off_nothing_is_read_for_the_message(site):
 
 
 # ── approving a member's proposal ───────────────────────────────────────────────────────────
-def test_an_approved_version_is_copied_here_first(site, bo):
+def test_an_older_notes_version_is_copied_here_first(site, bo):
     key = PrivateKey()
     pub = key.public_key_xonly.format().hex()
     body, far = b"<h1>from afar</h1>", {}
@@ -671,20 +1022,27 @@ def test_an_approved_version_is_copied_here_first(site, bo):
         side_effect=lambda r: httpx.Response(200, content=far.get("body", b"evil"))
     )
     text = page(site)
-    assert "Waiting for approval" in text and "From &lt;afar&gt;" in text and shot in text
-    assert text.index("Waiting for approval") < text.index("Current version")
+    code = siteversions.code_of(prop["id"])
+    assert "From &lt;afar&gt;" in rows(text)[0] and ">Deploy</a>" in rows(text)[0] and shot in text
+    assert f'href="/website/deploy/{code}">Deploy</a>' in side(text)
+    assert "Online now" in rows(text)[1]
     files = homepage.aggregate_hash({"/index.html": h(body)})
-    assert f'name="files" value="{files}"' in text
-    path = f"/website/{prop['id']}/approve"
-    r = post(site, path, files="0" * 64)
-    assert "changed since this page was opened" in flash_of(r)
-    r = post(site, path, files=files)  # the server gives something else than the hash says
-    assert "Not published" in flash_of(r) and len(snaps(site)) == 3
+    now = homepage.aggregate_hash(shas(THREE))
+    ask = site.web.get(f"/website/deploy/{code}", headers=CONSOLE).text
+    assert "Put this version online?" in ask and "Yes, deploy" in ask
+    assert f'name="files" value="{files}"' in ask and f'name="live" value="{now}"' in ask
+    url = f"/website/deploy/{code}"
+    assert "changed since" in flash_of(post(site, url, files="0" * 64, live=now))
+    assert "changed since" in flash_of(post(site, url, files=files, live="0" * 64))
+    # the server gives something else than the hash says
+    assert "Not published" in flash_of(post(site, url, files=files, live=now))
+    assert len(snaps(site)) == 3
     far["body"] = body
-    assert "Published" in flash_of(post(site, path, files=files))
+    assert "Done" in flash_of(post(site, url, files=files, live=now))
     assert site.blobs[h(body)] == body
     text = page(site)
-    assert "Waiting for approval" not in text and "Some files" not in text and shot in text
+    assert "Deploy" not in text and "Files gone" not in text and shot in rows(text)[0]
+    assert "isn't waiting any more" in flash_of(post(site, url, files=files, live=now))
 
 
 # ── the belfry's own pictures ───────────────────────────────────────────────────────────────
@@ -759,7 +1117,7 @@ def test_a_version_without_pictures_gets_one_once(site, monkeypatch):
     assert how == "Fetch.fulfillRequest" and refused == "Fetch.failRequest"
     assert sent["responseCode"] == 200 and sent["body"] == "dGlja2V0cw=="  # its own file
     text = page(site)
-    assert text.count('wshots">') == 3 and h(b"jpeg") in text
+    assert text.count(h(b"jpeg")) >= 4
     assert len(wires) == 3  # once
 
 

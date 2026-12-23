@@ -52,32 +52,62 @@ It can't tell what styles and scripts do, and says so:
 Worked out once per version: when it is published, or behind the page for older ones (until then the
 page shows the files). Kept in the register next to who and why, 150 pages by name at most. Limits for
 one comparison: 1200 files, 60 MB, 2 MB a page, 60 seconds; beyond them, or when a file is gone, the
-page keeps showing the files (three tries). The same words are in the question before going back, in
-Check, and in the "Website updated" message in #website.
+page keeps showing the files (three tries). The same words are in the question before Deploy or Roll back,
+and in the "Website updated" message in #website.
 
-## Going back
+## The page
 
-"Go back to this version" asks first (now → then, what changes), then publishes that list of files
-again as a **new** version, and says so in #website. One publish at a time, whoever asks
-(`website.publishing`). Refused when the live site is another than the one the person was shown, when
-a file is gone, or when that version is the website already. The belfry's tests don't stop it, they
-run right after (when `TESTS_BEFORE` has `website`) and the page shows how they went.
+One line per version: its picture, a title (the summary, else what it changed for a visitor), when and
+"Proposed by …", and at the right Deploy, Roll back or "Online now". First the versions proposed since
+the one online was published, then that one, then the ones before it. A line, and its button, only
+open that version beside the list (on a phone under the line). The button in the opened version leads
+to a question that says what will change; its answer is what changes the website. Everything is a link
+or a form and works without script.
 
-## Publish a new version
+## Proposed versions
 
-Where (the website, or `members.<domain>`), a path (empty: the whole site; else one folder or file,
-`website.parse_paths`), and what: a preview link of this belfry, `npub1…`, `npub1…/name` or `nsite:…`.
-**Check** reads the lists of files and the pages that differ, and says what would change; **Publish** holds to it: another
-live site or other files by then, and nothing is published. For the members' pages see
-docs/members-site.md.
+`siteproposals.py` reads the three ways a version is proposed, together, kept for 15 seconds:
+
+| way | not listed any more when | Deploy |
+| --- | --- | --- |
+| a message in #website with a `belfry:website-publish` button | the belfry gave its closing answer | publishes, then gives that answer: the button is finished for everyone |
+| a proposal (kind 30023, carded in #website) | its status is Passed, Rejected or Closed, or it was published | the admin's own "passed" label, signed by them, and the publish `website.watch` would do. An admin whose key the belfry doesn't keep does it in the chat |
+| the older kind-1 note | the belfry replied "Approved by …" | `console.approve_website` |
+
+One per site and author, the newest. Deploy refuses when the files, or what is online, are others than
+in the question.
+
+**"Propose a new version"** (Where, Path, "URL of the preview to deploy") takes a preview link of this
+belfry (both forms), or `npub1…/name` / `nsite:…`; anything else: "Only a preview link or an nsite for
+now." It writes nothing when something is wrong. Else it copies that version's files (of the path) to
+the belfry's own file server, each checked against its hash, lists them as a named site of the
+belfry's own key (kind 35128, `d` = `prop-` and eight characters made from the files and the path) and
+posts the usual message with the button in #website, with a `by` tag naming the person. So what is
+deployed later is that copy, whatever becomes of the original. The same files for the same path are
+the same proposal; at most 20 wait at a time. The website is the belfry's *root* site (kind 15128) and
+versions are its snapshots (kind 5128): a named site is never read as either.
+
+A path without a slash at its end is the page a visitor knows by that address: `/tickets` is
+`/tickets/` and `/tickets.html`, whichever that version has.
+
+**The tip about a website agent** shows when no agent of this belfry has offered a version in the
+newest 300 messages of #website.
+
+## Rolling back
+
+"Roll back" asks first (what changes from now), then publishes that list of files again as a **new**
+version, and says so in #website. One publish at a time, whoever asks (`website.publishing`). Refused
+when the live site is another than the one the person was shown, when a file is gone, or when that
+version is the website already. The belfry's tests don't stop it, they run right after (when
+`TESTS_BEFORE` has `website`) and the page shows how they went.
 
 | | |
 | --- | --- |
-| `GET /website?n=20` | the page, `n` versions (10 to 500) |
-| `GET`, `POST /website/back/<code>` | the question; going back (`csrf`, `live`) |
-| `GET`, `POST /website/members-back` | the same for the members' pages |
-| `POST /website/check` | `csrf`, `where`, `path`, `ref`, `summary` |
-| `POST /website/publish` | the same, `live`, `files` |
+| `GET /website?v=<code>&n=20` | the page, one version open, `n` versions (10 to 500); `new=1`: the form |
+| `GET`, `POST /website/back/<code>` | the question; rolling back (`csrf`, `live`) |
+| `GET`, `POST /website/deploy/<code>` | the question; putting a proposed version online (`csrf`, `live`, `files`) |
+| `POST /website/propose` | `csrf`, `path`, `ref` |
+| `GET`, `POST /website/members-back` | rolling back the members only website |
 
 ## The file server
 
@@ -88,6 +118,15 @@ What can take an old version's files away (`infra/blossom/config.yml`):
 - **deleting**: `removeWhenNoOwners` removes a file when everyone who uploaded it deleted it. A
   publish skips files the server already has, so a file its author uploaded there first belongs to
   the author alone, and goes when they delete it.
+
+## Not built: proposing for the members only website
+
+Its pages are files on this server (membersite.py): the live version and one from before, no place for
+one that waits; and the button's action (`belfry:website-publish`) puts a version on the public
+website. It would take: a `waiting` folder next to those two, with its own bound; an action of its own
+for the button (`belfry:members-publish`, a new name in docs/actions.md that the three apps must
+know); and previews behind the members' sign-in, because a preview, and a copy on the file server, can
+be opened by anyone who has the address. Until then "Where" has the public website only.
 
 ## Not built: an address to show
 

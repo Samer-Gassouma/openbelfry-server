@@ -303,6 +303,7 @@ class Details:
     shot: str = ""  # a picture the belfry took (siteshots.py); "none": it could not
     seen: sitediff.Seen | None = None  # what a visitor sees differently; None: not known
     asked: bool = False  # …and it was tried: it stays not known
+    back: bool = False  # somebody went back to an earlier version
 
 
 def _kept(svc: Services) -> dict[str, dict[str, Any]]:
@@ -350,7 +351,9 @@ def _said(note: str) -> Details:
     for pattern, whose in _SAID:
         m = pattern.fullmatch(note)
         if m:
-            return Details(by=m["by"], author=m["of"] if whose else "")
+            return Details(
+                by=m["by"], author=m["of"] if whose else "", back="rolled back" in pattern.pattern
+            )
     return Details()
 
 
@@ -445,12 +448,13 @@ def see(
     before: dict[str, str],
     after: dict[str, str],
     servers: list[str] | None = None,
+    seconds: float | None = None,
 ) -> sitediff.Seen | None:
     """``sitediff.compare`` of two lists of files; None when it can't be told."""
     try:
         timeout = httpx.Timeout(10.0, connect=3.0)
         with httpx.Client(timeout=timeout, follow_redirects=False) as http:
-            return sitediff.compare(before, after, reader(svc, http, servers))
+            return sitediff.compare(before, after, reader(svc, http, servers), seconds)
     except sitediff.Unknown as exc:
         log.info("website versions: what changed can't be told: %s", exc)
     except Exception as exc:  # noqa: BLE001 — a page no parser takes: the files are listed

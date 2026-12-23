@@ -594,11 +594,23 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   preview images, and offer a link to open in a new tab that particular version and offer a button to
   rollback to that version." (owner, 2026-12-23, to the web agent.) First on opensourcevillage.org only.
   Going back publishes the older version again as a new one: history is only ever added to.
-  Built 2026-12-23 behind the setting `WEBSITE_VERSIONS` (off by default): docs/website-versions.md.
-  Not built: "an address to show" (a proxy), which needs an origin of its own first (same page).
+  Changed the same day by his pick of a design: "One line per version + screenshots, then click to
+  expand, with preview link and rollback button or deploy button. Only show new version that have been
+  proposed after the last published version." "… also shows for each version row who proposed it, and
+  cta on the right should be deploy or rollback if it was deployed before. … Just make sure it says
+  'Public website' instead of just 'The website', and 'Members only website'." The form beside it:
+  "Start with the path (since first question is domain, second question should be the path, then 3rd
+  question the url of the preview to deploy. … Instead of see what changes, 'Propose' (and instead of
+  Publish a new version, it should be 'Propose a new version'), so that it's clear that this becomes a
+  new proposed version that can be deployed and rolled back to in the future." And: "include
+  instructions that could be copied to an agent. Add also a protip to add a website agent (if there is
+  none already)." (owner, 2026-12-23, relayed by the web agent.)
   "Be clear about the path updated": each version says which pages a visitor sees differently, with
   the files of the build folded under them (sitediff.py).
-  The belfry's tests don't stop going back; they run after it and the page shows how they went.
+  Built 2026-12-23 behind the setting `WEBSITE_VERSIONS` (off by default): docs/website-versions.md.
+  Not built: proposing for the members only website, and "an address to show" (a proxy), which needs
+  an origin of its own first (same page). The belfry's tests don't stop rolling back; they run after
+  it and the page shows how they went.
 
 - **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
   audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and

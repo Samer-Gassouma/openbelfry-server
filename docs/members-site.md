@@ -279,8 +279,7 @@ its new primary name; older names have none.
 
 ## From the console's Website page
 
-With `WEBSITE_VERSIONS=1` (docs/website-versions.md) a belfry admin can also publish the members'
-pages at `belfry.<domain>/website` → "Publish a new version" → "Members only": an nsite's files are
-read once, each checked against its hash, held to the rules above (kinds, names, sizes) and copied
-here; the nsite is never read again. "Go back" there swaps the live version with the one kept from
-before it (`membersite.go_back`), so it can be undone the same way.
+With `WEBSITE_VERSIONS=1` (docs/website-versions.md) a belfry admin sees the live version and the one
+kept from before it at `belfry.<domain>/website`, folded under the list, with "Roll back"
+(`membersite.go_back`: it swaps the two, so it can be undone the same way). Publishing is by the
+command or the API, as above.

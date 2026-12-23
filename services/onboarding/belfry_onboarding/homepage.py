@@ -507,6 +507,32 @@ class Homepage:
         return response
 
 
+def publish_named(settings: Any, name: str, paths: dict[str, str]) -> dict[str, Any]:
+    """The belfry's own named site NAME (kind 35128): files already on its Blossom server
+    (``copy_blobs``). Never the website: that is the root site, kind 15128."""
+    key = belfry_key(settings)
+    relay_url = getattr(settings, "relay_url", "") or ""
+    if key is None or not relay_url:
+        raise HomepageError("The belfry has no key or no relay to publish with.")
+    public = (getattr(settings, "blossom_public_url", "") or "").rstrip("/")
+    event = sign_event(
+        key.secret,
+        {
+            "kind": NAMED_KIND,
+            "created_at": int(time.time()),
+            "tags": [
+                ["d", name],
+                *[["path", p, s] for p, s in sorted(paths.items())],
+                ["x", aggregate_hash(paths), "aggregate"],
+                *([["server", public]] if public else []),
+            ],
+            "content": "",
+        },
+    )
+    RelayPublisher(relay_url).publish(event, lambda e: sign_event(key.secret, e))
+    return event
+
+
 class Pinned(Homepage):
     """One fixed list of files (a version of the website, siteversions.py): never asks a relay,
     so it never moves on to a newer site."""

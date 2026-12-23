@@ -17,7 +17,6 @@ The pages are read with the standard library's parser and never shown.
 from __future__ import annotations
 
 import hashlib
-import html
 import posixpath
 import re
 import time
@@ -238,9 +237,12 @@ def read_calendar(body: bytes) -> list[bytes]:
 
 
 # ── two versions ────────────────────────────────────────────────────────────────────────────
-def compare(before: dict[str, str], after: dict[str, str], get: Get) -> Seen:
-    """What a visitor sees differently in AFTER (path → sha256). Unknown when it can't be told."""
-    until = time.monotonic() + SECONDS
+def compare(
+    before: dict[str, str], after: dict[str, str], get: Get, seconds: float | None = None
+) -> Seen:
+    """What a visitor sees differently in AFTER (path → sha256). Unknown when it can't be told,
+    or not in SECONDS."""
+    until = time.monotonic() + (SECONDS if seconds is None else seconds)
     left = [MAX_READS, MAX_BYTES]
 
     def read(side: str, path: str, sha: str) -> bytes:
@@ -364,27 +366,3 @@ def words(s: Seen, most: int = 4) -> str:
     if s.look:
         said.append(LOOK)
     return " ".join(said)
-
-
-def items_html(s: Seen, most: int = 12) -> str:
-    """The same as a list, the pages beyond MOST folded; everything escaped."""
-    e = html.escape
-    got = items(s)
-
-    def li(some: list[tuple[str, str]]) -> str:
-        return "".join(f'<li class="one"><b>{e(a)}</b><span>{w}</span></li>' for a, w in some)
-
-    out = li(got[:most])
-    rest = got[most:]
-    if rest or s.more:
-        n = len(rest) + s.more
-        more = f"<li>and {s.more} more</li>" if s.more else ""
-        out += (
-            f"<li><details><summary><b>{n} more {'page' if n == 1 else 'pages'}</b></summary>"
-            f'<ul class="wfiles">{li(rest)}{more}</ul></details></li>'
-        )
-    text = [] if got else ([] if s.look else [NOTHING] + ([SCRIPTS] if s.scripts else []))
-    if s.look:
-        text.append(LOOK)
-    said = f'<p class="wsaid">{e(" ".join(text))}</p>' if text else ""
-    return (f'<ul class="wplaces">{out}</ul>' if out else "") + said

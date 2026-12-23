@@ -688,11 +688,24 @@ def folded(
 
 # ── fetching a version ──────────────────────────────────────────────────────────────────────
 def site_of(svc: Services, pubkey: str, name: str) -> homepage.Homepage:
+    own = pubkey == homepage.belfry_pubkey(svc.settings)  # its own sites are on its own relay
     return homepage.Homepage(
         svc.settings,
         homepage.Config("nsite", pubkey=pubkey, name=name),
-        extra_relays=list(PUBLIC_RELAYS),
+        extra_relays=[] if own else list(PUBLIC_RELAYS),
     )
+
+
+def said_by(svc: Services, e: dict[str, Any] | None) -> str:
+    """The key of who a message is from: its ``by`` tag when the belfry posted it for somebody
+    (siteproposals.propose), else its author's; "" without a message."""
+    from . import actions
+
+    pubkey = str((e or {}).get("pubkey") or "")
+    by = _tagv(e or {}, "by")
+    if re.fullmatch(r"[0-9a-f]{64}", by) and pubkey in actions.trusted_keys(svc):
+        return by
+    return pubkey
 
 
 async def _close(hp: homepage.Homepage) -> None:
@@ -801,7 +814,7 @@ async def publish_from(
         )
     async with publishing():
         return await _publish_from(
-            svc, pubkey, name, admin, paths or None, summary, shots, expect, expect_live
+            svc, pubkey, name, admin, paths or None, summary, shots, expect, expect_live, source
         )
 
 
@@ -849,6 +862,7 @@ async def _publish_from(
     shots: list[dict[str, str]],
     expect: str | None,
     expect_live: str | None,
+    source: dict[str, Any] | None,
 ) -> dict[str, Any]:
     from . import community, siteversions
 
@@ -873,7 +887,10 @@ async def _publish_from(
         if "/index.html" not in files and "/index.html" not in change.kept:
             raise homepage.HomepageError("The website would have no /index.html.")
     shots = resolve_screenshots(svc, shots, {**(keep or {}), **hashes})
-    author = (community.names_for(svc, [pubkey]) or {}).get(pubkey) or community.UNKNOWN
+    whose = pubkey
+    if source and pubkey == homepage.belfry_pubkey(svc.settings):
+        whose = said_by(svc, source)  # a copy the belfry made for somebody
+    author = (community.names_for(svc, [whose]) or {}).get(whose) or community.UNKNOWN
     note = f"Website updated by {admin}, from {author}'s version" + (
         f", only {scope_words(scope)}." if scope else "."
     )
@@ -1180,6 +1197,15 @@ async def announce(svc: Services, found: list[dict[str, Any]] | None = None) -> 
     return n
 
 
+def live_words(svc: Services, scope: list[str] | None) -> str:
+    """What the belfry says in a proposal's chat once it is online."""
+    return f"✅ Live now at https://{domain(svc)}: this proposal passed, so " + (
+        f"{scope_words(scope)} on the website is its version."
+        if scope
+        else "its version is the website."
+    )
+
+
 async def watch(svc: Services, app: Any = None) -> int:
     """Say what each new proposal version would change, then publish every website proposal
     that passed (see the module's docstring)."""
@@ -1211,11 +1237,7 @@ async def watch(svc: Services, app: Any = None) -> int:
             )
         else:
             n += 1
-            note = f"✅ Live now at https://{domain(svc)}: this proposal passed, so " + (
-                f"{scope_words(scope)} on the website is its version."
-                if scope
-                else "its version is the website."
-            )
+            note = live_words(svc, scope)
             if app is not None and getattr(app.state, "homepage", None) is not None:
                 app.state.homepage._site = None
         await run_in_threadpool(_post, svc, p["group"], note)

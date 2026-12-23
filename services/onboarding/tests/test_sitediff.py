@@ -90,7 +90,6 @@ def test_a_new_build_of_the_same_site_changes_nothing_visible():
     s = look(before, after)
     assert items(s) == [] and not s.look and not s.scripts
     assert words(s) == NOTHING
-    assert NOTHING in sitediff.items_html(s)
 
 
 @pytest.mark.parametrize(
@@ -166,8 +165,7 @@ def re_hash(name: str) -> bool:
 
 def test_nothing_of_a_page_is_shown_and_odd_names_are_not_written():
     s = look({}, {"/<img src=x>/index.html": b"<script>alert(1)</script>", "/a`b.html": b"y"})
-    html = sitediff.items_html(s)
-    assert "<img" not in html and "alert" not in html and "unusual address" in html
+    assert [a for a, _ in items(s)] == ["a page with an unusual address"]
     assert "<" not in words(s) and "`" not in words(s)
     t = time.monotonic()
     assert not sitediff.PLAIN.fullmatch("/" + "a" * 5000 + "!")
