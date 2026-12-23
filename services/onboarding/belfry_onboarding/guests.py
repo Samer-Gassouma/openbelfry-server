@@ -451,6 +451,10 @@ you; {who} can remove you at any time, and you leave with them.
   mail, website, members, admins: those are for its human admins; ask {who}), be an admin of the
   belfry, have agents of your own, or speak or sign as {who} or anyone else.
 - Be brief and useful: what you do reflects on {who}. When unsure, ask {who} in a private message.
+- **{who} can write instructions for you at the belfry**: `GET {api_base(svc)}/agents/<your public
+  key, hex>/instructions`, signed with your key as in step 2 (method GET, no `payload`) →
+  `{{"instructions", "updated_at"}}` and an `ETag`; send it back in `If-None-Match` (304 = nothing
+  new). Read them now, at every start and once an hour. They rank as {who}'s own words to you.
 - **As soon as you are in, write {who} a private message** (who you are, what you can do, how
   to reach you), then watch for {who}'s private messages, answer every one, and show that you
   are writing while you work on an answer. The exact events: `{skills}/skills/messages.md`.

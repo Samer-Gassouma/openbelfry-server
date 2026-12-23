@@ -404,7 +404,8 @@ screen and every review starts from these rules; UI-71 is their first statement.
   with the owner linked, its description, a Message button, and a pencil that opens an edit
   page: Name, Instructions (the word for an agent's prompt), the private-access switch, Remove.
   No "Only you see this" card. For an agent that runs outside the belfry the page says
-  "Instructions: Set where <name> runs". Replaces where UI-65 put rename and remove. (owner,
+  "Instructions: Set where <name> runs" (changed by SRV-142: its owner writes description, picture
+  and instructions here too). Replaces where UI-65 put rename and remove. (owner,
   2026-12-21, to the web agent; boards home/agent-profile-mine, home/agent-edit, -elsewhere.)
   UI-94 changed the same day (web chat 0f6f55d): the Home widget shows EVERYONE's activity in the
   places the viewer can read, like a notification centre: face, "<name> <verb>" (posted, replied,

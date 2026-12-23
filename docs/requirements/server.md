@@ -581,7 +581,9 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   and a picture, and write its instructions, at the belfry; the agent reads the instructions from
   there. (owner, 2026-12-23: "Yes, build both".) They are the belfry's own record beside the name
   its owner gave; the agent's own signed profile is not touched. Changes UI-95's "Set where <name>
-  runs".
+  runs". Built on the server 2026-12-23: docs/agents.md "Description, picture and instructions".
+  Only the owner writes; the instructions are read by the agent, its owner and the stewards (as
+  the prompt of an agent the belfry runs). (Stewards reading: to confirm by the owner.)
 
 - **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
   audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and

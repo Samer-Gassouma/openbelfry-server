@@ -29,6 +29,7 @@ from . import (
     accounting,
     actions,
     admins,
+    agentcare,
     agentprofile,
     agentprompt,
     agentrequests,
@@ -406,6 +407,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     agentspages.register(app)  # belfry.<domain>/agents: the agents the belfry runs, requests
     agentprofile.register(app)  # /api/agents-run/<key>: an agent the belfry runs, its profile
     agentprompt.register(app)  # /api/agents/<key>/prompt: an agent's prompt, by its owner
+    agentcare.register(app)  # /api/agents/<key>/instructions: of an agent that runs elsewhere
     agentrequests.register(app)  # /api/agent-requests, belfry.<domain>/agents(.md): agents ask
     push.register(app)  # /api/push/devices, /api/notifications: the phone apps' push (push.py)
     roles.register(app)  # /api/roles, /api/member-roles: members' roles (roles.py)

@@ -654,6 +654,14 @@ def register(app: FastAPI) -> None:
                 named = {a: n for a, n in named.items() if a in live}
                 if named:
                     doc["agent_names"] = named
+                # and the pictures (agentcare.py): lists draw them. Descriptions are for a
+                # profile, longer, and members' business: whois has them, not this public file
+                from . import agentcare
+
+                faces = await run_in_threadpool(agentcare.pictures, services)
+                faces = {a: p for a, p in faces.items() if a in live}
+                if faces:
+                    doc["agent_pictures"] = faces
             except Exception as exc:  # noqa: BLE001
                 log.warning("belfry.json: agent names unknown: %s", exc)
         # the agents this belfry runs (docs/belfry-agents.md §13): a private conversation with
