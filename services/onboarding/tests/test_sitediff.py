@@ -191,3 +191,17 @@ def test_the_limits(monkeypatch):
     assert len(s.added) == 3 and s.more == 2 and words(s).endswith("added and 2 more.")
     assert sitediff.from_dict(s.as_dict()) == s
     assert sitediff.from_dict({"failed": 1}) is None and sitediff.from_dict("x") is None
+
+
+def test_a_calendar_written_again_is_no_change():
+    one = b"BEGIN:VEVENT\r\nDTSTAMP:20261222T094500Z\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\n"
+    again = one.replace(b"20261222T094500Z", b"20261223T143100Z")
+    other = again.replace(b"Lunch", b"Dinner")
+    files = {h(b): b for b in (one, again, other)}
+
+    def seen(b: bytes):
+        path = "/calendar.ics"
+        return compare({path: h(one)}, {path: h(b)}, lambda side, p, sha: files.get(sha))
+
+    assert seen(again).changed == []
+    assert seen(other).changed == ["/calendar.ics"]

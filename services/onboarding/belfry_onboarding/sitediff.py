@@ -232,6 +232,11 @@ def read_style(css: str, path: str, files: dict[str, str]) -> str:
     return hashlib.sha256(re.sub(r"\s+", " ", css).strip().encode()).hexdigest()
 
 
+def read_calendar(body: bytes) -> list[bytes]:
+    """A calendar without the moment it was written, which every build puts in anew."""
+    return [x for x in body.splitlines() if not x.upper().startswith(b"DTSTAMP")]
+
+
 # ── two versions ────────────────────────────────────────────────────────────────────────────
 def compare(before: dict[str, str], after: dict[str, str], get: Get) -> Seen:
     """What a visitor sees differently in AFTER (path → sha256). Unknown when it can't be told."""
@@ -263,6 +268,9 @@ def compare(before: dict[str, str], after: dict[str, str], get: Get) -> Seen:
                 out.added.append(p)
             elif b is None:
                 out.removed.append(p)
+            elif ext == ".ics":
+                if read_calendar(read("before", p, a)) != read_calendar(read("after", p, b)):
+                    out.changed.append(p)
             elif ext in DOCUMENTS:
                 out.changed.append(p)
             else:
