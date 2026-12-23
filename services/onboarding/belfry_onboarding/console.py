@@ -416,10 +416,19 @@ def members(svc: Services) -> list[dict[str, Any]]:
     return sorted(out, key=lambda m: (not m["admin"], m["name"].lower()))
 
 
-def add_member(svc: Services, email: str, name: str, admin: bool, tester: bool = False) -> str:
+def add_member(
+    svc: Services,
+    email: str,
+    name: str,
+    admin: bool,
+    tester: bool = False,
+    *,
+    by: str = "",
+    client: str = "",
+) -> str:
     """Add by e-mail (the Add people modal). TESTER: a new person only (testers.add_tester),
     never an admin."""
-    from . import testers
+    from . import adminlog, testers
 
     email = email.strip().lower()
     if "@" not in email or "." not in email.split("@")[-1]:
@@ -429,19 +438,33 @@ def add_member(svc: Services, email: str, name: str, admin: bool, tester: bool =
             raise ValueError("A tester can't be an admin.")
         return testers.add_tester(svc, email, name)
     if admin:
+        was = email in {e.strip().lower() for e in admin_emails(svc)}
         steward.add_steward(svc, email, name.strip())
+        if not was:
+            adminlog.record(
+                svc,
+                made_admin=True,
+                actor=by,
+                target=adminlog.person_ref(svc, email),
+                client=client,
+                via="console",
+            )
     else:
         steward.steward_pass(svc, email, name.strip())
     _admins["at"] = 0.0
     return email
 
 
-def set_admin(svc: Services, email: str, admin: bool) -> None:
-    from . import testers
+def set_admin(
+    svc: Services, email: str, admin: bool, *, by: str = "", client: str = "", via: str = ""
+) -> None:
+    from . import adminlog, testers
 
+    email = email.strip()
+    was = email.lower() in {e.strip().lower() for e in admin_emails(svc)}
     if admin and testers.own(svc):
         rows = svc.odoo.search_read(
-            "res.partner", [["email", "=ilike", email.strip()]], [testers.FIELD], limit=5
+            "res.partner", [["email", "=ilike", email]], [testers.FIELD], limit=5
         )
         if any(r.get(testers.FIELD) for r in rows):
             raise ValueError("A tester can't be an admin.")
@@ -450,9 +473,26 @@ def set_admin(svc: Services, email: str, admin: bool) -> None:
     else:
         stewards.remove(svc, email)
     _admins["at"] = 0.0
+    if was != bool(admin):
+        adminlog.record(
+            svc,
+            made_admin=bool(admin),
+            actor=by,
+            target=adminlog.person_ref(svc, email),
+            client=client,
+            via=via or "console",
+        )
 
 
-def edit_member(svc: Services, partner: int, name: str, admin: bool) -> None:
+def edit_member(
+    svc: Services,
+    partner: int,
+    name: str,
+    admin: bool,
+    *,
+    by: str = "",
+    client: str = "",
+) -> None:
     row = (svc.odoo.read("res.partner", [partner], ["name", "email"]) or [None])[0]
     if row is None:
         raise ValueError("No such member.")
@@ -464,10 +504,10 @@ def edit_member(svc: Services, partner: int, name: str, admin: bool) -> None:
 
         if admin and testers.is_tester(svc, partner):
             raise ValueError("A tester can't be an admin.")
-        set_admin(svc, email, admin)
+        set_admin(svc, email, admin, by=by, client=client, via="console")
 
 
-def remove_member(svc: Services, partner: int) -> None:
+def remove_member(svc: Services, partner: int, *, by: str = "", client: str = "") -> None:
     row = (svc.odoo.read("res.partner", [partner], ["email"]) or [None])[0]
     if row is None:
         raise ValueError("No such member.")
@@ -477,7 +517,7 @@ def remove_member(svc: Services, partner: int) -> None:
         core.revoke_pass(svc, p["id"], "removed by an admin")
     email = (row.get("email") or "").lower()
     if email and email in admin_emails(svc):
-        set_admin(svc, email, False)
+        set_admin(svc, email, False, by=by, client=client, via="console")
 
 
 def my_devices(svc: Services, partner: int) -> list[dict[str, Any]] | None:
@@ -2093,7 +2133,13 @@ def register(app: FastAPI) -> None:
         if not name.strip():
             return back("/profile", err="Your name can't be empty.")
         await run_in_threadpool(
-            edit_member, svc(request), me["partner"], name.strip()[:80], me["admin"]
+            edit_member,
+            svc(request),
+            me["partner"],
+            name.strip()[:80],
+            me["admin"],
+            by=f"console:{me['partner']}",
+            client=request.headers.get("user-agent", ""),
         )
         return back("/profile", msg="Saved.")
 
@@ -2171,7 +2217,14 @@ def register(app: FastAPI) -> None:
             return back("/members/new", err="A tester can't be an admin.")
         try:
             added = await run_in_threadpool(
-                add_member, svc(request), email, name, as_admin, role == "tester"
+                add_member,
+                svc(request),
+                email,
+                name,
+                as_admin,
+                role == "tester",
+                by=f"console:{me['partner']}",
+                client=request.headers.get("user-agent", ""),
             )
         except Exception as exc:
             log.warning("console: add %s by %s failed: %s", email, me["email"], exc)
@@ -2227,7 +2280,15 @@ def register(app: FastAPI) -> None:
         if partner == me["partner"] and admin != "1":
             return back(f"/members/{partner}", err="You can't remove your own admin role; ask another admin.")
         try:
-            await run_in_threadpool(edit_member, svc(request), partner, name, admin == "1")
+            await run_in_threadpool(
+                edit_member,
+                svc(request),
+                partner,
+                name,
+                admin == "1",
+                by=f"console:{me['partner']}",
+                client=request.headers.get("user-agent", ""),
+            )
         except ValueError as exc:
             return back(f"/members/{partner}", err=str(exc))
         log.info("console: %s edited partner %s", me["email"], partner)
@@ -2241,7 +2302,13 @@ def register(app: FastAPI) -> None:
         if partner == me["partner"]:
             return back("/members", err="You can't remove yourself; ask another admin.")
         try:
-            await run_in_threadpool(remove_member, svc(request), partner)
+            await run_in_threadpool(
+                remove_member,
+                svc(request),
+                partner,
+                by=f"console:{me['partner']}",
+                client=request.headers.get("user-agent", ""),
+            )
         except ValueError as exc:
             return back(f"/members/{partner}", err=str(exc))
         log.info("console: %s removed partner %s", me["email"], partner)
