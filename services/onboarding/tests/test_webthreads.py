@@ -20,6 +20,7 @@ from belfry_onboarding import (
     mail,
     mailer,
     mentions,
+    villagers,
     webthreads,
     whois,
 )
@@ -78,6 +79,7 @@ def world(services, tmp_path, settings, monkeypatch):
     # these tests cover the card path (no account could be made); test_an_account_* the other
     monkeypatch.setattr(webthreads, "web_identity", lambda *a: None)
     webthreads._cache.update(at=0.0, sites={})
+    villagers.forget_names()
     relay.events += [
         {
             "id": "m1",
@@ -106,6 +108,7 @@ def world(services, tmp_path, settings, monkeypatch):
     ]
     yield services, relay
     webthreads._cache.update(at=0.0, sites={})
+    villagers.forget_names()
 
 
 def setting(relay, by, on=True, slug="ideas", lst="public", at=10, vis=None, posts=None):
@@ -238,11 +241,25 @@ def test_a_public_page_where_anyone_opens_a_thread(world):
         assert len([e for e in relay.events if e["kind"] == 9]) == 1
 
 
-def test_a_named_person_shows_with_an_avatar_that_opens_their_profile(world):
-    """CHG-4: on the issues and proposals pages every named person shows with a small avatar
-    that opens their profile: their picture, else the default drawn from their key; an e-mail
-    sender from outside is named but has no profile to open."""
+def villager(svc, key, username="mia", visibility=None, name="Mia", keycast=None):
+    """A belfry account (a partner and an active pass) for KEY, as the register keeps one."""
+    vals = {"name": name}
+    if visibility:
+        vals["belfry_profile_visibility"] = visibility
+    pid = svc.odoo.create("res.partner", vals)
+    svc.odoo.create("belfry.pass", {"partner_id": pid, "state": "active", "keycast_pubkey": key})
+    if keycast is not None:
+        keycast.users[f"odoo-partner-{pid}"] = {"pubkey": key, "username": username}
+    return pid
+
+
+def test_a_named_person_shows_with_an_avatar_that_opens_their_profile(world, keycast):
+    """CHG-4: on the issues and proposals pages a named person of this belfry whose profile is
+    listed or public shows with a small avatar that opens their profile: a picture the belfry
+    keeps itself, else the default drawn from their key; an e-mail sender from outside is named
+    but has no profile to open."""
     svc, relay = world
+    villager(svc, MEMBER, "mia", keycast=keycast)
     setting(relay, MEMBER)
     root = relay.sign(
         {
@@ -261,7 +278,8 @@ def test_a_named_person_shows_with_an_avatar_that_opens_their_profile(world):
         # the thread page too
         thread = c.get(f"/ideas/{root['id']}").text
         assert profile in thread and f'src="https://belfry.test/avatar/{MEMBER}.png"' in thread
-        # their own picture, when their profile has one
+        # a picture the belfry keeps itself (its Blossom) is used
+        own = f"https://blossom.belfry.test/{'d' * 64}.jpg"
         relay.events.append(
             {
                 "id": "k1",
@@ -269,10 +287,32 @@ def test_a_named_person_shows_with_an_avatar_that_opens_their_profile(world):
                 "pubkey": MEMBER,
                 "created_at": 2,
                 "tags": [],
-                "content": '{"name":"Mia","nip05":"mia@belfry.test","picture":"https://example.org/mia.png"}',
+                "content": json.dumps(
+                    {"name": "Mia", "nip05": "mia@belfry.test", "picture": own}
+                ),
             }
         )
-        assert 'src="https://example.org/mia.png"' in c.get("/ideas").text
+        assert f'src="{own}"' in c.get("/ideas").text
+        # an outside picture is never put in the page: the default from their key shows
+        relay.events.append(
+            {
+                "id": "k1b",
+                "kind": 0,
+                "pubkey": MEMBER,
+                "created_at": 3,
+                "tags": [],
+                "content": json.dumps(
+                    {
+                        "name": "Mia",
+                        "nip05": "mia@belfry.test",
+                        "picture": "https://example.org/mia.png",
+                    }
+                ),
+            }
+        )
+        page = c.get("/ideas").text
+        assert "https://example.org/mia.png" not in page
+        assert f'src="https://belfry.test/avatar/{MEMBER}.png"' in page
         # an e-mail sender from outside: a named person, but no profile to open
         relay.events.append(
             relay.sign(
@@ -293,6 +333,96 @@ def test_a_named_person_shows_with_an_avatar_that_opens_their_profile(world):
         # the proposals page is the same template
         setting(relay, MEMBER, slug="proposals", at=12, posts="proposal")
         assert profile in c.get("/proposals").text
+
+
+def test_a_private_profile_shows_only_the_name(world, keycast):
+    """A private profile shows no face and no profile link on these public pages."""
+    svc, relay = world
+    villager(svc, MEMBER, "mia", visibility="private", keycast=keycast)
+    setting(relay, MEMBER)
+    root = relay.sign(
+        {
+            "kind": 9,
+            "pubkey": MEMBER,
+            "content": "A parklet",
+            "tags": [["h", "props"], ["proposal", "1"]],
+        }
+    )
+    relay.events.append(root)
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        for page in (c.get("/ideas").text, c.get(f"/ideas/{root['id']}").text):
+            assert "Mia" in page
+            assert 'class="wt-person"' not in page
+            assert f"/avatar/{MEMBER}.png" not in page
+            assert 'href="https://chat.belfry.test/u/mia"' not in page
+
+
+def test_a_foreign_nip05_links_nowhere(world, keycast):
+    """A nip05 at another domain is no name of ours, even when a member here has that username."""
+    svc, relay = world
+    villager(svc, MEMBER, "ana", keycast=keycast)
+    relay.events.append(
+        {
+            "id": "k1",
+            "kind": 0,
+            "pubkey": MEMBER,
+            "created_at": 2,
+            "tags": [],
+            "content": json.dumps({"name": "Ana", "nip05": "ana@elsewhere.org"}),
+        }
+    )
+    setting(relay, MEMBER)
+    root = relay.sign(
+        {
+            "kind": 9,
+            "pubkey": MEMBER,
+            "content": "A parklet",
+            "tags": [["h", "props"], ["proposal", "1"]],
+        }
+    )
+    relay.events.append(root)
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        for page in (c.get("/ideas").text, c.get(f"/ideas/{root['id']}").text):
+            assert "Ana" in page
+            assert 'href="https://chat.belfry.test/u/ana"' not in page
+            assert "/u/" not in page
+
+
+def test_an_outside_picture_is_never_in_the_page(world, keycast):
+    """An https:// picture from a profile is never put in the page as it is."""
+    svc, relay = world
+    villager(svc, MEMBER, "mia", keycast=keycast)
+    relay.events.append(
+        {
+            "id": "k1",
+            "kind": 0,
+            "pubkey": MEMBER,
+            "created_at": 2,
+            "tags": [],
+            "content": json.dumps(
+                {
+                    "name": "Mia",
+                    "nip05": "mia@belfry.test",
+                    "picture": "https://evil.example/pic.jpg",
+                }
+            ),
+        }
+    )
+    setting(relay, MEMBER)
+    root = relay.sign(
+        {
+            "kind": 9,
+            "pubkey": MEMBER,
+            "content": "A parklet",
+            "tags": [["h", "props"], ["proposal", "1"]],
+        }
+    )
+    relay.events.append(root)
+    with TestClient(create_app(svc), base_url="https://belfry.test") as c:
+        for page in (c.get("/ideas").text, c.get(f"/ideas/{root['id']}").text):
+            assert "evil.example" not in page
+            assert "pic.jpg" not in page
+            assert f'src="https://belfry.test/avatar/{MEMBER}.png"' in page
 
 
 def test_externals_see_only_their_own_thread_when_the_list_is_private(world):

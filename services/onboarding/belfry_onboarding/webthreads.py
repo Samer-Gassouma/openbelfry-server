@@ -738,23 +738,72 @@ def _role(role: str) -> str:
     return f'<span class="wt-role {E(role)}">{E(label)}</span>' if role else ""
 
 
+def _face_user(svc: Services, key: str, raw: Any) -> str:
+    """The username a public page may link KEY to (CHG-4): their profile's ``nip05`` only when
+    it is at this belfry's own domain and the belfry's record says the name is this key's. A
+    stranger claiming ``ana@belfry.test`` or an address elsewhere links nowhere."""
+    from . import usernames, villagers
+
+    addr = str(raw or "").strip().lower()
+    if addr.count("@") != 1:
+        return ""
+    local, domain = addr.split("@")
+    own = (svc.settings.nip05_domain or "").strip().lower().strip(".")
+    if not local or not own or domain.strip(".") != own:
+        return ""
+    if not usernames.VALID.fullmatch(local):
+        return ""
+    try:
+        found = villagers.find(svc, local)
+    except Exception:  # noqa: BLE001 — no link then
+        found = None
+    if found is not None:
+        return local if found["pubkey"] == key else ""
+    # a name the signer holds for this key whose owner has no page of their own (a guest)
+    try:
+        return local if villagers._username_key(svc, local) == key else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _faces(svc: Services, keys: set[str]) -> dict[str, tuple[str, str]]:
-    """For each of KEYS (CHG-4): (the src of their small avatar, their username). The avatar is
-    their profile picture, else the default drawn from their key; the username is the name
-    their profile says (``nip05``), which their profile link uses - never a key (UI-30). The
-    groups key (an e-mail sender) is no person: none."""
-    from . import avatar
+    """For each of KEYS (CHG-4): (the src of their small avatar, their username) as a **public**
+    page may show them. Only a person the belfry has an account for whose profile is ``listed``
+    or ``public`` (docs/website-accounts.md, "Villagers: profile pages") gets a face and a
+    profile link; a ``private`` profile, or a key that is no account here, is the name alone.
+    The avatar is a picture the belfry keeps itself (its Blossom), else the default drawn from
+    their key: never an outside address (the page CSP allows the belfry's own, and an outside
+    picture would leak visitors' addresses). The username is from the belfry's own record (never
+    a key, UI-30). The groups key (an e-mail sender) is no person: none."""
+    from . import avatar, notes, villagers
 
     gk = _groups_pubkey(svc)
     wanted = sorted(k for k in keys if k and k != gk and re.fullmatch(r"[0-9a-f]{64}", k))
     if not wanted:
+        return {}
+    allowed: list[str] = []
+    for k in wanted:
+        try:
+            acct = villagers._account_of_key(svc, k)
+            level = (
+                villagers.visibility_of(villagers._contact(svc, acct["partner"]))
+                if acct is not None
+                else "private"
+            )
+        except Exception:  # noqa: BLE001 — no face then
+            continue
+        if level in ("listed", "public"):
+            allowed.append(k)
+    if not allowed:
         return {}
     latest: dict[str, tuple[int, dict[str, Any]]] = {}
     got = _relay(svc)
     if got is not None:
         relay, sign = got
         try:
-            for e in relay.query([{"kinds": [0], "authors": wanted, "limit": 1000}], sign) or []:
+            for e in relay.query([{"kinds": [0], "authors": allowed, "limit": 1000}], sign) or []:
+                if e.get("pubkey") not in allowed:
+                    continue
                 try:
                     c = json.loads(e.get("content") or "{}")
                 except ValueError:
@@ -765,13 +814,13 @@ def _faces(svc: Services, keys: set[str]) -> dict[str, tuple[str, str]]:
         except Exception:  # noqa: BLE001 — a picture is a nicety; the default still shows
             latest = {}
     out: dict[str, tuple[str, str]] = {}
-    for k in wanted:
+    for k in allowed:
         c = latest.get(k, (0, {}))[1]
-        pic = str(c.get("picture") or "")
-        user = str(c.get("nip05") or "").split("@", 1)[0].strip().lower()
+        raw = c.get("picture")
+        pic = notes._picture(svc, raw) if isinstance(raw, str) else None
         out[k] = (
-            pic if pic.startswith("https://") else avatar.avatar_url(svc.settings.public_url, k),
-            user,
+            pic or avatar.avatar_url(svc.settings.public_url, k),
+            _face_user(svc, k, c.get("nip05")),
         )
     return out
 
