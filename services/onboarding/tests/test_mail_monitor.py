@@ -164,7 +164,9 @@ def test_the_mail_page_and_json_are_for_admins_only(web, belfry, odoo, authentik
     refused = web.get("/mail.json", headers=CONSOLE)
     assert refused.status_code == 403 and "entries" not in refused.json()
     make_admin(authentik, "alice@example.org")
-    assert web.get("/mail", headers=CONSOLE).status_code == 200
+    page = web.get("/mail", headers=CONSOLE)
+    assert page.status_code == 200
+    assert 'class="page klist"' in page.text  # UI-96, UI-105: the header stays, the list scrolls
     assert web.get("/mail.json", headers=CONSOLE).json() == {"entries": []}
 
 

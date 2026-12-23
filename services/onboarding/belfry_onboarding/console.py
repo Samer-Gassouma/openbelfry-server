@@ -1199,12 +1199,13 @@ def mail_html(rows: list[dict[str, Any]], filtered: bool) -> str:
 <a class="btn2" href="/mail">Clear</a>
 <button class="btn2" type="button" id="mail-refresh">Refresh</button></div></form>"""
     data = '<span id="mail-data" data-url="/mail.json" hidden></span>'
+    # UI-96, UI-105: the title, the lead and the filters stay; only the list scrolls
     return (
-        "<h1>Mail</h1>"
+        '<div><div class="khead"><h1>Mail</h1>'
         '<p class="muted">Every mail the belfry sent, with what its provider answered. '
         "Kept a month, at most 500 rows; never a subject, a body, a code or a link. "
         "Accepted means the provider took it, not that it was delivered.</p>"
-        f"{form}{note}{table}{data}{MAIL_SCRIPT}"
+        f'{form}{note}</div><div class="lscroll">{table}</div></div>{data}{MAIL_SCRIPT}'
     )
 
 
@@ -2152,7 +2153,7 @@ def register(app: FastAPI) -> None:
         )
         filtered = bool(recipient.strip() or kind.strip() or state.strip())
         return HTMLResponse(
-            frame("Mail", "/mail", me, mail_html(rows, filtered)),
+            frame("Mail", "/mail", me, mail_html(rows, filtered), panels=True),
             headers={"Cache-Control": "no-store"},
         )
 
