@@ -47,10 +47,12 @@ SKILLS = {
     "theme": "belfry-theme",
     "app": "belfry-app",
     "todos": "belfry-todos",
+    "notes": "belfry-notes",
     "watch": "belfry-watch",
     "messages": "belfry-messages",
     "tests": "belfry-tests",
     "forms": "belfry-forms",
+    "members_site": "belfry-members-site",
 }
 
 
@@ -185,7 +187,7 @@ def _login_page(settings: Any) -> str:
 
 def document(settings: Any) -> dict[str, Any]:
     """The discovery document. Addresses not configured here are left out."""
-    from . import drops
+    from . import drops, membersite
 
     public = _url(settings.public_url)
     site = _url(settings.site_url) or public
@@ -236,6 +238,8 @@ def document(settings: Any) -> dict[str, Any]:
         # docs/dropbox.md: a drop box's link is <dropbox>/<token>; left out when the belfry has
         # no such host, and the link is then https://<domain>/drop/<token>
         **({"dropbox": drops.home(settings)} if drops.home(settings) else {}),
+        # docs/members-site.md: the members-only part of the website; left out when off
+        **({"members": membersite.home(settings)} if membersite.home(settings) else {}),
         # the belfry's own key: signs its website (nsite) and receives proposals
         "nostr": _belfry_key(settings),
         # the groups relay's owner key: posts the belfry's lines in channels and answers presses
@@ -435,6 +439,8 @@ PREVIEW_PATHS = re.compile(
     r"|checkout/invite/[^/]+"
     # who bought passes to give away for an event (patrons.py): public
     r"|patrons"
+    # a public form's proof of work (formguard.py)
+    r"|form-challenge"
     # the belfry's charter (public, read only): an application form shows it (votc, 2026-12-15)
     r"|charter"
     r"|billing|offers|offers/[^/]+|events|events/[^/]+"
@@ -648,6 +654,14 @@ def register(app: FastAPI) -> None:
                 named = {a: n for a, n in named.items() if a in live}
                 if named:
                     doc["agent_names"] = named
+                # and the pictures (agentcare.py): lists draw them. Descriptions are for a
+                # profile, longer, and members' business: whois has them, not this public file
+                from . import agentcare
+
+                faces = await run_in_threadpool(agentcare.pictures, services)
+                faces = {a: p for a, p in faces.items() if a in live}
+                if faces:
+                    doc["agent_pictures"] = faces
             except Exception as exc:  # noqa: BLE001
                 log.warning("belfry.json: agent names unknown: %s", exc)
         # the agents this belfry runs (docs/belfry-agents.md §13): a private conversation with

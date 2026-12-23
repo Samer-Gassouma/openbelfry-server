@@ -38,7 +38,13 @@ that takes their uploads holds nothing else.
 ```
 
 `dropbox` is present only when the belfry has the host. It is absent on a belfry that signs in
-with Authentik (`PASS_SIGNIN=authentik`) and on one whose `DROPBOX_URL` is empty.
+with Authentik (`PASS_SIGNIN=authentik`) and on one whose `DROPBOX_URL` is empty. On such a
+belfry the proxy still knows the name `dropbox.<domain>`: the service answers 404 for every
+path and method asked of it, before any route (drops.map_host), so the name is never one more
+way to the service's other routes.
+
+A sign-in started on this host is finished on this host: its flow is stamped with the host
+that made it and refused anywhere else (passlogin.flow_origin).
 
 ## What an app does
 

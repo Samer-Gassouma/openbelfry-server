@@ -780,8 +780,41 @@ dropbox.{$BELFRY_DOMAIN} {
 	import limit dropbox 300 1m /*
 	# the steps that mail a sign-in code or check one: the same tight limit as on the other hosts
 	import limit dropbox-signin 30 1m /me/login/*
-	error /internal/* 404
+	# the service answers nothing else on this host (drops.map_host; and nothing at all when
+	# the belfry has no drop boxes' host). The same doors shut here as on the service's other
+	# sites (onboarding_site), so that never rests on the service alone: its internal paths,
+	# the steward's page, and the tight limit on every endpoint that mails or checks a code
+	@internal path /admin/* /hooks/* /issuer-shim/* /internal/* /docs /openapi.json /redoc /blossom/auth /apps-home
+	error @internal 404
+	import admin_only /steward /steward/*
+	import signin_limit dropbox-api-auth
 	# as the onboarding pages: their own small inline scripts, the QR code as a data: image
+	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'"
+	reverse_proxy onboarding:8100
+}
+
+# The members' pages (services/onboarding/belfry_onboarding/membersite.py, docs/members-site.md):
+# members.<domain> is the members-only part of the website, with its own sign-in (/me/login) and
+# its own session. The onboarding service answers nothing else on this host (membersite.handle):
+# signed out, every path leads to the sign-in page. The pages send their own, stricter policy
+# (no inline scripts); the sign-in page sends none and gets the one below.
+members.{$BELFRY_DOMAIN} {
+	import security
+	request_body {
+		max_size 1MB
+	}
+	# a page with its stylesheets, scripts and pictures
+	import limit members 600 1m /*
+	# the steps that mail a sign-in code or check one: the same tight limit as on the other hosts
+	import limit members-signin 30 1m /me/login/*
+	# the service answers nothing else on this host (membersite.handle; and nothing at all when
+	# the belfry has no members' pages). The same doors shut here as on the service's other
+	# sites (onboarding_site), so that never rests on the service alone: its internal paths,
+	# the steward's page, and the tight limit on every endpoint that mails or checks a code
+	@internal path /admin/* /hooks/* /issuer-shim/* /internal/* /docs /openapi.json /redoc /blossom/auth /apps-home
+	error @internal 404
+	import admin_only /steward /steward/*
+	import signin_limit members-api-auth
 	import csp_default "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'"
 	reverse_proxy onboarding:8100
 }

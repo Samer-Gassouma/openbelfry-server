@@ -88,6 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--title", default="")
     pub.add_argument("--by", default="", help="who publishes, for the changelog")
     sub.add_parser("homepage-status", help="what the apex serves and the published nsite")
+    sub.add_parser(
+        "members-site-publish",
+        help="publish a folder (a tar archive on stdin) as the members' pages (membersite.py)",
+    )
+    sub.add_parser("members-site-status", help="what members.<domain> serves")
     tst = sub.add_parser(
         "tests",
         help="the belfry's own tests (docs/tests.md): `tests` lists them with their last "
@@ -229,6 +234,13 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()
     configure_logging(settings.log_level)
+    if args.command in ("members-site-publish", "members-site-status"):
+        from . import membersite
+
+        # no more than a version may weigh, and one byte to know there was more
+        publishing = args.command == "members-site-publish"
+        data = sys.stdin.buffer.read(membersite.MAX_TAR + 1) if publishing else b""
+        return membersite.cli(settings, args.command, data)
     if args.command == "tests":
         from . import selftests
 
@@ -261,6 +273,13 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(f"{args.channel}: e-mails from anyone {'on' if on else 'off'}")
+        from . import mailswitch
+
+        if on and not mailswitch.is_on(services, args.channel):
+            print(
+                "but the channel is not reachable by e-mail: turn that on in its settings first",
+                file=sys.stderr,
+            )
         if args.state and on != (args.state == "on"):
             print(
                 "the relay did not take it as expected (is the groups key in the channel's "
@@ -384,6 +403,7 @@ def homepage_cli(args: argparse.Namespace) -> int:
             result["serving"] = settings.homepage == "nsite"
             try:  # a line in #website: who updated the website (website.py)
                 from .app import build_services
+                from .siteversions import told
                 from .website import changelog, folded
 
                 svc = build_services(settings)
@@ -392,6 +412,7 @@ def homepage_cli(args: argparse.Namespace) -> int:
                     None,
                     [],
                     [
+                        told(svc, result.get("snapshot")),
                         f"{len(files)} file{'' if len(files) == 1 else 's'}, the whole site, "
                         "from the server.",
                         f"Live: https://{settings.nip05_domain}",

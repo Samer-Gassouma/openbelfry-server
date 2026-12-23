@@ -105,6 +105,7 @@ PRIMARY_HOSTS = (
     "chat",
     "pass",
     "dropbox",
+    "members",
     "apps",
     "login",
     "preview",
