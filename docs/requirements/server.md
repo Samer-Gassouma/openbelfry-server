@@ -585,6 +585,16 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   Only the owner writes; the instructions are read by the agent, its owner and the stewards (as
   the prompt of an agent the belfry runs). (Stewards reading: to confirm by the owner.)
 
+- **SRV-143** [server] The console's Website page (`belfry.<domain>/website`) shows the current version of the
+  website and the ones before it. For each: when, by whom, which paths it changed, pictures of it, a link
+  that opens that very version in a new tab, and a button to go back to it. "Publish a new version" is
+  folded and opens on a click: where (the main domain by default, or `members` for members only), which
+  path (the whole site by default), and what (an nsite, or an address to show). "Propose a better overview
+  of current version and previous versions of the website. For each, be clear about the path updated, show
+  preview images, and offer a link to open in a new tab that particular version and offer a button to
+  rollback to that version." (owner, 2026-12-23, to the web agent.) First on opensourcevillage.org only.
+  Going back publishes the older version again as a new one: history is only ever added to.
+
 - **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
   audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and
   OpenDocument), and zip / gzip / 7z archives, up to 25 MB; programs are not taken. When a file is
