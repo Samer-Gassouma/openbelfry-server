@@ -32,7 +32,7 @@ from typing import Any
 
 import httpx
 
-from . import community, homepage, website
+from . import community, homepage, sitediff, website
 from .blossom import event_id, verify_signature
 from .core import Services
 
@@ -220,6 +220,7 @@ def forget() -> None:
     with _index_lock:
         _index.clear()
     _present.clear()
+    _not_before[0] = 0.0
     website._previews.clear()
 
 
@@ -300,6 +301,8 @@ class Details:
     summary: str = ""
     shots: list[dict[str, str]] = field(default_factory=list)
     shot: str = ""  # a picture the belfry took (siteshots.py); "none": it could not
+    seen: sitediff.Seen | None = None  # what a visitor sees differently; None: not known
+    asked: bool = False  # …and it was tried: it stays not known
 
 
 def _kept(svc: Services) -> dict[str, dict[str, Any]]:
@@ -392,6 +395,8 @@ def details(svc: Services, vs: list[Version]) -> dict[str, Details]:
         k = kept.get(v.id) or {}
         d = _said(v.note)
         d.shot = str(k.get("shot") or "")
+        d.seen = sitediff.from_dict(k.get("seen"))
+        d.asked = d.seen is not None or _failed(k) >= TRIES
         if "by" in k:
             d.by = str(k.get("by") or SOMEBODY)
             d.author = str(k.get("author") or "")
@@ -414,6 +419,112 @@ def details(svc: Services, vs: list[Version]) -> dict[str, Details]:
             d.summary = m.group(1)[: website.MAX_SUMMARY] if m else ""
             d.shots = website.screenshots_of(svc, note)
     return out
+
+
+# ── what a visitor sees differently ─────────────────────────────────────────────────────────
+def reader(svc: Services, http: httpx.Client, after: list[str] | None = None) -> sitediff.Get:
+    """The files of two versions from the belfry's own file server; those of the second also
+    from AFTER (the servers of a version not copied here yet, https:// only)."""
+    own = (getattr(svc.settings, "homepage_blossom_url", "") or "http://blossom:3000").rstrip("/")
+
+    def get(side: str, path: str, sha: str) -> bytes | None:
+        servers = [own]
+        if side == "after":
+            servers += [s for s in after or [] if s.startswith("https://")]
+        for s in servers:
+            body = homepage.fetch(http, f"{s}/{sha}", sha, sitediff.MAX_PAGE)
+            if body is not None:
+                return body
+        return None
+
+    return get
+
+
+def see(
+    svc: Services,
+    before: dict[str, str],
+    after: dict[str, str],
+    servers: list[str] | None = None,
+) -> sitediff.Seen | None:
+    """``sitediff.compare`` of two lists of files; None when it can't be told."""
+    try:
+        timeout = httpx.Timeout(10.0, connect=3.0)
+        with httpx.Client(timeout=timeout, follow_redirects=False) as http:
+            return sitediff.compare(before, after, reader(svc, http, servers))
+    except sitediff.Unknown as exc:
+        log.info("website versions: what changed can't be told: %s", exc)
+    except Exception as exc:  # noqa: BLE001 — a page no parser takes: the files are listed
+        log.warning("website versions: what changed can't be told: %s", type(exc).__name__)
+    return None
+
+
+def told(svc: Services, snapshot_id: str | None) -> str:
+    """What the version just published changes for a visitor, worked out and kept; "" when that
+    can't be told, or with the setting off. For the "Website updated" message."""
+    if not snapshot_id or not on(svc.settings):
+        return ""
+    try:
+        v = next((v for v in versions(svc, 2)[0] if v.id == snapshot_id), None)
+        if v is None or v.change is None:
+            return ""
+        seen = _work_out(svc, v)
+        return sitediff.words(seen) if seen else ""
+    except Exception as exc:  # noqa: BLE001 — the version is published either way
+        log.warning("website versions: not told: %s", type(exc).__name__)
+        return ""
+
+
+def _before(v: Version) -> dict[str, str]:
+    """The files of the version before V, from what V changed."""
+    c = v.change
+    assert c is not None
+    out = {p: h for p, h in v.paths.items() if p not in set(c.added)}
+    return {**out, **c.old}
+
+
+# A file server that is away for a moment is no reason to give up: three tries, not at once.
+TRIES = 3
+AGAIN = 600.0
+_not_before = [0.0]
+
+
+def _failed(kept: dict[str, Any]) -> int:
+    seen = kept.get("seen")
+    n = seen.get("failed") if isinstance(seen, dict) else 0
+    return n if isinstance(n, int) else 0
+
+
+def _work_out(svc: Services, v: Version) -> sitediff.Seen | None:
+    seen = see(svc, _before(v), v.paths)
+    if seen:
+        record(svc, v.id, seen=seen.as_dict())
+    else:
+        record(svc, v.id, seen={"failed": _failed(_kept(svc).get(v.id) or {}) + 1})
+        _not_before[0] = time.monotonic() + AGAIN
+    return seen
+
+
+_working = threading.Lock()
+
+
+def want(svc: Services, vs: list[Version], known: dict[str, Details]) -> bool:
+    """Work out, behind the answer, what a visitor saw differently in those of VS where that was
+    never tried. Once per version; False: nothing to do, or a round is going on."""
+    todo = [v for v in vs if v.change and not v.change.none and not known[v.id].asked]
+    if not todo or time.monotonic() < _not_before[0]:
+        return False
+    if not _working.acquire(blocking=False):
+        return False
+
+    def work() -> None:
+        try:
+            for v in todo:
+                _work_out(svc, v)
+        finally:
+            _working.release()
+
+    threading.Thread(target=work, name="website-changes", daemon=True).start()
+    return True
 
 
 # ── going back ──────────────────────────────────────────────────────────────────────────────
@@ -462,12 +573,14 @@ def roll_back(svc: Services, snapshot_id: str, by: str, expect_live: str) -> dic
             keep=v.paths,
         )
     summary = f"back to the version of {when}"
+    seen = told(svc, out.get("snapshot"))
     record(svc, out.get("snapshot"), by=by, author="", summary=summary, shots=[])
     text, tags = website.folded(
         f"**Website rolled back** by {by}",
         summary,
         [],
         [
+            seen,
             f"{change_words(change)}. {website._files(len(v.paths))}, the whole site.",
             f"Live: https://{website.domain(svc)} · This version: {url(svc, v)}",
         ],

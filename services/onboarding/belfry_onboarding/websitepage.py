@@ -31,7 +31,17 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import community, consoleui, flash, homepage, membersite, siteshots, siteversions, website
+from . import (
+    community,
+    consoleui,
+    flash,
+    homepage,
+    membersite,
+    sitediff,
+    siteshots,
+    siteversions,
+    website,
+)
 from .core import Services
 
 log = logging.getLogger(__name__)
@@ -66,6 +76,9 @@ transform:rotate(-45deg);margin:0 2px 2px 1px;flex:none}
 .wplaces details[open] > summary::before{transform:rotate(45deg)}
 .wplaces .one::before{content:"";width:10px;flex:none}
 .wplaces b{font-weight:600;overflow-wrap:anywhere} .wplaces span{color:var(--k-mut)}
+.wsaid{margin:10px 0 0;font-size:15px;color:var(--k-ink)}
+.wtech{margin-top:4px}.wtech .wplaces{margin:0 0 4px 21px}
+.wfiles .one{padding:1px 0}.wfiles .one::before{display:none}.wfiles b{font-weight:400}
 .wfiles{margin:2px 0 8px 21px;padding:0;list-style:none;font:13px/1.65 ui-monospace,Menlo,monospace;color:var(--k-lab);overflow-wrap:anywhere}
 .wfiles i{font-style:normal;display:inline-block;width:5.5em;color:var(--k-mut);font-family:var(--font-sans)}
 .wshots{display:flex;gap:10px;overflow-x:auto;margin:14px 0 0;padding:0 0 2px}
@@ -133,6 +146,27 @@ def places_html(change: website.Change | None) -> str:
     return f'<ul class="wplaces">{"".join(rows)}</ul>'
 
 
+def changes_html(change: website.Change | None, seen: sitediff.Seen | None) -> str:
+    """What a visitor sees differently, the other files folded under it; only the files, by
+    place, as long as that isn't known."""
+    if change is None or change.none or seen is None:
+        return places_html(change)
+    told = {*seen.changed, *seen.added, *seen.removed}
+    rest = website.Change(
+        *([p for p in some if p not in told] for some in (change.added, change.changed)),
+        [p for p in change.removed if p not in told],
+        {},
+    )
+    n = len(rest.added) + len(rest.changed) + len(rest.removed)
+    files = ""
+    if n:
+        files = (
+            f'<ul class="wplaces wtech"><li><details><summary><span>{n} technical '
+            f"file{'' if n == 1 else 's'}</span></summary>{places_html(rest)}</details></li></ul>"
+        )
+    return sitediff.items_html(seen) + files
+
+
 def shots_html(shots: list[dict[str, str]]) -> str:
     """The pictures; one that does not load goes away, so there is never an empty frame."""
     out = "".join(
@@ -171,7 +205,12 @@ def version_html(
     same: bool,
     back: bool,
 ) -> str:
-    title = _capital(d.summary) if d.summary else _capital(siteversions.words(v))
+    named = siteversions.words(v)
+    if v.change and v.paths and len(v.change.added) == len(v.paths):
+        named = "The first version"
+    elif d.seen:
+        named = sitediff.title(d.seen)
+    title = _capital(d.summary or named)
     who = f"Published by {E(d.by)}"
     if d.author and d.author != d.by:
         who += f", {E(d.author)}’s version"
@@ -186,7 +225,7 @@ def version_html(
         acts += f'<a class="btn ghost" href="{PATH}/back/{v.code}">Go back to this version</a>'
     return f"""<article class="wcard{" live" if v.current else ""}">
 <div class="top"><h3>{E(title)}</h3>{chip}</div><p class="meta">{E(community.when(v.at))} · {who}</p>
-{places_html(v.change)}{shots_html(_pictures(d))}{note}
+{changes_html(v.change, d.seen)}{shots_html(_pictures(d))}{note}
 <div class="acts">{acts}</div></article>"""
 
 
@@ -251,6 +290,7 @@ class Draft:
     site: tuple[str, str] | None = None
     scope: list[str] | None = None
     change: website.Change | None = None
+    seen: sitediff.Seen | None = None
     words: str = ""
     shots: list[dict[str, str]] = field(default_factory=list)
     url: str = ""
@@ -320,7 +360,7 @@ def _checked_html(svc: Services, d: Draft, csrf: str) -> str:
         else ""
     )
     return f"""<div class="wcheck" role="status"><h3>{E(d.words)}</h3>
-<p class="meta">{E(d.author)}’s version</p>{places_html(d.change) if not nothing else ""}{shots_html(d.shots)}{members}
+<p class="meta">{E(d.author)}’s version</p>{changes_html(d.change, d.seen) if not nothing else ""}{shots_html(d.shots)}{members}
 <div class="acts" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">{go}{_open(d.url, "Open")}</div></div>"""
 
 
@@ -366,9 +406,35 @@ def _messages_shots(svc: Services, site: tuple[str, str]) -> tuple[str, list[dic
     return "", []
 
 
-async def check(svc: Services, d: Draft) -> Draft:
-    """Fill in what publishing D would do, from the lists of files only; ``error`` when it
-    can't be published. Nothing is written but the preview's short address."""
+def _seen(
+    svc: Services, d: Draft, live: dict[str, str], proposed: dict[str, str], servers: list[str]
+) -> sitediff.Seen | None:
+    """What a visitor would see differently once D is published."""
+    after = {p: h for p, h in live.items() if not website.in_scope(p, d.scope)}
+    after |= {p: h for p, h in proposed.items() if website.in_scope(p, d.scope)}
+    if d.where == "site":
+        return siteversions.see(svc, live, after, servers)
+    here = membersite.files(svc.settings)  # the members' pages are files of this server
+
+    def get(side: str, path: str, sha: str) -> bytes | None:
+        if side == "before":
+            f = here.get(path)
+            return f.read_bytes() if f and f.stat().st_size <= sitediff.MAX_PAGE else None
+        return theirs(side, path, sha)
+
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=False) as http:
+            theirs = siteversions.reader(svc, http, servers)
+            return sitediff.compare(live, after, get)
+    except Exception as exc:  # noqa: BLE001 — only the files are said then
+        log.info("website page: what changes can't be told: %s", type(exc).__name__)
+        return None
+
+
+async def check(svc: Services, d: Draft, look: bool = True) -> Draft:
+    """Fill in what publishing D would do; ``error`` when it can't be published. From the lists
+    of files, and (LOOK) the pages that differ. Nothing is written but the preview's short
+    address."""
     try:
         d.site = await run_in_threadpool(read_ref, svc, d.ref)
         if d.where not in TARGETS or (d.where == "members" and not _members_on(svc.settings)):
@@ -381,8 +447,13 @@ async def check(svc: Services, d: Draft) -> Draft:
             d.scope = website.parse_paths(paths)
         else:
             d.scope = membersite.clean_scope(paths)
-        proposed = await website.manifest_of(svc, *d.site)
-        await _checked(svc, d, proposed)
+        proposed, servers = await website.source_of(svc, *d.site)
+        live = await _checked(svc, d, proposed)
+        if look:
+            d.seen = await run_in_threadpool(_seen, svc, d, live, proposed, servers)
+            if d.seen and d.change and not d.change.none and d.where == "site":
+                only = f"only {website.scope_words(d.scope)}" if d.scope else ""
+                d.words = f"This changes {only}." if only else "This replaces the whole website."
         d.author = (await run_in_threadpool(community.names_for, svc, [d.site[0]])).get(
             d.site[0]
         ) or community.UNKNOWN
@@ -404,8 +475,9 @@ async def check(svc: Services, d: Draft) -> Draft:
     return d
 
 
-async def _checked(svc: Services, d: Draft, proposed: dict[str, str]) -> None:
-    """What the files PROPOSED would do where D goes (one branch per TARGETS)."""
+async def _checked(svc: Services, d: Draft, proposed: dict[str, str]) -> dict[str, str]:
+    """What the files PROPOSED would do where D goes (one branch per TARGETS); the files there
+    now."""
     going = {p: h for p, h in proposed.items() if website.in_scope(p, d.scope)}
     if len(going) > website.MAX_FILES:
         raise ValueError(f"That version has more than {website.MAX_FILES} files.")
@@ -434,6 +506,7 @@ async def _checked(svc: Services, d: Draft, proposed: dict[str, str]) -> None:
     d.change = website.diff(live or {}, proposed, d.scope)
     d.files = homepage.aggregate_hash(going)
     d.words = body
+    return live or {}
 
 
 async def publish(svc: Services, d: Draft, by: str) -> str:
@@ -558,6 +631,7 @@ def page_html(
         trouble = "The versions could not be read just now. Reload in a minute."
     known = siteversions.details(svc, vs) if vs else {}
     gone = siteversions.missing(svc, {h for v in vs for h in v.paths.values()}) if vs else set()
+    siteversions.want(svc, vs, known)
     siteshots.want(svc, vs, known)
     back = siteversions.can_go_back(svc)
     live = homepage.manifest_paths(root) if root else {}
@@ -625,6 +699,7 @@ def confirm_html(svc: Services, me: dict[str, Any], code: str) -> str | None:
         return None
     d = siteversions.details(svc, [v])[v.id]
     live = homepage.manifest_paths(root) if root else {}
+    change = website.diff(live, v.paths, None)
     now = community.when(root["created_at"]) if root else "nothing"
     what = f'<p class="meta">{E(_capital(d.summary))}</p>' if d.summary else ""
     return _confirm(
@@ -632,7 +707,7 @@ def confirm_html(svc: Services, me: dict[str, Any], code: str) -> str | None:
         "Go back to this version?",
         f"""<h3>Now: {E(now)} → then: {E(community.when(v.at))}</h3>{what}
 <p class="meta" style="margin-top:12px">What changes on the website:</p>
-{places_html(website.diff(live, v.paths, None))}{shots_html(_pictures(d))}
+{changes_html(change, siteversions.see(svc, live, v.paths))}{shots_html(_pictures(d))}
 <p class="meta" style="margin-top:12px">Everybody sees it at once. The version shown now stays in the list, so this can be undone.</p>""",
         f"{PATH}/back/{v.code}",
         _hidden(live=(root or {}).get("id", "")),
@@ -787,7 +862,9 @@ def register(app: FastAPI, admin_form: Any, who: Any, back: Any) -> None:
             return back(PATH, err=ADMINS)
         s = svc(request)
         # checked again from what the form names, then held to what the person was shown
-        d = await check(s, Draft(where, path.strip()[:250], ref.strip()[:400], summary[:250]))
+        d = await check(
+            s, Draft(where, path.strip()[:250], ref.strip()[:400], summary[:250]), look=False
+        )
         if d.error:
             return back(PATH, err=d.error)
         d.live, d.files = live, files

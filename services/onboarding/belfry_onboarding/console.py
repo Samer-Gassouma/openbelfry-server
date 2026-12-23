@@ -725,6 +725,7 @@ def approve_website(
         summary,
         shots,
         [
+            siteversions.told(svc, snapshot["id"]),
             f"{website._files(len(paths))}, the whole site. "
             f"Version by {names.get(pubkey) or community.UNKNOWN}.",
             f"Live: https://{svc.settings.nip05_domain} · Preview: "

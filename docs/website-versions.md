@@ -12,6 +12,8 @@ No kind or tag was added.
 
 - **What it changed**: its list compared with the version before it, by place (`/tickets/`: 3 files
   changed), unfolding to the paths.
+- **What a visitor sees**: said first ("/tickets/ changed, /program/ added"), the files folded under
+  it ("58 technical files"). See the next section.
 - **Its address**: `https://<code>.preview.<domain>/`, the code being eight base32 characters of the
   snapshot's id. It serves exactly that version's files, checked against their hashes, whatever is
   published later. `/v/<code>` and the proxy's question for a certificate
@@ -30,6 +32,29 @@ What versions from before this can't show: the summary and pictures when no mess
 don't say; the files, when a version was approved before 2026-12-23 from an author's own file server
 (they were never copied: "Some files of this version are gone.", no way back).
 
+## What a visitor sees
+
+A generator (Next.js, Vite) renames its scripts and styles with every build, so nearly every file is
+another one. `sitediff.py` reads each page that differs, before and after, with the standard
+library's parser, and compares only: the title, the words, the pictures and where links go. A picture
+counts by its content when the site has it, whatever its name. Scripts, styles, preloads, build ids and
+names like `/_next/static/…` or `name-<hash>.js` don't count. PDFs and other documents count as
+pages of their own. When nothing of that differs: "Nothing visible changed (a new build)."
+
+It can't tell what styles and scripts do, and says so:
+
+- styles that say something else once the build's names are out: "The look of the whole site may have
+  changed.", once. (With a tool that writes one stylesheet for all pages, like Tailwind, a page using a
+  new style is enough.)
+- nothing visible changed but the scripts are others: "Some of its scripts are different, so what a page
+  does may have changed." A page drawn by its scripts (an account page) changes only there.
+
+Worked out once per version: when it is published, or behind the page for older ones (until then the
+page shows the files). Kept in the register next to who and why, 150 pages by name at most. Limits for
+one comparison: 1200 files, 60 MB, 2 MB a page, 60 seconds; beyond them, or when a file is gone, the
+page keeps showing the files (three tries). The same words are in the question before going back, in
+Check, and in the "Website updated" message in #website.
+
 ## Going back
 
 "Go back to this version" asks first (now → then, what changes), then publishes that list of files
@@ -42,7 +67,7 @@ run right after (when `TESTS_BEFORE` has `website`) and the page shows how they 
 
 Where (the website, or `members.<domain>`), a path (empty: the whole site; else one folder or file,
 `website.parse_paths`), and what: a preview link of this belfry, `npub1…`, `npub1…/name` or `nsite:…`.
-**Check** reads the lists of files only and says what would change; **Publish** holds to it: another
+**Check** reads the lists of files and the pages that differ, and says what would change; **Publish** holds to it: another
 live site or other files by then, and nothing is published. For the members' pages see
 docs/members-site.md.
 

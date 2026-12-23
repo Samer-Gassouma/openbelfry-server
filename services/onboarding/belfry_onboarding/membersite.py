@@ -786,12 +786,15 @@ def live_id(settings: Any) -> str:
     return current.name if current else ""
 
 
+def files(settings: Any) -> dict[str, Path]:
+    """The live version's files: path in the site → where it is."""
+    current = _current(settings)
+    return _tree(current) if current else {}
+
+
 def hashes(settings: Any) -> dict[str, str]:
     """The live version's files: path → sha256."""
-    current = _current(settings)
-    if current is None:
-        return {}
-    return {p: hashlib.sha256(f.read_bytes()).hexdigest() for p, f in _tree(current).items()}
+    return {p: hashlib.sha256(f.read_bytes()).hexdigest() for p, f in files(settings).items()}
 
 
 def kept_versions(settings: Any) -> list[dict[str, Any]]:

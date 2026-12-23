@@ -47,7 +47,7 @@ import re
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -373,6 +373,7 @@ class Change:
     changed: list[str]
     removed: list[str]
     kept: dict[str, str]  # the live files outside the scope (path → sha256)
+    old: dict[str, str] = field(default_factory=dict)  # what changed or went, as it was
 
     @property
     def none(self) -> bool:
@@ -389,6 +390,7 @@ def diff(live: dict[str, str], proposed: dict[str, str], scope: list[str] | None
         changed=sorted(p for p in new if p in old and old[p] != new[p]),
         removed=sorted(set(old) - set(new)),
         kept={} if scope is None else {p: h for p, h in live.items() if not in_scope(p, scope)},
+        old={p: h for p, h in old.items() if new.get(p) != h},
     )
 
 
@@ -702,9 +704,15 @@ async def _close(hp: homepage.Homepage) -> None:
 
 async def manifest_of(svc: Services, pubkey: str, name: str) -> dict[str, str]:
     """That version's manifest (path → sha256), nothing downloaded."""
+    return (await source_of(svc, pubkey, name))[0]
+
+
+async def source_of(svc: Services, pubkey: str, name: str) -> tuple[dict[str, str], list[str]]:
+    """(``manifest_of``, the file servers it names: ours first, the others https:// only)."""
     hp = site_of(svc, pubkey, name)
     try:
-        return dict((await hp.site()).paths)
+        site = await hp.site()
+        return dict(site.paths), list(site.servers)
     finally:
         await _close(hp)
 
@@ -880,11 +888,13 @@ async def _publish_from(
         shots=shots,
     )
     preview = preview_url(svc, pubkey, name)
+    seen = await run_in_threadpool(siteversions.told, svc, (out or {}).get("snapshot"))
     text, tags = folded(
         f"**Website updated** by {admin}",
         summary,
         shots,
         [
+            seen,
             f"{counts(change, scope, len(files))}. Version by {author}.",
             f"Live: https://{domain(svc)} · Preview: {preview}",
         ],

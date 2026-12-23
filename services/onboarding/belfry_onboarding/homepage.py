@@ -596,7 +596,7 @@ def copy_blobs(
         for sha, path in {s: p for p, s in paths.items()}.items():
             if http.head(f"{upload}/{sha}").status_code == 200:
                 continue
-            body = next((b for s in servers if (b := _get(http, f"{s}/{sha}", sha)) is not None), None)
+            body = next((b for s in servers if (b := fetch(http, f"{s}/{sha}", sha)) is not None), None)
             if body is None:
                 raise HomepageError("A file of that version could not be found on its file servers.")
             total += len(body)
@@ -607,8 +607,10 @@ def copy_blobs(
     return copied
 
 
-def _get(http: httpx.Client, url: str, sha: str) -> bytes | None:
-    """The file at URL when it is the one with that hash, read no further than BLOB_MAX_BYTES."""
+def fetch(
+    http: httpx.Client, url: str, sha: str, most: int = BLOB_MAX_BYTES
+) -> bytes | None:
+    """The file at URL when it is the one with that hash, read no further than MOST bytes."""
     out = bytearray()
     try:
         with http.stream("GET", url) as r:
@@ -616,7 +618,7 @@ def _get(http: httpx.Client, url: str, sha: str) -> bytes | None:
                 return None
             for chunk in r.iter_bytes():
                 out += chunk
-                if len(out) > BLOB_MAX_BYTES:
+                if len(out) > most:
                     return None
     except httpx.HTTPError as exc:
         log.info("homepage: %s: %s", url, exc)

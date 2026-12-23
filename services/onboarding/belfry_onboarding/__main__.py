@@ -403,6 +403,7 @@ def homepage_cli(args: argparse.Namespace) -> int:
             result["serving"] = settings.homepage == "nsite"
             try:  # a line in #website: who updated the website (website.py)
                 from .app import build_services
+                from .siteversions import told
                 from .website import changelog, folded
 
                 svc = build_services(settings)
@@ -411,6 +412,7 @@ def homepage_cli(args: argparse.Namespace) -> int:
                     None,
                     [],
                     [
+                        told(svc, result.get("snapshot")),
                         f"{len(files)} file{'' if len(files) == 1 else 's'}, the whole site, "
                         "from the server.",
                         f"Live: https://{settings.nip05_domain}",

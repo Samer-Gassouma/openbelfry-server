@@ -178,6 +178,12 @@ def post(site, url, /, **data):
     )
 
 
+def settled():
+    """The round behind the page (siteversions.want) is over."""
+    assert siteversions._working.acquire(timeout=10)
+    siteversions._working.release()
+
+
 def vs(site):
     return siteversions.versions(site.svc)[0]
 
@@ -312,7 +318,9 @@ def test_going_back_asks_first_then_publishes_a_new_version(site, monkeypatch):
     before = live(site)
     ask = site.web.get(f"/website/back/{first.code}", headers=CONSOLE)
     assert "Go back to this version?" in ask.text and before["id"] in ask.text
-    assert "→" in ask.text and "1 file removed" in ask.text and "1 file changed" in ask.text
+    assert "→" in ask.text
+    assert "<b>/ (front page)</b><span>changed</span>" in ask.text
+    assert "<b>/tickets/</b><span>removed</span>" in ask.text
     assert len(snaps(site)) == 3  # asking changes nothing
     r = post(site, f"/website/back/{first.code}", live=before["id"])
     assert "Done" in flash_of(r), flash_of(r)
@@ -458,7 +466,8 @@ def test_publish_a_part_after_a_check(site, bo):
     r = post(site, "/website/check", where="site", path="/tickets/", ref=bo.ref, summary="Prices")
     text = r.text
     assert '<details class="wnew" id="new" open>' in text
-    assert "This changes only /tickets/: 1 file added, 1 changed, 0 removed." in text
+    assert "This changes only /tickets/.</h3>" in text
+    assert "<b>/tickets/</b><span>changed</span>" in text and "1 technical file<" in text
     assert "Bo’s version" in text and "Publish on belfry.test" in text and ">Open ↗" in text
     assert len(snaps(site)) == 3
     f = fields(text)
@@ -564,6 +573,62 @@ def test_members_pages_keep_their_own_rules(members, bo):
     bo.put({"/index.html": b"x", "/run.exe": b"x"}, at=NOW - 10)
     text = post(site, "/website/check", where="members", ref=bo.ref).text
     assert "The members" in text and 'action="/website/publish"' not in text
+
+
+# ── what a visitor sees differently ─────────────────────────────────────────────────────────
+def test_two_builds_of_a_generator_say_what_a_visitor_sees(site, bo):
+    from .test_sitediff import NEW, OLD, build
+
+    def publish(files, at):
+        bo.put(files, at=NOW - 40 + at)
+        f = fields(post(site, "/website/check", where="site", path="", ref=bo.ref).text)
+        f.pop("csrf")
+        r = post(site, "/website/publish", **f)
+        assert "Published" in flash_of(r), flash_of(r)
+        time.sleep(1.05)  # versions are a second apart
+
+    publish(build(OLD, 0), 1)
+    publish(build(NEW, 1), 2)
+    text, _ = site.logged[-1]
+    assert "\n---\nNothing visible changed (a new build).\n" in text and " files: " in text
+    publish(build(OLD, 0, price="€300"), 3)
+    assert "\n---\n/tickets/ changed.\n" in site.logged[-1][0]
+    got = page(site).split('<article class="wcard')
+    assert "<h3>/tickets/ changed</h3>" in got[1]
+    assert "<b>/tickets/</b><span>changed</span>" in got[1]
+    assert "technical files<" in got[1] and "/_next/" in got[1]
+    assert "<h3>A new build</h3>" in got[2]
+    assert "Nothing visible changed (a new build)." in got[2]
+    # going back to it says the same way what changes
+    ask = site.web.get(f"/website/back/{vs(site)[1].code}", headers=CONSOLE).text
+    assert "<b>/tickets/</b><span>changed</span>" in ask and "technical files<" in ask
+
+
+def test_it_is_worked_out_once_behind_the_page(site, monkeypatch):
+    calls = []
+    real = siteversions.see
+    monkeypatch.setattr(siteversions, "see", lambda *a: calls.append(1) or real(*a))
+    text = page(site)
+    assert "<b>/tickets/</b><span>2 files added</span>" in text  # the files until then
+    settled()
+    text = page(site)
+    assert len(calls) == 3 and "/tickets/ added" in text and "1 technical file<" in text
+    settled()
+    assert len(calls) == 3
+    # a file that is gone: the files are listed, and it is not tried for ever
+    siteversions.record(site.svc, vs(site)[0].id, seen={})
+    del site.blobs[h(THREE["/index.html"])]
+    for _ in range(6):
+        siteversions._not_before[0] = 0.0
+        assert "<b>/ (front page)</b><span>1 file changed</span>" in page(site)
+        settled()
+    assert len(calls) == 3 + siteversions.TRIES
+
+
+def test_with_the_setting_off_nothing_is_read_for_the_message(site):
+    snapshot = vs(site)[0].id
+    site.svc.settings.website_versions = False
+    assert siteversions.told(site.svc, snapshot) == ""
 
 
 # ── approving a member's proposal ───────────────────────────────────────────────────────────
@@ -679,6 +744,7 @@ def test_a_version_without_pictures_gets_one_once(site, monkeypatch):
     monkeypatch.setattr(testbrowser, "SETTLE", 0.01)
     monkeypatch.setattr(siteshots.Window, "wait", lambda self, n: None)
     page(site)
+    settled()  # what each changed is worked out first: the picture is of that page
     assert wires == []  # no tests' browser here: no picture
     s.tests_browser_url = "http://tests-browser:9222"
     siteshots._state.update(busy=False, taken=0, not_before=0.0)
@@ -707,6 +773,8 @@ def test_a_browser_that_does_not_answer_is_left_alone_for_a_while(site, monkeypa
     monkeypatch.setattr(testbrowser, "connect", connect)
     site.svc.settings.tests_browser_url = "http://tests-browser:9222"
     siteshots._state.update(busy=False, taken=0, not_before=0.0)
+    page(site)
+    settled()
     page(site)
     until = time.time() + 5
     while siteshots._state["busy"] and time.time() < until:
