@@ -844,17 +844,56 @@ TODO = 2100  # a to-do made from a message, `q` = that message (N-21, docs/one-s
 TODO_ACTION = 2101  # done / undone / edit / delete on a to-do (`e` = it)
 
 
-def _thread_todos(svc: Services, ids: set[str]) -> tuple[list[dict], list[dict]]:
-    """(the to-dos made from the messages IDS, the actions on them), oldest order untouched."""
+def _todo_admins(svc: Services, channel: str) -> set[str]:
+    """Who may act on a channel's to-dos besides their author: who runs the channel, the
+    belfry's admins and the belfry's own key."""
+    from . import apps, mail
+
+    admins: set[str] = set()
+    try:
+        admins |= set(mail.group_admins(svc, channel))
+    except Exception:  # noqa: BLE001 — without the list, only the author and belfry admins
+        log.warning("webthreads: channel admins not read for %s", channel)
+    try:
+        admins |= set(apps.admin_pubkeys(svc))
+    except Exception:  # noqa: BLE001
+        pass
+    gk = _groups_pubkey(svc)
+    if gk:
+        admins.add(gk)
+    return admins
+
+
+def _todo_action_ok(a: dict, by_id: dict[str, str], admins: set[str]) -> bool:
+    """Whether a kind 2101 action A counts here: by the to-do's author or a channel admin."""
+    author = by_id.get(_tag(a, "e"))
+    return bool(author) and (a.get("pubkey") == author or a.get("pubkey") in admins)
+
+
+def _thread_todos(svc: Services, channel: str, ids: set[str]) -> tuple[list[dict], list[dict]]:
+    """(the to-dos made from the messages IDS in CHANNEL, the actions on them by their author
+    or a channel admin), oldest order untouched. A to-do from another channel (its ``h``) is
+    never shown here, even when it quotes one of our messages."""
     got = _relay(svc)
     if got is None or not ids:
         return [], []
     relay, sign = got
     try:
-        made = relay.query([{"kinds": [TODO], "#q": sorted(ids), "limit": 500}], sign) or []
+        made = relay.query(
+            [{"kinds": [TODO], "#q": sorted(ids), "#h": [channel], "limit": 500}], sign
+        ) or []
+        made = [e for e in made if _tag(e, "h") == channel and _tag(e, "q") in ids]
         acts = (
             relay.query(
-                [{"kinds": [TODO_ACTION], "#e": [e["id"] for e in made], "limit": 1000}], sign
+                [
+                    {
+                        "kinds": [TODO_ACTION],
+                        "#e": [e["id"] for e in made],
+                        "#h": [channel],
+                        "limit": 1000,
+                    }
+                ],
+                sign,
             )
             if made
             else []
@@ -864,15 +903,33 @@ def _thread_todos(svc: Services, ids: set[str]) -> tuple[list[dict], list[dict]]
 
         retries.soft(exc)
         return [], []
+    by_id = {e["id"]: e["pubkey"] for e in made}
+    admins = _todo_admins(svc, channel)
+    acts = [
+        a for a in acts if _tag(a, "h") == channel and _todo_action_ok(a, by_id, admins)
+    ]
     return made, acts
 
 
-def _todo_states(made: list[dict], acts: list[dict]) -> dict[str, dict[str, Any]]:
-    """Per to-do id: its title and state (open / done / deleted), the latest action winning."""
-    out = {
-        e["id"]: {"title": _title(e), "state": "open", "by": e["pubkey"], "text": _body(e)}
-        for e in made
-    }
+def _todo_states(
+    made: list[dict], acts: list[dict], site: dict[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Per to-do id: its title and state (open / done / deleted), the latest action winning.
+    Titles and bodies go through publictext.hide for the public page (PRIV-53)."""
+    own = (site or {}).get("domains") or []
+
+    def pub(e: dict[str, Any]) -> dict[str, Any]:
+        return hidden(e, {"domains": own})
+
+    out: dict[str, dict[str, Any]] = {}
+    for e in made:
+        p = pub(e)
+        out[e["id"]] = {
+            "title": _title(p),
+            "state": "open",
+            "by": e["pubkey"],
+            "text": _body(p),
+        }
     for a in sorted(acts, key=lambda e: (e["created_at"], e["id"])):
         todo = out.get(_tag(a, "e"))
         if todo is None:
@@ -885,7 +942,7 @@ def _todo_states(made: list[dict], acts: list[dict]) -> dict[str, dict[str, Any]
         elif action == "undone":
             todo["state"] = "open"
         elif action == "edit" and (a.get("content") or "").strip():
-            todo["title"] = _title(a)
+            todo["title"] = _title(pub(a))
     return out
 
 
@@ -1092,8 +1149,8 @@ def thread_page(
         ),
         key=lambda e: e["created_at"],
     )
-    made, acts = _thread_todos(svc, {root_id, *(c["id"] for c in comments)})
-    todos = _todo_states(made, acts)
+    made, acts = _thread_todos(svc, site["channel"], {root_id, *(c["id"] for c in comments)})
+    todos = _todo_states(made, acts, site)
     names, roles = _who(svc, [root, *comments, *made, *acts])
 
     def card(e: dict[str, Any]) -> str:
@@ -1152,9 +1209,10 @@ def thread_page(
             "delete": "deleted it",
             "edit": "edited it",
         }.get(action, "changed it")
+        shown_text = hidden(a, site).get("content") or ""
         more = (
-            f'<div class="wt-in">{followers.text_html(a.get("content") or "")}</div>'
-            if (a.get("content") or "").strip()
+            f'<div class="wt-in">{followers.text_html(shown_text)}</div>'
+            if shown_text.strip()
             else ""
         )
         said = f"{what}: “{E(todo['title'])}”"
