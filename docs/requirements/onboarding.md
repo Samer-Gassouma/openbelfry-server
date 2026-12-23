@@ -311,4 +311,6 @@ docs/website-accounts.md, docs/setup.md, docs/agents.md. Canvas: onboarding, inv
   onboarding/login-username, -login-invalid, -login-code-username.)
 - **ONB-103** [server, phones] No code is mailed for a username nobody has here; the screen and its answers
   stay the same, so nothing tells whether the name exists. The phones accept a bare username
-  wherever they already know the belfry. (owner, 2026-12-23.)
+  wherever they already know the belfry. (owner, 2026-12-23.) Server: `/login/start` and
+  `/session` answer before the name is looked up, and the code step counts wrong codes the same
+  way for both. → usernamecode.py, docs/membership.md

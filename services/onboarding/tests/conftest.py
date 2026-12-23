@@ -354,3 +354,23 @@ def _an_unproven_address_may_be_asked_again(monkeypatch):
     from belfry_onboarding import webthreads
 
     monkeypatch.setattr(webthreads, "ASK_AGAIN_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
+def _a_username_is_looked_up_before_the_answer(monkeypatch):
+    """usernamecode.py looks a username up and mails its code behind the answer; tests read the
+    mail right after it. Its limits don't carry over from one test to the next."""
+    from belfry_onboarding import usernamecode
+
+    monkeypatch.setattr(usernamecode, "IN_BACKGROUND", False)
+    usernamecode.PER_NAME._seen.clear()
+    usernamecode.PER_KEY._seen.clear()
+
+
+@pytest.fixture(autouse=True)
+def _pages_forms_need_no_proof_of_work(monkeypatch):
+    """The belfry's own forms want a proof of work their page's script makes (formguard.py):
+    tests post them without one; test_formguard checks the proof itself."""
+    from belfry_onboarding import formguard
+
+    monkeypatch.setattr(formguard, "check", lambda svc, form, proof: True)
