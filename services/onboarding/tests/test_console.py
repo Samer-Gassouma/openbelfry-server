@@ -270,7 +270,7 @@ HERE = "https://belfry.belfry.test"
 @pytest.fixture
 def own_web(web, belfry, monkeypatch):
     """The same belfry signing in with its own page (PASS_SIGNIN=belfry), code "123456"."""
-    from belfry_onboarding import connect
+    from belfry_onboarding import apps, connect
 
     belfry.settings.pass_signin = "belfry"
     belfry.settings.nip05_domain = "belfry.test"
@@ -282,10 +282,15 @@ def own_web(web, belfry, monkeypatch):
         f["pending"] = {"email": email, "partner": row[0]["id"], "pubkey": "b" * 64}
         return {"to": email}
 
+    def may(svc, email):  # the sign-in asks once more, as it ends, who may sign in today
+        row = svc.odoo.search_read("res.partner", [("email", "=", email)], ["id"])
+        return {"email": email, "partner": row[0]["id"], "pubkey": "b" * 64} if row else None
+
     monkeypatch.setattr(connect, "send_code", send)
     monkeypatch.setattr(
         connect, "verify_code", lambda svc, f, code: f["pending"] if code == "123456" else None
     )
+    monkeypatch.setattr(apps, "signin_member", may)
     web.follow_redirects = False
     return web
 
@@ -297,6 +302,27 @@ def _flow(page: str) -> dict:
         "flow": re.search(r'data-flow="([^"]+)"', page).group(1),
         "csrf": re.search(r'data-csrf="([^"]+)"', page).group(1),
     }
+
+
+def test_the_sign_in_page_says_nothing_about_a_username(own_web, belfry, odoo, keycast):
+    """ONB-103: the belfry's own pages take an e-mail address. A username at the domain gets one
+    answer, whether or not somebody has it, and no mail."""
+    web = own_web
+    alice = member(odoo)
+    assert alice is not False
+    keycast.users["odoo-partner-1"] = {"pubkey": "a" * 64, "username": "alice"}
+    domain = belfry.settings.nip05_domain
+    told = []
+    for name in ("alice", "nobody"):
+        body = _flow(web.get("/me/login", headers=CONSOLE).text)
+        r = web.post(
+            "/me/login/send",
+            json={**body, "email": f"{name}@{domain}"},
+            headers={**CONSOLE, "Origin": HERE},
+        )
+        told.append((r.status_code, dict(r.headers), r.json()))
+    assert told[0] == told[1] and told[0][0] == 404
+    assert not odoo.mailed_codes
 
 
 def test_signing_in_to_the_console_never_leaves_its_host(own_web, belfry, odoo):
@@ -680,7 +706,8 @@ def test_placeholder_until_the_website_is_published(web, belfry, authentik, odoo
     assert role.headers["access-control-allow-credentials"] == "true"
 
 
-def test_admin_approves_a_members_website(web, belfry, odoo, authentik, relay):
+def test_admin_approves_a_members_website(web, belfry, odoo, authentik, relay, router):
+    router.head(url__startswith="http://blossom-gate/").respond(200)  # its files are here already
     alice = member(odoo, "Alice")
     make_admin(authentik, "alice@example.org")
     csrf = sign_in(web, belfry, alice)

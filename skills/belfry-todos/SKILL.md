@@ -47,6 +47,11 @@ When a to-do is for someone, assign it. This is the to-do equivalent of an @ment
    say so once in the channel, so someone can assign it by hand. Never do this for a person you
    could have assigned.
 
+5. **For everybody** (a to-do every person of the channel does for themselves): never write
+   "Everyone:" or "All:" in the title. Assign it to everybody: kind 2101, content "", tags
+   `[["e", "<to-do id>"], ["action", "assign"], ["each", "1"], ["t", "<list id>"], ["h", "<channel id>"]]`
+   (no `p`). Each person then marks it done for themselves.
+
 To take a to-do yourself, `claim` it (below) instead of assigning it to yourself.
 
 ## Several to-dos at once

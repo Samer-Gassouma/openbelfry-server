@@ -29,6 +29,7 @@ from . import (
     accounting,
     actions,
     admins,
+    agentcare,
     agentprofile,
     agentprompt,
     agentrequests,
@@ -64,6 +65,7 @@ from . import (
     domains,
     domainsconsole,
     drops,
+    membersite,
     email_code,
     eudi,
     evcodes,
@@ -74,6 +76,7 @@ from . import (
     eventthreads,
     feedback,
     followers,
+    formguard,
     gitview,
     groups_members,
     guests,
@@ -89,11 +92,13 @@ from . import (
     mailfaces,
     mailforward,
     mailopened,
+    mailswitch,
     meetingguests,
     membership,
     mentions,
     moderation,
     mypass,
+    notes,
     outside,
     pages,
     passkeys,
@@ -313,6 +318,8 @@ def create_app(services: Services | None = None) -> FastAPI:
             # background thread starts (dbcheck.py: a store opened later took a just-freed fd)
             await run_in_threadpool(dbcheck.check, app.state.services)
             await run_in_threadpool(dbcheck.open_early, app.state.services)
+        # before any channel is made (followers.running): later ones take no mail by default
+        await run_in_threadpool(mailswitch.start, app.state.services)
         # Bring the relay whitelist and the Authentik participants group up to date with Odoo
         # on every start (best effort).
         await run_in_threadpool(core.sync_relay_whitelist, app.state.services)
@@ -368,6 +375,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     followers.register(app)  # <domain>/follow: the announcements by e-mail (followers.py)
     passlogin.register(app)  # pass.<domain>/me/login: e-mail + code (passlogin.py)
     drops.register(app)  # dropbox.<domain>/<token>: drop box links to a channel (drops.py)
+    membersite.register(app)  # /api/members-site/publish; the host itself is a middleware
     invite.register(app)  # /invite/<token>: joining with the belfry's own register (invite.py)
     events.register(app)  # <domain>/events/<link> and /api/events: Belfry events (events.py)
     sales.register(app)  # /api/products, /checkout, /codes, /offers: selling passes (sales.py)
@@ -399,6 +407,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     agentspages.register(app)  # belfry.<domain>/agents: the agents the belfry runs, requests
     agentprofile.register(app)  # /api/agents-run/<key>: an agent the belfry runs, its profile
     agentprompt.register(app)  # /api/agents/<key>/prompt: an agent's prompt, by its owner
+    agentcare.register(app)  # /api/agents/<key>/instructions: of an agent that runs elsewhere
     agentrequests.register(app)  # /api/agent-requests, belfry.<domain>/agents(.md): agents ask
     push.register(app)  # /api/push/devices, /api/notifications: the phone apps' push (push.py)
     roles.register(app)  # /api/roles, /api/member-roles: members' roles (roles.py)
@@ -449,6 +458,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     siteevents.register(app)  # /api/events/<link>/edit, questions: a host, from the website
     eventapps.register(app)  # applications to events: a thread with the hosts (EV-78)
     eventthreads.register(app)  # applications as encrypted threads (ENC-63, ENC-64)
+    formguard.register(app)  # /api/form-challenge (formguard.py)
     sitenotify.register(app)  # /api/site/notifications, /notifications/<token> (sitenotify.py)
     volunteer.register(app)  # /shifts, /admin/shifts: volunteers' shifts (volunteer.py)
     wallet_tokens.register(app)  # /wallet/pass-tokens: the pass's tokens for the wallet
@@ -607,6 +617,8 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     # a channel's public page (<domain>/<slug>, webthreads.py): before the homepage takes the path
     webthreads.install(app)
+    # a public note (<domain>/<username>/notes/<slug>, notes.py), where the website has no file
+    notes.install(app)
 
     @app.middleware("http")
     async def dropbox_host(request: Request, call_next):
@@ -615,6 +627,15 @@ def create_app(services: Services | None = None) -> FastAPI:
         so the first to see a request: no other host rule reads a path of that host."""
         moved = drops.map_host(request)
         return moved if moved is not None else await call_next(request)
+
+    @app.middleware("http")
+    async def members_host(request: Request, call_next):
+        """members.<domain>: the members-only part of the website (membersite.py,
+        docs/members-site.md): its sign-in, and its pages for who may enter; nothing else of
+        the service answers there. Added last, so it sees a request first: a session of that
+        host is taken off every other host's request before any rule reads it."""
+        answer = await membersite.handle(request)
+        return answer if answer is not None else await call_next(request)
 
     def wants_html(request: Request) -> bool:
         return "text/html" in request.headers.get("accept", "")

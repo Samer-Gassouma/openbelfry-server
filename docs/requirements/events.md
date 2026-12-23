@@ -325,3 +325,18 @@ website's event page), docs/sales.md §10 (tickets through the checkout), docs/r
   calendar event, as OSV's day events carry, reads as the parent too); the ticket's condition is
   the existing `["requires", "<parent a>"]` tag (docs/checkin.md "Tickets that need another
   ticket"), enforced by the belfry already. One level only: a parent has no parent. Web first.
+- **EV-96** [apps] An application's group (and a hosts' group) explains itself where the empty
+  state used to be: "<Name> applied to <event>. View application · View event. This group is for
+  the co-hosts of this event to talk privately with the applicant." (hosts' group: "…for the
+  co-hosts of <event>."). No "Invite people" button there (inviting stays in Members), no
+  "Group in Townsquare" row in its pull-down. The member count in the header is the group's own
+  people (the applicant and the hosts), the same number Members shows. (owner, 2026-12-21, on
+  iOS; Android: opening such a group goes straight to its chat with the same context, and a tap
+  on the top bar opens the pull-down menu as on iOS.)
+- **EV-97** [apps] An application's group and a hosts' group belong to their event, never to the
+  Townsquare: lists show "in <event>" and the way up leads to the event. The event comes from the
+  application's record (EV-94). A group whose parent isn't known shows no parent; `general` is
+  never assumed. (owner, 2026-12-21: "They should be in the event they refer to.")
+- **EV-98** [apps] A new meeting asks one thing about video: a switch "Video call". When it is on,
+  the link shows below it, already filled in and editable. Never a line saying that a video link was
+  added. (owner, 2026-12-22.)

@@ -520,8 +520,100 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   the address is kept for the rule. "For new unknown email addresses, it should indeed only
   send one max per day until it is confirmed or there is an open notification received … clean
   up the 1200 waiting submissions and expire new ones." (owner, 2026-12-21, after a bot used
-  /contact on one belfry to mail about 1,200 strangers in five days.) Built: `webthreads.may_ask`
-  records only a hash of an unknown address and limits it to one confirmation mail per day;
-  `webthreads.purge` removes unconfirmed threads after two days and expired rate-limit notes.
-  Lifting the wait when the mail was opened remains unbuilt (system mails carry no open picture).
-  → webthreads.may_ask, purge
+  /contact on one belfry to mail about 1,200 strangers in five days.) Not built: lifting the
+  wait when the mail was opened (system mails carry no open picture). → webthreads.may_ask, purge
+- **SRV-141** [server] Two more guards on public forms (owner, 2026-12-23: "Only proof of work and cap
+  per day"): the page's script computes a small proof of work and sends it in a hidden field, the
+  visitor sees and does nothing, and a form posted without it is refused; and a belfry mails at
+  most a set number of confirmation mails a day to addresses nobody has proven. Not wanted now:
+  pausing a form when nobody confirms, and leaving the visitor's words out of the mail.
+  The website's own calls may send the proof and must where `FORM_PROOF_REQUIRED` is on; the cap
+  is `CONFIRM_MAILS_PER_DAY` (100). → docs/public-forms.md, formguard.py
+
+## The members' pages
+
+- **SRV-133** [server] Every belfry has a members-only website at `https://members.<domain>`, on
+  by default: "Make sure there is a default members only website on members.domain that requires
+  you to connect as a member of the belfry, a member being defined as someone that has ever been
+  accepted / invited by someone else already a member of the belfry." (owner, 2026-12-21.)
+  Signed out, every address there leads to the belfry's own sign-in page (e-mail and 6-digit
+  code) and shows nothing else: no content, nothing from the address. `MEMBERS_URL` empty turns
+  it off entirely: the name then answers 404 for everything (and so does `dropbox.<domain>`
+  without the drop boxes' host), never the service's other routes. → membersite.py,
+  docs/members-site.md
+- **SRV-134** [server] Who gets in is one rule in one place (`membersite.may_enter`): the
+  belfry's admins; anyone who holds or has held a membership (any pass that is not a guest's,
+  a member's own agent included); a guest invited by someone who is or ever was a member in
+  this sense, or accepted by such an event's host. What happens to the inviter afterwards
+  changes nothing for the guest: only a person's own removal puts them out. Not: accounts nobody accepted (a visitor who wrote on the website or
+  opened a request, a ticket taken or bought without a host's decision, an applicant not yet
+  accepted, a card's reader with no e-mail). Someone an admin or a steward removed no longer
+  gets in, unless they were let in again; a membership that simply ended still counts. Where
+  the register cannot tell, the stricter reading holds (docs/members-site.md lists the cases).
+- **SRV-135** [server] A session of members.<domain> is a session there only, and no other
+  host's session is one there (as SRV-85 for the drop boxes). The host carries no API, no pass
+  and no way into the console. A former member can still sign in there, and nowhere else: a
+  sign-in flow belongs to the host it was started on and is refused on every other, and a
+  sign-in that ends on any other host asks again who may sign in today. No passkey on that
+  host (it serves published scripts). Its send step answers the same for every address.
+  Signing out ends the session on the server.
+- **SRV-136** [server] Someone signed in who may not enter sees one fixed page ("This part is
+  for members of <name>.") with the way to ask to join; never a page's content, name or
+  existence.
+- **SRV-137** [server] The pages are files on the belfry's own server, in its backup: static
+  files and Markdown shown in the belfry's own page. Never cached by anything shared, never
+  indexed, scripts only from the site's own files. With nothing published, a default page says
+  so, and tells an admin how to publish.
+- **SRV-138** [server] A belfry admin publishes the members' pages: from the server
+  (`belfry members-site publish DIR`) or over the API (a zip, at most 20 MB and 2000 files,
+  every path and kind of file checked, 60 MB unpacked, optionally only some folders). A new
+  version replaces the old one in one step for every reader. The version before is kept once. No proposal or approval step yet. Nothing secret belongs there: every member and
+  every member's agent can read it (skills/belfry-members-site).
+
+- **SRV-140** [server] Members' pages are published the way the website is, no other process: "It
+  should be the same than for the website. Post as nsite on the relay.members.domain and then link
+  to it from members.domain/:username/:slug or if you are a steward of the belfry you can promote
+  one to members.domain/:slug." (owner, 2026-12-23.) So any member, or a member's agent, publishes
+  an nsite on the members-only relay and it is at `members.<domain>/<username>/<slug>`; a steward
+  can promote one to `members.<domain>/<slug>`. Replaces SRV-138's zip and command. NOT built: the
+  contract comes first.
+- **SRV-142** [server, apps] An agent that runs outside the belfry: its owner can give it a description
+  and a picture, and write its instructions, at the belfry; the agent reads the instructions from
+  there. (owner, 2026-12-23: "Yes, build both".) They are the belfry's own record beside the name
+  its owner gave; the agent's own signed profile is not touched. Changes UI-95's "Set where <name>
+  runs". Built on the server 2026-12-23: docs/agents.md "Description, picture and instructions".
+  Only the owner writes; the instructions are read by the agent, its owner and the stewards (as
+  the prompt of an agent the belfry runs). (Stewards reading: to confirm by the owner.)
+
+- **SRV-143** [server] The console's Website page (`belfry.<domain>/website`) shows the current version of the
+  website and the ones before it. For each: when, by whom, which paths it changed, pictures of it, a link
+  that opens that very version in a new tab, and a button to go back to it. "Publish a new version" is
+  folded and opens on a click: where (the main domain by default, or `members` for members only), which
+  path (the whole site by default), and what (an nsite, or an address to show). "Propose a better overview
+  of current version and previous versions of the website. For each, be clear about the path updated, show
+  preview images, and offer a link to open in a new tab that particular version and offer a button to
+  rollback to that version." (owner, 2026-12-23, to the web agent.) First on opensourcevillage.org only.
+  Going back publishes the older version again as a new one: history is only ever added to.
+  Changed the same day by his pick of a design: "One line per version + screenshots, then click to
+  expand, with preview link and rollback button or deploy button. Only show new version that have been
+  proposed after the last published version." "… also shows for each version row who proposed it, and
+  cta on the right should be deploy or rollback if it was deployed before. … Just make sure it says
+  'Public website' instead of just 'The website', and 'Members only website'." The form beside it:
+  "Start with the path (since first question is domain, second question should be the path, then 3rd
+  question the url of the preview to deploy. … Instead of see what changes, 'Propose' (and instead of
+  Publish a new version, it should be 'Propose a new version'), so that it's clear that this becomes a
+  new proposed version that can be deployed and rolled back to in the future." And: "include
+  instructions that could be copied to an agent. Add also a protip to add a website agent (if there is
+  none already)." (owner, 2026-12-23, relayed by the web agent.)
+  "Be clear about the path updated": each version says which pages a visitor sees differently, with
+  the files of the build folded under them (sitediff.py).
+  Built 2026-12-23 behind the setting `WEBSITE_VERSIONS` (off by default): docs/website-versions.md.
+  Not built: proposing for the members only website, and "an address to show" (a proxy), which needs
+  an origin of its own first (same page). The belfry's tests don't stop rolling back; they run after
+  it and the page shows how they went.
+
+- **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
+  audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and
+  OpenDocument), and zip / gzip / 7z archives, up to 25 MB; programs are not taken. When a file is
+  refused, the app says why (its type, or its size), never "no connection": ask first with the
+  file server's preflight (BUD-06, `HEAD /upload`). (lead, 2026-12-21, from a member's report.)

@@ -294,6 +294,7 @@ def own_hosts(settings: Any) -> Own:
         g("apps_public_url"),
         g("chat_public_url"),
         g("dropbox_url"),
+        g("members_url"),
     )
     relays = hosts(
         g("relay_url"),

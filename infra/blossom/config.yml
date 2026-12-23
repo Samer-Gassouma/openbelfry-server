@@ -34,6 +34,47 @@ storage:
       expiration: 1 year
     - type: "text/markdown"
       expiration: 1 year
+    # the files people share in a channel (SRV-139). Missing here, an upload is refused with 415
+    # before the body is read, which a browser reports as a lost connection (a member's zip on
+    # valleyofthecommons.com, 2026-12-21). Windows names a zip application/x-zip-compressed.
+    - type: "application/zip"
+      expiration: 1 year
+    - type: "application/x-zip-compressed"
+      expiration: 1 year
+    - type: "application/gzip"
+      expiration: 1 year
+    - type: "application/x-7z-compressed"
+      expiration: 1 year
+    - type: "text/csv"
+      expiration: 1 year
+    - type: "text/calendar"
+      expiration: 1 year
+    - type: "text/vcard"
+      expiration: 1 year
+    - type: "application/rtf"
+      expiration: 1 year
+    - type: "application/epub+zip"
+      expiration: 1 year
+    - type: "application/msword"
+      expiration: 1 year
+    - type: "application/vnd.ms-excel"
+      expiration: 1 year
+    - type: "application/vnd.ms-powerpoint"
+      expiration: 1 year
+    - type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      expiration: 1 year
+    - type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      expiration: 1 year
+    - type: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      expiration: 1 year
+    - type: "application/vnd.oasis.opendocument.text"
+      expiration: 1 year
+    - type: "application/vnd.oasis.opendocument.spreadsheet"
+      expiration: 1 year
+    - type: "application/vnd.oasis.opendocument.presentation"
+      expiration: 1 year
+    - type: "video/quicktime"
+      expiration: 3 months
     # e-mail kept whole for "Full e-mail" and large DMs (Nostr Mail large MIME): AES-GCM blobs the
     # belfry encrypts itself (mail.store_large, the chat's dm.ts). Refused before, which lost mail
     # to channels (#issues 2026-11-15, potluck@).

@@ -192,7 +192,7 @@ def test_too_many_files(web, relay):
 
 
 def test_sign_in_with_an_e_mail_code_from_the_drop_page(web, relay, services, monkeypatch):
-    from belfry_onboarding import connect, mypass
+    from belfry_onboarding import apps, connect, mypass
 
     link(relay)
     sent = {}
@@ -207,6 +207,10 @@ def test_sign_in_with_an_e_mail_code_from_the_drop_page(web, relay, services, mo
     monkeypatch.setattr(connect, "send_code", send)
     monkeypatch.setattr(
         connect, "verify_code", lambda svc, f, code: f["pending"] if code == "123456" else None
+    )
+    # the sign-in asks once more, as it ends, whether the address may sign in today
+    monkeypatch.setattr(
+        apps, "signin_member", lambda svc, email: {"email": email, "partner": 7, "pubkey": "b" * 64}
     )
     r = web.post(f"/drop/{TOKEN}/signin", data={"email": "nope"})
     assert "No member of belfry.test" in r.text
@@ -402,7 +406,7 @@ def test_the_host_answers_nothing_else(hosts, relay):
 
 
 def _code_sign_in(monkeypatch):
-    from belfry_onboarding import connect
+    from belfry_onboarding import apps, connect
 
     def send(svc, f, email):
         f["pending"] = {"email": email, "partner": 7, "pubkey": "b" * 64}
@@ -411,6 +415,10 @@ def _code_sign_in(monkeypatch):
     monkeypatch.setattr(connect, "send_code", send)
     monkeypatch.setattr(
         connect, "verify_code", lambda svc, f, code: f["pending"] if code == "123456" else None
+    )
+    # the sign-in asks once more, as it ends, whether the address may sign in today
+    monkeypatch.setattr(
+        apps, "signin_member", lambda svc, email: {"email": email, "partner": 7, "pubkey": "b" * 64}
     )
 
 
@@ -507,8 +515,10 @@ def test_a_belfry_on_authentik_keeps_its_drop_boxes_where_they_were(hosts, relay
     assert page.status_code == 200 and f'href="/drop/{TOKEN}/signin"' in page.text
     assert drops.link_url(services, TOKEN) == f"{APEX}/drop/{TOKEN}"
     assert "dropbox" not in old.get("/.well-known/belfry.json").json()
-    # the host is no host of this belfry: its name gets what any other name gets
-    assert hosts(BOX).get("/.well-known/belfry.json").status_code == 200
+    # the host is no host of this belfry: the proxy still knows the name, and it answers
+    # nothing there (never one more door to the service's other routes)
+    for path in ("/.well-known/belfry.json", "/docs", "/me/login", f"/{TOKEN}", "/"):
+        assert hosts(BOX).get(path).status_code == 404, path
 
 
 def test_the_host_is_announced_and_is_one_of_the_belfrys_own(hosts, services):

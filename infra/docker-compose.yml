@@ -296,7 +296,7 @@ services:
   # and chmod need.
   perms-init:
     image: busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
-    entrypoint: ["sh", "-c", "for d in /v/*; do [ \"$$(stat -c %u $$d)\" = 10001 ] || chown -R 10001:10001 $$d; done; chown 1000:1000 /w/git-members /w/register; chown 1000:${HOST_GID:-1000} /w/setup && chmod 2770 /w/setup; for f in /s/secrets/* /s/issuer-config/issuer2-profiles.conf /s/issuer-config/issuer-service.conf /s/issuer-config/authentication-service.conf /s/verifier-config/verifier-service.conf /s/issuer-keys/issuer.jwk.json /s/issuer-keys/bridge.jwk.json /s/issuer-keys/eudi/wrpac.jwk.json; do [ -f $$f ] && chgrp 10001 $$f && chmod 640 $$f; done; true"]
+    entrypoint: ["sh", "-c", "for d in /v/*; do [ \"$$(stat -c %u $$d)\" = 10001 ] || chown -R 10001:10001 $$d; done; chown 1000:1000 /w/git-members /w/register; chown 1000:${HOST_GID:-1000} /w/setup && chmod 2770 /w/setup; chown 1000:${HOST_GID:-1000} /w/members-site && chmod 2770 /w/members-site; for f in /s/secrets/* /s/issuer-config/issuer2-profiles.conf /s/issuer-config/issuer-service.conf /s/issuer-config/authentication-service.conf /s/verifier-config/verifier-service.conf /s/issuer-keys/issuer.jwk.json /s/issuer-keys/bridge.jwk.json /s/issuer-keys/eudi/wrpac.jwk.json; do [ -f $$f ] && chgrp 10001 $$f && chmod 640 $$f; done; true"]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 1024
     cap_drop: [ALL]
@@ -316,6 +316,9 @@ services:
       - register-data:/w/register
       # written by the onboarding service (the setup page), read by `belfry setup-apply` (HOST_GID)
       - ./data/setup:/w/setup
+      # the members' pages (membersite.py): written by the onboarding service (uid 1000), read by
+      # the host's user for the backup (HOST_GID)
+      - ./data/members-site:/w/members-site
       - ./secrets:/s/secrets
       - ./issuer/config:/s/issuer-config
       - ./issuer/keys:/s/issuer-keys
@@ -657,6 +660,9 @@ services:
       - ./data/theme:/belfry-theme:ro
       - ./data/setup:/belfry-setup
       - ./data/apps:/belfry-apps:ro
+      # the members-only part of the website (members.<domain>, membersite.py): its pages, written
+      # by the publish API and by `belfry members-site publish`; data, never in git, in the backup
+      - ./data/members-site:/belfry-members-site
       - ./issuer/keys/issuer.jwk.json:/keys/issuer.jwk.json:ro
       - ./issuer/keys/issuer.x5c.json:/keys/issuer.x5c.json:ro
       - ./issuer/keys/bridge.jwk.json:/keys/bridge.jwk.json:ro
@@ -748,6 +754,10 @@ services:
       TESTS_AGENT_TOKENS: ${TESTS_AGENT_TOKENS:-}
       TESTS_AGENT_COST: ${TESTS_AGENT_COST:-}
       TESTS_AGENT_WAIT: ${TESTS_AGENT_WAIT:-}
+      # public forms (docs/public-forms.md): confirmation mails a day to addresses nobody has
+      # proven here, and whether the website's own calls must carry a proof of work (1 / 0)
+      CONFIRM_MAILS_PER_DAY: ${CONFIRM_MAILS_PER_DAY:-100}
+      FORM_PROOF_REQUIRED: ${FORM_PROOF_REQUIRED:-0}
       AVATARS: ${AVATARS:-1}
       SEALED_SELF_JOIN: ${SEALED_SELF_JOIN:-0}
       # docs/encrypted.md: the format apps write (1 or 3, belfry.json "encrypted") and the
@@ -769,6 +779,13 @@ services:
       # dropbox.<domain>: the drop boxes' own host (docs/dropbox.md); empty = off. A public
       # deployment has it from its domain (docker-compose.prod.yml).
       DROPBOX_URL: ${DROPBOX_URL:-}
+      # members.<domain>: the members-only part of the website (docs/members-site.md); empty =
+      # off. A public deployment has it from its domain (docker-compose.prod.yml).
+      MEMBERS_URL: ${MEMBERS_URL:-}
+      MEMBERS_SITE_DIR: /belfry-members-site
+      # the console's Website page with the website's versions, going back to one and publishing
+      # (docs/website-versions.md): 1 = on; empty or 0 = the page as it was
+      WEBSITE_VERSIONS: ${WEBSITE_VERSIONS:-}
       HOMEPAGE_RELAYS: ${HOMEPAGE_RELAYS:-}
       # /.well-known/belfry.json (discovery.py): the addresses an app needs to connect
       COMMUNITY_NAME: ${COMMUNITY_NAME:-Open Source Village}
