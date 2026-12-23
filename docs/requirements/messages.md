@@ -289,6 +289,8 @@ Encryption rules are in encryption.md.
   message's row of pictures stays visible, folded or not. Used by the belfry's "Website
   updated" notes (the counts and links come after it). In a message short enough not to fold,
   after its own `---` it still folds there.
+  It folds in the list of pinned messages too; search shows the whole text, so a match is never
+  hidden. (owner, 2026-12-23.)
 - **MSG-112** [apps] Back goes where you came from: a conversation opened from someone's profile
   ("Send a message") goes back to that profile, not to the Messages list. (owner, 2026-12-21,
   seen on iOS.)

@@ -522,6 +522,11 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   up the 1200 waiting submissions and expire new ones." (owner, 2026-12-21, after a bot used
   /contact on one belfry to mail about 1,200 strangers in five days.) Not built: lifting the
   wait when the mail was opened (system mails carry no open picture). → webthreads.may_ask, purge
+- **SRV-141** [server] Two more guards on public forms (owner, 2026-12-23: "Only proof of work and cap
+  per day"): the page's script computes a small proof of work and sends it in a hidden field, the
+  visitor sees and does nothing, and a form posted without it is refused; and a belfry mails at
+  most a set number of confirmation mails a day to addresses nobody has proven. Not wanted now:
+  pausing a form when nobody confirms, and leaving the visitor's words out of the mail.
 
 ## The members' pages
 
@@ -570,6 +575,11 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   an nsite on the members-only relay and it is at `members.<domain>/<username>/<slug>`; a steward
   can promote one to `members.<domain>/<slug>`. Replaces SRV-138's zip and command. NOT built: the
   contract comes first.
+- **SRV-142** [server, apps] An agent that runs outside the belfry: its owner can give it a description
+  and a picture, and write its instructions, at the belfry; the agent reads the instructions from
+  there. (owner, 2026-12-23: "Yes, build both".) They are the belfry's own record beside the name
+  its owner gave; the agent's own signed profile is not touched. Changes UI-95's "Set where <name>
+  runs".
 
 - **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
   audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and

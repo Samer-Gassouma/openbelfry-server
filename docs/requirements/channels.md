@@ -450,6 +450,12 @@ home.
   I haven't done it; no Start or Pause; "Open it again" in ⋯. (lead, 2026-12-23.) Working on it
   runs out only for an agent without a heartbeat for 5 minutes; a person stays on it until Pause,
   Done or a new assignee.
+- **CH-131** [apps] The to-do list and an open to-do stay clean (owner, 2026-12-23; changes CH-116,
+  CH-125 and CH-130 where they differ). A row has no "…"; its › is right aligned. On an open to-do
+  "Show more" only opens a description that is too long, nothing else. The menu is not a drawer
+  from the bottom: it comes down from under the top bar, as a channel's does, and a tap on the top
+  bar opens and closes it. "Set a due date" is in it, and "Edit to-do". Only in edit mode do the
+  field for the description and the ways to add a file show. Boards first.
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)

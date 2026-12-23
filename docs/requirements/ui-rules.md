@@ -428,3 +428,5 @@ screen and every review starts from these rules; UI-71 is their first statement.
   the line ends. (lead, 2026-12-22.)
 - **UI-99** [phones] Back from a screen opened in a channel's or group's pull-down menu returns to
   that channel, at the same place in the feed, with the menu still open. (owner, 2026-12-21.)
+- **UI-105** [server] The fixed header of UI-96 holds for every list of the console: Members, Agents,
+  Plugins, Printed cards. (owner, 2026-12-23.)
