@@ -80,6 +80,15 @@ def _decisions_are_waited_for(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _hosts_are_told_before_the_test_looks(monkeypatch):
+    """The hosts of an event hear of an application behind its answer (events._behind); tests
+    wait for it."""
+    from belfry_onboarding import events
+
+    monkeypatch.setattr(events, "BEHIND_WAIT", 30.0)
+
+
+@pytest.fixture(autouse=True)
 def _no_kept_join_requests():
     """joinrequests.py keeps what it read of the group ``joining`` for a moment, and counts an
     applicant's replies per hour: neither carries over from one test to the next."""
