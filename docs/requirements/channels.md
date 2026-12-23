@@ -460,6 +460,18 @@ home.
   "Put it back to Nobody" has the dotted circle of the Nobody face; the to-do's own circle is a
   bit bigger on its screen; Done never stands alone as a button: Start, Pause or Resume is always
   beside it when the to-do is mine.
+- **CH-132** [all] A to-do for everybody has its status per person. Everyone may start, pause, resume
+  and mark it done, each for themselves; every one of those is a line in the to-do's timeline. Only
+  giving it to one person by name ends "everybody". "Leen starting on it doesn't mean that I started
+  working on it. And Leen marking it as done doesn't mean it's done for me." (owner, 2026-12-23.)
+  Wire (a small addition the owner agreed to): kind 2101 with `["action","start"]` or
+  `["action","pause"]` and `["each","1"]`, by the person, with the same `e` / `h` tags as their
+  `done`; resuming is another `start`. Per person the newest of their start / pause / done / undone
+  counts (then the lowest id); `done` ends their start, `undone` leaves them not started. Counted
+  only while the to-do is everybody's, and dropped with the other marks when that ends (CH-118). A
+  plain `claim` still ends it, so no app writes `claim` for this. In a private group the same rumor
+  goes inside its 8572. My own row and screen show only my own status (Start, Pause or Resume,
+  beside Done); others' starts and pauses show in the timeline, with who it was.
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
