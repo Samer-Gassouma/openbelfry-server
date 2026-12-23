@@ -369,12 +369,13 @@ async def deploy(
             await run_in_threadpool(_answer, svc, p, me, name)
             return out
         label, sign = await run_in_threadpool(_passed, svc, p, me)
-        # the watcher (website.watch) publishes a passed proposal by itself: not this label
-        await run_in_threadpool(
-            website._mark_published, svc, f"{p.coord}:{p.event['id']}:{label['id']}"
-        )
         out = await website.publish_from(
             svc, *p.site, name, p.scope, source=p.event, expect=expect, expect_live=expect_live
+        )
+        # The watcher (website.watch) publishes a passed proposal by itself: not this label, so
+        # it is noted before the label is sent; only now, so one that failed stays in the list.
+        await run_in_threadpool(
+            website._mark_published, svc, f"{p.coord}:{p.event['id']}:{label['id']}"
         )
         await run_in_threadpool(_label, svc, p, label, sign)
         return out

@@ -819,6 +819,16 @@ def test_deploying_a_proposal_marks_it_passed_by_the_admin_and_once(
         community, "member_signer", lambda svc, p: (pub, lambda t: sign_event(alice.secret, t))
     )
     monkeypatch.setattr(apps, "admin_pubkeys", lambda svc: {pub})
+    # one that fails is still there, and nothing says it passed
+    with monkeypatch.context() as m:
+
+        async def fails(*a, **k):
+            raise homepage.HomepageError("no")
+
+        m.setattr(website, "publish_from", fails)
+        post(site, f"/website/deploy/{code}", **ask(site, code))
+    assert "A better tickets page" in rows(page(site))[0]
+    assert not any(x["kind"] == 1985 for x in room.relay.events)
     r = post(site, f"/website/deploy/{code}", **ask(site, code))
     assert "Done" in flash_of(r), flash_of(r)
     label = next(x for x in room.relay.events if x["kind"] == 1985)
