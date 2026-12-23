@@ -1595,7 +1595,7 @@ def members_html(
                 name=f"{m['name']} {m['email'] if admin else ''}",
             )
         )
-    add = consoleui.add_button("/members/new", "Add people") if admin else ""
+    add = consoleui.plus_button("/members/new", "Add people") if admin else ""
     search = (
         f'<div class="lsearch">{consoleui.svg(consoleui.SEARCH, 18)}<input type="search" '
         'data-filter="mb-rows" aria-label="Search members" placeholder="Search members"></div>'

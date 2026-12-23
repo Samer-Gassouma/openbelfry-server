@@ -607,6 +607,12 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   none already)." (owner, 2026-12-23, relayed by the web agent.)
   "Be clear about the path updated": each version says which pages a visitor sees differently, with
   the files of the build folded under them (sitediff.py).
+  Changed again by the owner once he used it (2026-12-23): "looks like a zoom issue for the main image.
+  Also don't use a button to rollback on every row. Propose a new version should be the first row since
+  it's where it would show up. … Don't repeat "Proposed by" on every row. Say Online and not Online now
+  to save space." So: pictures whole, never cropped; Deploy and Roll back only on the opened version.
+  Before Deploy the page warns when the website changed since that version was made, and names the
+  pages (lead, same day).
   Built 2026-12-23 behind the setting `WEBSITE_VERSIONS` (off by default): docs/website-versions.md.
   Not built: proposing for the members only website, and "an address to show" (a proxy), which needs
   an origin of its own first (same page). The belfry's tests don't stop rolling back; they run after
