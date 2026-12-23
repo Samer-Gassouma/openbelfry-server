@@ -133,6 +133,12 @@ def map_host(request: Request) -> Response | None:
         if made_here != here:
             _without_cookie(request.scope, SESSION_COOKIE)
     if not base:
+        from . import membersite
+
+        if membersite.named(settings, request, "dropbox"):
+            # no drop boxes' host here (DROPBOX_URL empty, or a belfry on Authentik) while the
+            # proxy still knows the name: it answers nothing, before any route of the service
+            return PlainTextResponse("Not found", status_code=404)
         return None
     path = request.scope["path"]
     query = ("?" + request.url.query) if request.url.query else ""
@@ -668,7 +674,10 @@ def register(app: FastAPI) -> None:
             return RedirectResponse(d["base"] + "/signin", status_code=303)
         try:
             f = await run_in_threadpool(
-                passlogin.start_with_email, s, str(form.get("email") or "")[:254]
+                passlogin.start_with_email,
+                s,
+                str(form.get("email") or "")[:254],
+                passlogin.flow_origin(request),
             )
         except ConnectError as exc:
             if owns(s, u, k):
