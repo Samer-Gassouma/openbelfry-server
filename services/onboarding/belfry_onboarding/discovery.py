@@ -439,6 +439,8 @@ PREVIEW_PATHS = re.compile(
     r"|checkout/invite/[^/]+"
     # who bought passes to give away for an event (patrons.py): public
     r"|patrons"
+    # a public form's proof of work (formguard.py)
+    r"|form-challenge"
     # the belfry's charter (public, read only): an application form shows it (votc, 2026-12-15)
     r"|charter"
     r"|billing|offers|offers/[^/]+|events|events/[^/]+"

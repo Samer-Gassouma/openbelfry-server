@@ -527,6 +527,8 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   visitor sees and does nothing, and a form posted without it is refused; and a belfry mails at
   most a set number of confirmation mails a day to addresses nobody has proven. Not wanted now:
   pausing a form when nobody confirms, and leaving the visitor's words out of the mail.
+  The website's own calls may send the proof and must where `FORM_PROOF_REQUIRED` is on; the cap
+  is `CONFIRM_MAILS_PER_DAY` (100). → docs/public-forms.md, formguard.py
 
 ## The members' pages
 

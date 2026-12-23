@@ -75,6 +75,7 @@ from . import (
     eventthreads,
     feedback,
     followers,
+    formguard,
     gitview,
     groups_members,
     guests,
@@ -455,6 +456,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     siteevents.register(app)  # /api/events/<link>/edit, questions: a host, from the website
     eventapps.register(app)  # applications to events: a thread with the hosts (EV-78)
     eventthreads.register(app)  # applications as encrypted threads (ENC-63, ENC-64)
+    formguard.register(app)  # /api/form-challenge (formguard.py)
     sitenotify.register(app)  # /api/site/notifications, /notifications/<token> (sitenotify.py)
     volunteer.register(app)  # /shifts, /admin/shifts: volunteers' shifts (volunteer.py)
     wallet_tokens.register(app)  # /wallet/pass-tokens: the pass's tokens for the wallet
