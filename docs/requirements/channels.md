@@ -444,7 +444,12 @@ home.
   where it is; the due date is not repeated under the title. When it is on me, its next steps are
   buttons on the screen: Start, or Pause and Done while I work on it; they are not only in ⋯. The
   field at the foot takes a comment, a picture, a file or a note. (owner, 2026-12-22; changes
-  CH-116 and CH-125 on these points.)
+  CH-116 and CH-125 on these points.) The web's bar takes the same shape, and its assign actions move into ⋯ as
+  on the phones (CH-116). Given to everybody: "Everybody · 2 of 4 done · due Fri 25 Dec · in
+  #garden", the count dropped first when there is no room; one button, Done, for my own part while
+  I haven't done it; no Start or Pause; "Open it again" in ⋯. (lead, 2026-12-23.) Working on it
+  runs out only for an agent without a heartbeat for 5 minutes; a person stays on it until Pause,
+  Done or a new assignee.
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
