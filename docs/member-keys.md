@@ -84,6 +84,7 @@ Kept 90 days (to confirm by the owner).
 | a file sent through a drop box, reposted as the signed-in sender | with the drop box session's own call, else by the belfry, naming them |
 | profiles republished in a loop (core.py, setup.py) | at each member's next session |
 | usernames.py, welcome.py, applyverified.py | with the call the person just made, as a proof |
+| an edit made through the link in a thread author's e-mail is signed as them | the author's session, else the belfry, naming them |
 | agents the belfry runs | they have their own keys and are the belfry's own: the runner is their session |
 
 To check one by one while building; a place not in this table is brought to the lead.
@@ -103,8 +104,8 @@ To check one by one while building; a place not in this table is brought to the 
   ask, from a session you opened."
 - **High security** (ENC-108): a private group made with "Only our devices": its key is never wrapped for
   an identity; today's device rules hold there. It is chosen when the group is made and never changes.
-  A conversation between two members can be started that way too. Conversations that were made for
-  devices only count as high security.
+  A conversation between two members can be started that way too. (Proposal, §8: conversations that were
+  made for devices only count as high security.)
 - **Conversations that exist when this is switched on**: to confirm by the owner (§8).
 
 ## 6. An event's hosts (replaces parts of event-applications.md §5 and §6)
@@ -128,8 +129,9 @@ To check one by one while building; a place not in this table is brought to the 
 
 ## 7. Order
 
-1. The signer: proof with every use, the log, no more export; the server's places moved over, one by one,
-   the old way refused at the end. votc first.
+1. The signer: website and drop-box sessions become connections like the others (today only the server
+   knows them); proof with every use, the log, no more export; the server's places moved over, one by
+   one, the old way refused at the end. votc first.
 2. The members' view of the log.
 3. Applications by identity (§6): web and the websites' library, then the phones.
 4. Reading by identity for conversations and groups: first every reader that knows `identity` is released
@@ -141,3 +143,21 @@ To check one by one while building; a place not in this table is brought to the 
 - Existing private conversations of people who use a phone app were promised "only your devices". Proposal:
   they stay as they are, with their double lock; new ones follow the default.
 - How long the log is kept (proposal: 90 days).
+
+## 9. The addresses that may use a key over the API (first step)
+
+Only for callers with no NIP-46 session: website and drop-box sessions, and someone whose code was just
+checked. Everything else goes over NIP-46, or the belfry signs as itself.
+
+| Address | Signs | Its reader |
+|---|---|---|
+| `POST /site/groups/<group>/events` | 8571, 8572, 28572 | tags and content are in the body |
+| `POST /events/<link>/chat` | 9 | from the text |
+| `POST /requests/<ref>/comments`, `/edit`, `/react` | 1111, 1010, 7 | from the text |
+| `POST /site/profile` | 0, 30078 `belfry:profile` | the body must carry the whole event: today the server merges it with the relay's copy |
+| `POST /events/<link>/edit`, `PUT /events/<link>/questions` | 31923, 30168 | the whole event in the body, as above |
+| `POST /events/<d>/apply/verify`, `POST /apply/verify` | the new account's 0 and its charter ticks | the session is born in this call: the signer first binds the code's key, then takes the same call as the proof |
+
+To look at while building: `apps.py` publish; and what a waiting applicant writes under their request
+(`/apply/comment`, ONB-86), which is in use today and has no session of a member: either the applicant's
+key becomes a connection of that account, or the belfry posts it, naming them.
