@@ -706,7 +706,8 @@ def test_placeholder_until_the_website_is_published(web, belfry, authentik, odoo
     assert role.headers["access-control-allow-credentials"] == "true"
 
 
-def test_admin_approves_a_members_website(web, belfry, odoo, authentik, relay):
+def test_admin_approves_a_members_website(web, belfry, odoo, authentik, relay, router):
+    router.head(url__startswith="http://blossom-gate/").respond(200)  # its files are here already
     alice = member(odoo, "Alice")
     make_admin(authentik, "alice@example.org")
     csrf = sign_in(web, belfry, alice)

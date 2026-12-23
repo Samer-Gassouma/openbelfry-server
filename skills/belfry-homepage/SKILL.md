@@ -172,6 +172,17 @@ tags `["t","proposal"]`, `["t","website"]`, `["p","<the belfry's pubkey>"]`,
 `["subject","New website: <what changed>"]` and the same `a` tag; it appears at
 `https://belfry.<domain>/website`, where an admin approves it. It has no paths.)
 
+### The versions, and going back
+
+Every publish keeps a version. On a belfry with `WEBSITE_VERSIONS=1`, an admin sees them at
+`https://belfry.<domain>/website`: what each one changed by path, your summary and screenshots, an
+address that opens that very version (`https://<code>.preview.<domain>/`), and "Go back to this
+version". The summary and the screenshots you send are what tells one version from another there,
+so always send them. That address shows a version, it can't be proposed again: propose your own
+site. An admin can also publish from that page ("Publish a new version": the website or the
+members' pages, a path, and your preview link). After somebody went back, start your next change
+from the live site, not from the version you published last.
+
 ### An admin publishes a part from the API
 
 `POST https://belfry.<domain>/api/v1/website/publish` (NIP-98 by an admin's key) with

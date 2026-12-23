@@ -126,6 +126,17 @@ class Settings(BaseSettings):
         """Docker passes environment values as text; an empty or blank one is "off"."""
         return str(v or "").strip()
 
+    # The console's Website page with the versions of the website, going back to one, and
+    # "Publish a new version" (websitepage.py, docs/website-versions.md, SRV-143). Off: the page
+    # as it was before.
+    website_versions: bool = Field(default=False, alias="WEBSITE_VERSIONS")
+
+    @field_validator("website_versions", mode="before")
+    @classmethod
+    def _website_versions(cls, v: object) -> bool:
+        """Docker passes environment values as text: "1" is on; "0", an empty one: off."""
+        return str(v or "").strip().lower() in ("1", "true", "yes", "on")
+
     # The look of the pages (theme.py): one base look, Belfry's (THEME is not read here; the
     # host's `belfry apply` derives OSV_APPS and PASS_SIGNIN from it once), and the community's
     # own files (custom.css, logo, theme.json) in THEME_DIR (infra/data/theme).

@@ -276,3 +276,11 @@ its new primary name; older names have none.
 - A passkey on this host (on purpose: see "Signing in").
 - A record of who published what: the API writes one log line (the count of files, no name);
   `published.json` in the folder keeps the time and the counts of the last publish.
+
+## From the console's Website page
+
+With `WEBSITE_VERSIONS=1` (docs/website-versions.md) a belfry admin can also publish the members'
+pages at `belfry.<domain>/website` → "Publish a new version" → "Members only": an nsite's files are
+read once, each checked against its hash, held to the rules above (kinds, names, sizes) and copied
+here; the nsite is never read again. "Go back" there swaps the live version with the one kept from
+before it (`membersite.go_back`), so it can be undone the same way.

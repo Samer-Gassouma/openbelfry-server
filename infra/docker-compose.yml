@@ -783,6 +783,9 @@ services:
       # off. A public deployment has it from its domain (docker-compose.prod.yml).
       MEMBERS_URL: ${MEMBERS_URL:-}
       MEMBERS_SITE_DIR: /belfry-members-site
+      # the console's Website page with the website's versions, going back to one and publishing
+      # (docs/website-versions.md): 1 = on; empty or 0 = the page as it was
+      WEBSITE_VERSIONS: ${WEBSITE_VERSIONS:-}
       HOMEPAGE_RELAYS: ${HOMEPAGE_RELAYS:-}
       # /.well-known/belfry.json (discovery.py): the addresses an app needs to connect
       COMMUNITY_NAME: ${COMMUNITY_NAME:-Open Source Village}

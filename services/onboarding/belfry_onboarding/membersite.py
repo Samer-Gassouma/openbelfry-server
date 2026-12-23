@@ -30,6 +30,7 @@ import base64
 import binascii
 import contextlib
 import fcntl
+import hashlib
 import html
 import io
 import json
@@ -771,8 +772,81 @@ def _point(base: Path, name: str, target: Path) -> None:
     os.replace(tmp, base / name)
 
 
+def _moved() -> PublishError:
+    return PublishError(
+        409,
+        "changed",
+        "The members' pages changed since this page was opened. Look again, then decide.",
+    )
+
+
+def live_id(settings: Any) -> str:
+    """The name of the version that is live, "" when there is none (``expect`` below)."""
+    current = _current(settings)
+    return current.name if current else ""
+
+
+def hashes(settings: Any) -> dict[str, str]:
+    """The live version's files: path → sha256."""
+    current = _current(settings)
+    if current is None:
+        return {}
+    return {p: hashlib.sha256(f.read_bytes()).hexdigest() for p, f in _tree(current).items()}
+
+
+def kept_versions(settings: Any) -> list[dict[str, Any]]:
+    """The live version and the one kept from before it: [{at, files, previous}] (``at`` None
+    when its folder's name does not say)."""
+    base = folder(settings)
+    current = _current(settings)
+    if base is None or current is None:
+        return []
+    found = [(current, False)]
+    link = base / "previous"
+    if link.is_symlink():
+        real = Path(os.path.realpath(link))
+        if real.is_dir() and real.parent == current.parent and real != current:
+            found.append((real, True))
+    out = []
+    for root, previous in found:
+        m = re.match(r"v-(\d{9,11})-", root.name)
+        out.append(
+            {"at": int(m.group(1)) if m else None, "files": len(_tree(root)), "previous": previous}
+        )
+    return out
+
+
+def go_back(settings: Any, expect: str) -> dict[str, Any]:
+    """The version kept from before is the live one again, and the live one is kept in its
+    place (so going back can be undone). EXPECT: the live version the person was looking at."""
+    base = folder(settings)
+    if base is None:
+        raise PublishError(409, "no_storage", "This belfry has no folder for members' pages.")
+    try:
+        with _locked(base):
+            current = _current(settings)
+            if current is None or current.name != expect:
+                raise _moved()
+            if len(kept_versions(settings)) < 2:
+                raise PublishError(409, "no_previous", "There is no version kept from before.")
+            before = Path(os.path.realpath(base / "previous"))
+            _point(base, "current", before)  # what every reader sees, in one step
+            _point(base, "previous", current)
+            files = len(_tree(before))
+            tmp = base / f".published-{secrets.token_hex(4)}"
+            tmp.write_text(json.dumps({"at": int(time.time()), "files": files}))
+            os.replace(tmp, base / "published.json")
+    except OSError as exc:
+        log.error("members' pages: not written: %s", type(exc).__name__)
+        raise PublishError(500, "not_written", "The files could not be written.") from exc
+    return {"files": files}
+
+
 def publish(
-    settings: Any, files: dict[str, bytes], scope: list[str] | None = None
+    settings: Any,
+    files: dict[str, bytes],
+    scope: list[str] | None = None,
+    expect: str | None = None,
 ) -> dict[str, Any]:
     """FILES (checked: files_from_zip / files_from_tar) become the members' pages. With SCOPE
     only those folders and files change: there, the new files replace what was (a file that is
@@ -782,7 +856,8 @@ def publish(
     The new version is written whole into a folder of its own under ``versions/``; then the
     link ``current`` is switched to it in one step (os.replace), so a reader sees the old
     version or the new one, never a mix and never nothing. PublishError ``no_storage`` when the
-    belfry has no folder for them, ``path_clash`` when a file would sit where a folder is."""
+    belfry has no folder for them, ``path_clash`` when a file would sit where a folder is,
+    ``changed`` when another version than EXPECT (``live_id``) is live by now."""
     base = folder(settings)
     if base is None:
         raise PublishError(409, "no_storage", "This belfry has no folder for members' pages.")
@@ -801,6 +876,8 @@ def publish(
                 link.rename(legacy)
                 _point(base, "current", legacy)
             current = _current(settings)
+            if expect is not None and expect != (current.name if current else ""):
+                raise _moved()
             live = _tree(current) if current else {}
             kept = (
                 {} if scope is None else {p: f for p, f in live.items() if not _in_scope(p, scope)}

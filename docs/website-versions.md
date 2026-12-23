@@ -1,0 +1,77 @@
+# The website's versions (SRV-143)
+
+`belfry.<domain>/website`, for the belfry's admins, with `WEBSITE_VERSIONS=1` in `infra/.env`.
+Off (empty or `0`, the default), and for everybody who is no admin: the page as it was.
+Code: `siteversions.py` (the versions), `websitepage.py` (the page), `siteshots.py` (pictures).
+
+## What a version is
+
+Every publish leaves a snapshot under the belfry's key: NIP-5A kind 5128, the whole list of files
+(`path` → sha256). A version is one of those, read from the community relay, its signature checked.
+No kind or tag was added.
+
+- **What it changed**: its list compared with the version before it, by place (`/tickets/`: 3 files
+  changed), unfolding to the paths.
+- **Its address**: `https://<code>.preview.<domain>/`, the code being eight base32 characters of the
+  snapshot's id. It serves exactly that version's files, checked against their hashes, whatever is
+  published later. `/v/<code>` and the proxy's question for a certificate
+  (`/internal/preview-host`) know it too. As a reference to publish (`parse_ref`) it means nothing.
+- **Who, why, pictures**: a snapshot has no place for them, so they are kept in the register
+  (`belfry.website_versions`, the last 300), written by every publish even with the setting off.
+  For older versions the name comes from the snapshot's own words, the summary and pictures from the
+  belfry's "Website updated" message in #website (within five minutes after it).
+- **A picture of its own**: a version without any gets one of the first page it changed, 1280×800,
+  taken once in the tests' browser (docs/tests.md §8) when the belfry has it, behind the page, at
+  most 30 a day, kept on the file server. The browser gets the files from the service itself, so no
+  certificate is made for it.
+
+What versions from before this can't show: the summary and pictures when no message was posted
+(published from the server, or #website gone); any name but "an admin" when the snapshot's words
+don't say; the files, when a version was approved before 2026-12-23 from an author's own file server
+(they were never copied: "Some files of this version are gone.", no way back).
+
+## Going back
+
+"Go back to this version" asks first (now → then, what changes), then publishes that list of files
+again as a **new** version, and says so in #website. One publish at a time, whoever asks
+(`website.publishing`). Refused when the live site is another than the one the person was shown, when
+a file is gone, or when that version is the website already. The belfry's tests don't stop it, they
+run right after (when `TESTS_BEFORE` has `website`) and the page shows how they went.
+
+## Publish a new version
+
+Where (the website, or `members.<domain>`), a path (empty: the whole site; else one folder or file,
+`website.parse_paths`), and what: a preview link of this belfry, `npub1…`, `npub1…/name` or `nsite:…`.
+**Check** reads the lists of files only and says what would change; **Publish** holds to it: another
+live site or other files by then, and nothing is published. For the members' pages see
+docs/members-site.md.
+
+| | |
+| --- | --- |
+| `GET /website?n=20` | the page, `n` versions (10 to 500) |
+| `GET`, `POST /website/back/<code>` | the question; going back (`csrf`, `live`) |
+| `GET`, `POST /website/members-back` | the same for the members' pages |
+| `POST /website/check` | `csrf`, `where`, `path`, `ref`, `summary` |
+| `POST /website/publish` | the same, `live`, `files` |
+
+## The file server
+
+What can take an old version's files away (`infra/blossom/config.yml`):
+
+- **retention**: files nobody asked for are removed after a while: pictures and PDF after a year,
+  audio and video after three months; pages, styles, scripts and fonts after five years;
+- **deleting**: `removeWhenNoOwners` removes a file when everyone who uploaded it deleted it. A
+  publish skips files the server already has, so a file its author uploaded there first belongs to
+  the author alone, and goes when they delete it.
+
+## Not built: an address to show
+
+"An address to show" under a path (a proxy to another website) is left out on purpose. The website's
+origin keeps the keys of people's sessions (docs/website-accounts.md): a page of somebody else served
+there could read them and act as those people. Ways to do it safely, simplest first:
+
+1. **a redirect** from the path to the other address: nothing of theirs runs here;
+2. **an origin of its own**, `<name>.<domain>`, proxied there, with the path redirecting to it: needs
+   a name in the proxy, cookies never set for the whole domain, and that name left out of every list of
+   our own origins (CORS, `previews`, the console);
+3. a frame with `sandbox` and no `allow-same-origin`: breaks many sites, and most refuse to be framed.

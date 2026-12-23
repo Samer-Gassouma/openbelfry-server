@@ -594,6 +594,9 @@ Prefix `SRV`. The belfry server (`open-belfry/server`, branch `main`; until 2026
   preview images, and offer a link to open in a new tab that particular version and offer a button to
   rollback to that version." (owner, 2026-12-23, to the web agent.) First on opensourcevillage.org only.
   Going back publishes the older version again as a new one: history is only ever added to.
+  Built 2026-12-23 behind the setting `WEBSITE_VERSIONS` (off by default): docs/website-versions.md.
+  Not built: "an address to show" (a proxy), which needs an origin of its own first (same page).
+  The belfry's tests don't stop going back; they run after it and the page shows how they went.
 
 - **SRV-139** [server, apps] The file server takes the files people ordinarily share: pictures,
   audio, video, PDF, text, CSV, calendar and contact files, office documents (Microsoft and
