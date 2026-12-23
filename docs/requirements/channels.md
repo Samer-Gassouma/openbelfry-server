@@ -464,6 +464,8 @@ home.
   due date is set on the edit screen, not in the menu; there is no "Assign to me": one item,
   "Assign to someone…" (was "Give to someone…"), whose list has Me. In a list of to-dos each row's
   circle is level with the first line and a bit bigger.
+  In the row of faces above a list, Nobody is a face like the others and scrolls away with them; it
+  is never held in place. (owner, same day.)
 - **CH-132** [all] A to-do for everybody has its status per person. Everyone may start, pause, resume
   and mark it done, each for themselves; every one of those is a line in the to-do's timeline. Only
   giving it to one person by name ends "everybody". "Leen starting on it doesn't mean that I started
