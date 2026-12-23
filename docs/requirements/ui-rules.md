@@ -434,3 +434,11 @@ screen and every review starts from these rules; UI-71 is their first statement.
   Built 2026-12-23: what scrolls sits in one `.lscroll` (consoleui.STYLE); Printed cards, which
   is no column, keeps its title and lead and scrolls the form with the list. Phones scroll the
   whole page, as before.
+- **UI-106** [apps] Only the middle of a screen scrolls, and it always gives way a little under the finger,
+  also when its content is shorter than the screen, so one feels that it scrolls. The top bar and
+  what stands at the foot (the text field, the bottom bar) never move or bounce. "Make sure that the
+  middle part of the screen is scrollable even when not enough content like on iOS to show that this
+  middle part is scrollable but not footer and header." (owner, 2026-12-23.)
+- **UI-107** [apps] Going back looks like going back: the screen left slides out to the right and the
+  one before comes in from the left, whichever way one goes back (the ‹ button, the phone's own
+  gesture or button). (owner, 2026-12-23, on the web.)

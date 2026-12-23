@@ -460,6 +460,10 @@ home.
   "Put it back to Nobody" has the dotted circle of the Nobody face; the to-do's own circle is a
   bit bigger on its screen; Done never stands alone as a button: Start, Pause or Resume is always
   beside it when the to-do is mine.
+  After trying it on his phone (owner, same day): "Edit to-do" is the first item of the menu; the
+  due date is set on the edit screen, not in the menu; there is no "Assign to me": one item,
+  "Assign to someone…" (was "Give to someone…"), whose list has Me. In a list of to-dos each row's
+  circle is level with the first line and a bit bigger.
 - **CH-132** [all] A to-do for everybody has its status per person. Everyone may start, pause, resume
   and mark it done, each for themselves; every one of those is a line in the to-do's timeline. Only
   giving it to one person by name ends "everybody". "Leen starting on it doesn't mean that I started
