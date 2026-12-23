@@ -456,6 +456,10 @@ home.
   from the bottom: it comes down from under the top bar, as a channel's does, and a tap on the top
   bar opens and closes it. "Set a due date" is in it, and "Edit to-do". Only in edit mode do the
   field for the description and the ways to add a file show. Boards first.
+  His changes on the boards (owner, same day): the caret stands at the right end of the top bar;
+  "Put it back to Nobody" has the dotted circle of the Nobody face; the to-do's own circle is a
+  bit bigger on its screen; Done never stands alone as a button: Start, Pause or Resume is always
+  beside it when the to-do is mine.
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
