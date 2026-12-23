@@ -486,8 +486,10 @@ home.
   who can read it. While it is open nothing under the bar repeats what a row says. "Learn from the
   todos interface. Drop this drawer idea from the top. Just use a down caret and move the search and
   notifications to the menu." (owner, 2026-12-23; replaces CH-61's bell and the pull handle of
-  CH-100.) An event's page and an e-mail thread keep their own opened header until he says
-  otherwise.
+  CH-100.) An event's page too (owner, same day: "remove the bell top right on an event like for channels.
+  Remove the drawer there too. It was a wrong good idea. There should be just the down caret top right"):
+  what the drawer showed (when, where, who hosts, RSVP or ticket, the description) stands at the top of
+  the event's screen and scrolls away with it. An e-mail thread keeps its own until he says otherwise.
   Quieter still (owner, same day, on the web: "It's still too busy"): a channel's bar has no lock ("a
   channel is not locked"; the lock is for what is encrypted; a public channel keeps its globe), and
   the number of open to-dos is an icon with its count on the bar's second line, as in a group. So the

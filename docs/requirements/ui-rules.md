@@ -442,3 +442,14 @@ screen and every review starts from these rules; UI-71 is their first statement.
 - **UI-107** [apps] Going back looks like going back: the screen left slides out to the right and the
   one before comes in from the left, whichever way one goes back (the ‹ button, the phone's own
   gesture or button). (owner, 2026-12-23, on the web.)
+- **UI-108** [apps] Every tap answers at once. "It takes 2s before tapping and something happening. Make sure
+  there is instant feedback … It should be all super snappy since it's all offline first." (owner,
+  2026-12-23, on the web.) What that means, measured with a belfry's real amount of messages on a slow
+  phone: the thing tapped shows it within 100 ms; the next screen is there within 200 ms, drawn from what
+  is on the device, with its movement; going back shows the screen as it was left, in the same place,
+  without building it again; nothing that arrives, is decrypted or is checked meanwhile may hold up a
+  tap. A change that makes these slower does not ship.
+- **UI-109** [apps] Opening something slides it in from the right, everywhere the same (its counterpart is
+  UI-107). (owner, 2026-12-23.)
+- **UI-110** [apps] The list of groups looks like the list of conversations in Messages: the same rows (face
+  or shape, name, last message in one line, time at the right, unread). (owner, 2026-12-23.)
