@@ -97,6 +97,7 @@ Prefix `PRIV`. Rules about what never shows, never leaves, never gets fetched. B
   unexpectedly.) Built 2026-12-21: `adminlog.py` keeps a row per change in
   `admin-changes.sqlite` next to the register (the time, given or taken, the actor, the person's
   partner id, the client and the way in); the admin API, roles, the console and setup write it.
+  No page shows the record yet: it is read on the server (`adminlog.changes`).
 - **PRIV-41** [server] A first-come setup that a stranger claims is undone with `belfry
   setup-reset`; the owner keeps first come, first served (ONB-60).
 - **PRIV-47** [server] An OpenRouter key a steward gives the belfry is kept only in the register's
