@@ -488,6 +488,11 @@ home.
   notifications to the menu." (owner, 2026-12-23; replaces CH-61's bell and the pull handle of
   CH-100.) An event's page and an e-mail thread keep their own opened header until he says
   otherwise.
+  Quieter still (owner, same day, on the web: "It's still too busy"): a channel's bar has no lock ("a
+  channel is not locked"; the lock is for what is encrypted; a public channel keeps its globe), and
+  the number of open to-dos is an icon with its count on the bar's second line, as in a group. So the
+  line "54 to-dos" under the bar is gone; that line is only for something that waits for me (a vote,
+  an event I haven't answered, a new pin).
 - **CH-119** [Android] The to-do list as on iOS: Nobody is the first face, a swipe on a row
   assigns (CH-112), and the field for a new to-do sits at the bottom of the list. (owner,
   2026-12-21.)
